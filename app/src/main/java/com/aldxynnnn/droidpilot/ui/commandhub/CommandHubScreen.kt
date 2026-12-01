@@ -19,6 +19,7 @@ import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Layers
@@ -40,6 +41,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -53,6 +57,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aldxynnnn.droidpilot.core.data.local.entity.RoutineEntity
 import com.aldxynnnn.droidpilot.core.data.local.entity.TaskRunEntity
 import com.aldxynnnn.droidpilot.core.model.LlmMode
+import com.aldxynnnn.droidpilot.ui.inspector.LiveUiTreeInspectorDialog
 import com.aldxynnnn.droidpilot.ui.theme.StatusSuccess
 import com.aldxynnnn.droidpilot.ui.theme.StatusSuccessContainer
 import com.aldxynnnn.droidpilot.ui.theme.StatusWarning
@@ -70,9 +75,16 @@ fun CommandHubScreen(
 ) {
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var showInspectorDialog by rememberSaveable { mutableStateOf(false) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshPermissions()
+    }
+
+    if (showInspectorDialog) {
+        LiveUiTreeInspectorDialog(
+            onDismiss = { showInspectorDialog = false },
+        )
     }
 
     LazyColumn(
@@ -95,6 +107,7 @@ fun CommandHubScreen(
                 overlayGranted = state.permissions.overlayGranted,
                 onOpenAccessibility = { PermissionChecker.openAccessibilitySettings(context) },
                 onOpenOverlay = { PermissionChecker.openOverlaySettings(context) },
+                onOpenInspector = { showInspectorDialog = true },
             )
         }
 
@@ -200,6 +213,7 @@ private fun PermissionsStatusCard(
     overlayGranted: Boolean,
     onOpenAccessibility: () -> Unit,
     onOpenOverlay: () -> Unit,
+    onOpenInspector: () -> Unit,
 ) {
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -226,6 +240,19 @@ private fun PermissionsStatusCard(
                 granted = overlayGranted,
                 onActionClick = onOpenOverlay,
             )
+            HorizontalDivider()
+            OutlinedButton(
+                onClick = onOpenInspector,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.BugReport,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Live UI Tree Inspector (Debug)")
+            }
         }
     }
 }
