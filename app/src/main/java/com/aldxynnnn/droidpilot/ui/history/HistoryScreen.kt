@@ -1,0 +1,168 @@
+package com.aldxynnnn.droidpilot.ui.history
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.aldxynnnn.droidpilot.core.data.local.entity.TaskRunEntity
+import com.aldxynnnn.droidpilot.core.model.TaskStatus
+import com.aldxynnnn.droidpilot.ui.theme.StatusDanger
+import com.aldxynnnn.droidpilot.ui.theme.StatusDangerContainer
+import com.aldxynnnn.droidpilot.ui.theme.StatusSuccess
+import com.aldxynnnn.droidpilot.ui.theme.StatusSuccessContainer
+import com.aldxynnnn.droidpilot.ui.theme.StatusWarning
+import com.aldxynnnn.droidpilot.ui.theme.StatusWarningContainer
+import java.text.DateFormat
+import java.util.Date
+
+@Composable
+fun HistoryScreen(
+    viewModel: HistoryViewModel,
+    modifier: Modifier = Modifier,
+) {
+    val taskRuns by viewModel.taskRuns.collectAsStateWithLifecycle()
+
+    if (taskRuns.isEmpty()) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.History,
+                    contentDescription = null,
+                    modifier = Modifier.size(48.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "Belum Ada Riwayat Tugas",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "Setiap tugas yang dijalankan agen akan tercatat di sini lengkap dengan status, jumlah langkah, dan hasil akhir.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+    } else {
+        LazyColumn(
+            modifier = modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item {
+                Text(
+                    text = "Riwayat Tugas",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            items(taskRuns, key = { it.id }) { run ->
+                TaskRunCard(run = run)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TaskRunCard(run: TaskRunEntity) {
+    val formattedDate = DateFormat.getDateTimeInstance(
+        DateFormat.SHORT,
+        DateFormat.SHORT,
+    ).format(Date(run.startedAt))
+
+    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TaskStatusBadge(status = run.status)
+                Text(
+                    text = formattedDate,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = run.goal,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "Langkah: ${run.stepCount}/${run.maxSteps} • Mode: ${run.modeUsed.name}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val detail = run.summary ?: run.errorMessage
+            if (!detail.isNullOrBlank()) {
+                Text(
+                    text = detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TaskStatusBadge(status: TaskStatus) {
+    val (bg, fg) = when (status) {
+        TaskStatus.DONE -> StatusSuccessContainer to StatusSuccess
+        TaskStatus.RUNNING -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.primary
+        TaskStatus.CANCELLED -> StatusWarningContainer to StatusWarning
+        TaskStatus.FAILED, TaskStatus.BLOCKED_BY_SAFETY -> StatusDangerContainer to StatusDanger
+    }
+
+    Surface(
+        color = bg,
+        contentColor = fg,
+        shape = MaterialTheme.shapes.small,
+    ) {
+        Text(
+            text = status.name,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}

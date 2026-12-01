@@ -1,0 +1,66 @@
+package com.aldxynnnn.droidpilot.core.model
+
+/**
+ * Mode koneksi LLM Hybrid: Siap Pakai (Managed Proxy) atau BYOK.
+ */
+enum class LlmMode {
+    MANAGED_PROXY,
+    BYOK_GEMINI,
+    BYOK_OPENAI_COMPATIBLE;
+
+    val isByok: Boolean
+        get() = this != MANAGED_PROXY
+}
+
+/**
+ * Konfigurasi penyedia LLM aktif.
+ */
+data class LlmProviderConfig(
+    val mode: LlmMode = LlmMode.MANAGED_PROXY,
+    val proxyUrl: String = "",
+    val deviceId: String = "",
+    val apiKey: String = "",
+    val baseUrl: String = DEFAULT_OPENAI_BASE_URL,
+    val modelName: String = DEFAULT_GEMINI_MODEL,
+) {
+    companion object {
+        const val DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+        const val DEFAULT_OPENAI_MODEL = "llama-3.3-70b-versatile"
+        const val DEFAULT_OPENAI_BASE_URL = "https://api.groq.com/openai/v1"
+    }
+}
+
+/**
+ * Seluruh preferensi aplikasi yang dikelola oleh SettingsRepository.
+ */
+data class AppSettings(
+    val llmConfig: LlmProviderConfig = LlmProviderConfig(),
+    val maxSteps: Int = DEFAULT_MAX_STEPS,
+    val stepDelayMs: Long = DEFAULT_STEP_DELAY_MS,
+    val blockedPackages: Set<String> = DefaultSafetyConfig.DEFAULT_BLOCKED_PACKAGES,
+    val remainingDailyQuota: Int? = null,
+) {
+    companion object {
+        const val DEFAULT_MAX_STEPS = 15
+        const val MIN_MAX_STEPS = 5
+        const val MAX_MAX_STEPS = 30
+        const val DEFAULT_STEP_DELAY_MS = 1200L
+        const val MIN_STEP_DELAY_MS = 300L
+        const val MAX_STEP_DELAY_MS = 3000L
+    }
+}
+
+/**
+ * Hasil pengujian koneksi ke Managed Proxy atau endpoint BYOK.
+ */
+sealed interface ConnectionTestResult {
+    data class Success(
+        val message: String,
+        val latencyMs: Long,
+        val remainingDailyQuota: Int? = null,
+    ) : ConnectionTestResult
+
+    data class Failure(
+        val message: String,
+    ) : ConnectionTestResult
+}
