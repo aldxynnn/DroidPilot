@@ -4,12 +4,15 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.aldxynnnn.droidpilot.core.agent.AgentOrchestrator
+import com.aldxynnnn.droidpilot.core.agent.AgentRunUiState
 import com.aldxynnnn.droidpilot.core.data.local.dao.RoutineDao
 import com.aldxynnnn.droidpilot.core.data.local.dao.TaskRunDao
 import com.aldxynnnn.droidpilot.core.data.local.entity.RoutineEntity
 import com.aldxynnnn.droidpilot.core.data.local.entity.TaskRunEntity
 import com.aldxynnnn.droidpilot.core.data.settings.SettingsRepository
 import com.aldxynnnn.droidpilot.core.model.AppSettings
+import com.aldxynnnn.droidpilot.service.AgentForegroundService
 import com.aldxynnnn.droidpilot.util.DevicePermissionsState
 import com.aldxynnnn.droidpilot.util.PermissionChecker
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,6 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 data class CommandHubUiState(
     val commandText: String = "",
@@ -25,19 +29,24 @@ data class CommandHubUiState(
     val settings: AppSettings = AppSettings(),
     val routines: List<RoutineEntity> = emptyList(),
     val latestTaskRun: TaskRunEntity? = null,
-)
+    val agentRunState: AgentRunUiState = AgentRunUiState(),
+) {
+    val effectiveRemainingQuota: Int?
+        get() = agentRunState.remainingDailyQuota ?: settings.remainingDailyQuota
+}
 
 class CommandHubViewModel(
     private val appContext: Context,
     settingsRepository: SettingsRepository,
-    routineDao: RoutineDao,
+    private val routineDao: RoutineDao,
     taskRunDao: TaskRunDao,
+    private val agentOrchestrator: AgentOrchestrator,
 ) : ViewModel() {
 
     private val commandTextFlow = MutableStateFlow("")
     private val permissionsFlow = MutableStateFlow(PermissionChecker.readState(appContext))
 
-    val uiState: StateFlow<CommandHubUiState> = combine(
+    private val baseStateFlow = combine(
         commandTextFlow,
         permissionsFlow,
         settingsRepository.settingsFlow,
@@ -51,6 +60,13 @@ class CommandHubViewModel(
             routines = routines,
             latestTaskRun = latestTaskRun,
         )
+    }
+
+    val uiState: StateFlow<CommandHubUiState> = combine(
+        baseStateFlow,
+        agentOrchestrator.uiState,
+    ) { baseState, agentRunState ->
+        baseState.copy(agentRunState = agentRunState)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
@@ -69,11 +85,47 @@ class CommandHubViewModel(
         commandTextFlow.update { routine.prompt }
     }
 
+    fun addCustomRoutine(
+        title: String,
+        description: String,
+        prompt: String,
+        iconName: String,
+    ) {
+        val cleanTitle = title.trim()
+        val cleanPrompt = prompt.trim()
+        val cleanDescription = description.trim().ifBlank { cleanPrompt }
+        if (cleanTitle.isEmpty() || cleanPrompt.isEmpty()) return
+
+        viewModelScope.launch {
+            routineDao.insertRoutine(
+                RoutineEntity(
+                    title = cleanTitle,
+                    description = cleanDescription,
+                    prompt = cleanPrompt,
+                    iconName = iconName.ifBlank { "bolt" },
+                    isBuiltIn = false,
+                ),
+            )
+        }
+    }
+
+    fun deleteRoutine(id: Long) {
+        viewModelScope.launch {
+            routineDao.deleteRoutine(id)
+        }
+    }
+
+    fun stopActiveTask() {
+        AgentForegroundService.stopTask(appContext)
+        agentOrchestrator.cancelTask()
+    }
+
     class Factory(
         private val appContext: Context,
         private val settingsRepository: SettingsRepository,
         private val routineDao: RoutineDao,
         private val taskRunDao: TaskRunDao,
+        private val agentOrchestrator: AgentOrchestrator,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -82,6 +134,7 @@ class CommandHubViewModel(
                 settingsRepository = settingsRepository,
                 routineDao = routineDao,
                 taskRunDao = taskRunDao,
+                agentOrchestrator = agentOrchestrator,
             ) as T
         }
     }

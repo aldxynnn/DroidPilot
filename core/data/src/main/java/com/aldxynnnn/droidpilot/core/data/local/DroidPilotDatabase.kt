@@ -60,24 +60,24 @@ abstract class DroidPilotDatabase : RoomDatabase() {
 object DefaultRoutines {
     val items: List<RoutineEntity> = listOf(
         RoutineEntity(
-            title = "Cek Sisa Storage",
-            description = "Buka Settings perangkat dan periksa kapasitas penyimpanan internal.",
-            prompt = "Buka aplikasi Settings HP ini, cek sisa penyimpanan internal, lalu laporkan hasilnya.",
+            title = "Cek Baterai & Storage",
+            description = "Buka Settings perangkat untuk memeriksa sisa penyimpanan internal dan status baterai.",
+            prompt = "Buka aplikasi Settings HP ini, cek sisa penyimpanan internal dan status baterai, lalu laporkan ringkasannya.",
             iconName = "storage",
             isBuiltIn = true,
         ),
         RoutineEntity(
-            title = "Cek Kurs USD ke IDR",
-            description = "Buka Chrome, cari kurs dolar hari ini, lalu buat ringkasannya.",
-            prompt = "Buka Chrome, cari kurs USD ke IDR hari ini, lalu rangkum hasilnya.",
+            title = "Cari & Rangkum di Chrome",
+            description = "Buka Chrome, cari kurs USD ke IDR hari ini, lalu buat ringkasannya.",
+            prompt = "Buka Chrome, cari kurs USD ke IDR hari ini, lalu rangkum hasilnya secara singkat.",
             iconName = "search",
             isBuiltIn = true,
         ),
         RoutineEntity(
-            title = "Cek Status Baterai",
-            description = "Periksa persentase baterai dan informasi penggunaan daya di Settings.",
-            prompt = "Buka aplikasi Settings, masuk ke menu Baterai, dan laporkan sisa daya serta status penggunaan baterai.",
-            iconName = "battery",
+            title = "Bandingkan 2 Item di Chrome",
+            description = "Buka Chrome dan bandingkan perbedaan utama antara Pixel 9 dan Samsung Galaxy S25.",
+            prompt = "Buka Chrome, cari perbandingan singkat Pixel 9 dan Samsung Galaxy S25, lalu rangkum perbedaan utamanya.",
+            iconName = "compare",
             isBuiltIn = true,
         ),
     )

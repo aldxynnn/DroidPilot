@@ -1,5 +1,6 @@
 package com.aldxynnnn.droidpilot.ui.history
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
@@ -41,6 +43,7 @@ import java.util.Date
 @Composable
 fun HistoryScreen(
     viewModel: HistoryViewModel,
+    onTaskClick: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val taskRuns by viewModel.taskRuns.collectAsStateWithLifecycle()
@@ -89,20 +92,30 @@ fun HistoryScreen(
                 )
             }
             items(taskRuns, key = { it.id }) { run ->
-                TaskRunCard(run = run)
+                TaskRunCard(
+                    run = run,
+                    onClick = { onTaskClick(run.id) },
+                )
             }
         }
     }
 }
 
 @Composable
-private fun TaskRunCard(run: TaskRunEntity) {
+private fun TaskRunCard(
+    run: TaskRunEntity,
+    onClick: () -> Unit,
+) {
     val formattedDate = DateFormat.getDateTimeInstance(
         DateFormat.SHORT,
         DateFormat.SHORT,
     ).format(Date(run.startedAt))
 
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+    ElevatedCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+    ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -113,11 +126,22 @@ private fun TaskRunCard(run: TaskRunEntity) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TaskStatusBadge(status = run.status)
-                Text(
-                    text = formattedDate,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = formattedDate,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = "Lihat replay",
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             Text(
                 text = run.goal,
@@ -145,7 +169,7 @@ private fun TaskRunCard(run: TaskRunEntity) {
 }
 
 @Composable
-private fun TaskStatusBadge(status: TaskStatus) {
+internal fun TaskStatusBadge(status: TaskStatus) {
     val (bg, fg) = when (status) {
         TaskStatus.DONE -> StatusSuccessContainer to StatusSuccess
         TaskStatus.RUNNING -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.primary

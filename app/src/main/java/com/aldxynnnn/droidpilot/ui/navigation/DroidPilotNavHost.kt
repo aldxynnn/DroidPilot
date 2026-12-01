@@ -21,15 +21,19 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.aldxynnnn.droidpilot.di.AppContainer
 import com.aldxynnnn.droidpilot.ui.commandhub.CommandHubScreen
 import com.aldxynnnn.droidpilot.ui.commandhub.CommandHubViewModel
 import com.aldxynnnn.droidpilot.ui.history.HistoryScreen
 import com.aldxynnnn.droidpilot.ui.history.HistoryViewModel
+import com.aldxynnnn.droidpilot.ui.history.TaskDetailScreen
+import com.aldxynnnn.droidpilot.ui.history.TaskDetailViewModel
 import com.aldxynnnn.droidpilot.ui.settings.SettingsScreen
 import com.aldxynnnn.droidpilot.ui.settings.SettingsViewModel
 import kotlinx.coroutines.launch
@@ -43,6 +47,8 @@ enum class TopDestination(
     HISTORY("history", "History", Icons.Rounded.History),
     SETTINGS("settings", "Settings", Icons.Rounded.Settings),
 }
+
+private const val TASK_DETAIL_ROUTE = "history/{taskRunId}"
 
 @Composable
 fun DroidPilotApp(container: AppContainer) {
@@ -63,22 +69,26 @@ fun DroidPilotApp(container: AppContainer) {
         }
     }
 
+    val showBottomBar = currentRoute?.startsWith("history/") != true
+
     Scaffold(
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
-            NavigationBar {
-                TopDestination.entries.forEach { destination ->
-                    NavigationBarItem(
-                        selected = currentRoute == destination.route,
-                        onClick = { navigateTopLevel(destination) },
-                        icon = {
-                            Icon(
-                                imageVector = destination.icon,
-                                contentDescription = destination.label,
-                            )
-                        },
-                        label = { Text(destination.label) },
-                    )
+            if (showBottomBar) {
+                NavigationBar {
+                    TopDestination.entries.forEach { destination ->
+                        NavigationBarItem(
+                            selected = currentRoute == destination.route,
+                            onClick = { navigateTopLevel(destination) },
+                            icon = {
+                                Icon(
+                                    imageVector = destination.icon,
+                                    contentDescription = destination.label,
+                                )
+                            },
+                            label = { Text(destination.label) },
+                        )
+                    }
                 }
             }
         },
@@ -95,6 +105,7 @@ fun DroidPilotApp(container: AppContainer) {
                         settingsRepository = container.settingsRepository,
                         routineDao = container.database.routineDao(),
                         taskRunDao = container.database.taskRunDao(),
+                        agentOrchestrator = container.agentOrchestrator,
                     ),
                 )
                 CommandHubScreen(
@@ -107,6 +118,9 @@ fun DroidPilotApp(container: AppContainer) {
                     onNavigateToSettings = {
                         navigateTopLevel(TopDestination.SETTINGS)
                     },
+                    onOpenTaskDetail = { taskRunId ->
+                        navController.navigate("history/$taskRunId")
+                    },
                 )
             }
 
@@ -116,7 +130,37 @@ fun DroidPilotApp(container: AppContainer) {
                         taskRunDao = container.database.taskRunDao(),
                     ),
                 )
-                HistoryScreen(viewModel = historyViewModel)
+                HistoryScreen(
+                    viewModel = historyViewModel,
+                    onTaskClick = { taskRunId ->
+                        navController.navigate("history/$taskRunId")
+                    },
+                )
+            }
+
+            composable(
+                route = TASK_DETAIL_ROUTE,
+                arguments = listOf(
+                    navArgument("taskRunId") { type = NavType.LongType },
+                ),
+            ) { entry ->
+                val taskRunId = entry.arguments?.getLong("taskRunId") ?: 0L
+                val taskDetailViewModel: TaskDetailViewModel = viewModel(
+                    factory = TaskDetailViewModel.Factory(
+                        taskRunId = taskRunId,
+                        taskRunDao = container.database.taskRunDao(),
+                        actionStepDao = container.database.actionStepDao(),
+                    ),
+                )
+                TaskDetailScreen(
+                    viewModel = taskDetailViewModel,
+                    onBack = { navController.popBackStack() },
+                    onShowMessage = { msg ->
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar(msg)
+                        }
+                    },
+                )
             }
 
             composable(TopDestination.SETTINGS.route) {
