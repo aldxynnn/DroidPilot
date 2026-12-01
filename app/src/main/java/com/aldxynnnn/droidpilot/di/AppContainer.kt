@@ -5,15 +5,22 @@ import com.aldxynnnn.droidpilot.BuildConfig
 import com.aldxynnnn.droidpilot.core.accessibility.AccessibilityBridge
 import com.aldxynnnn.droidpilot.core.accessibility.ScreenObserver
 import com.aldxynnnn.droidpilot.core.accessibility.UiActionExecutor
+import com.aldxynnnn.droidpilot.core.agent.AgentOrchestrator
+import com.aldxynnnn.droidpilot.core.agent.LlmClient
 import com.aldxynnnn.droidpilot.core.agent.LlmConnectionTester
 import com.aldxynnnn.droidpilot.core.data.local.DroidPilotDatabase
 import com.aldxynnnn.droidpilot.core.data.settings.SettingsRepository
+import com.aldxynnnn.droidpilot.core.safety.SafetyGuard
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 /**
  * Container dependensi manual untuk seluruh aplikasi.
  */
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
+    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val database: DroidPilotDatabase by lazy {
         DroidPilotDatabase.getInstance(appContext)
@@ -26,8 +33,16 @@ class AppContainer(context: Context) {
         )
     }
 
+    val safetyGuard: SafetyGuard by lazy {
+        SafetyGuard()
+    }
+
+    val llmClient: LlmClient by lazy {
+        LlmClient()
+    }
+
     val connectionTester: LlmConnectionTester by lazy {
-        LlmConnectionTester()
+        LlmConnectionTester(llmClient)
     }
 
     val screenObserver: ScreenObserver
@@ -35,4 +50,17 @@ class AppContainer(context: Context) {
 
     val actionExecutor: UiActionExecutor
         get() = AccessibilityBridge
+
+    val agentOrchestrator: AgentOrchestrator by lazy {
+        AgentOrchestrator(
+            screenObserver = screenObserver,
+            actionExecutor = actionExecutor,
+            planner = llmClient,
+            safetyGuard = safetyGuard,
+            settingsRepository = settingsRepository,
+            taskRunDao = database.taskRunDao(),
+            actionStepDao = database.actionStepDao(),
+            scope = applicationScope,
+        )
+    }
 }

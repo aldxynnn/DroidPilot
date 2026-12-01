@@ -3,7 +3,7 @@ package com.aldxynnnn.droidpilot.ui.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.aldxynnnn.droidpilot.core.agent.LlmConnectionTester
+import com.aldxynnnn.droidpilot.core.agent.LlmClient
 import com.aldxynnnn.droidpilot.core.data.settings.SettingsRepository
 import com.aldxynnnn.droidpilot.core.model.AppSettings
 import com.aldxynnnn.droidpilot.core.model.ConnectionTestResult
@@ -41,7 +41,7 @@ data class SettingsUiState(
 
 class SettingsViewModel(
     private val settingsRepository: SettingsRepository,
-    private val connectionTester: LlmConnectionTester,
+    private val llmClient: LlmClient,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
@@ -215,7 +215,7 @@ class SettingsViewModel(
         )
         _uiState.update { it.copy(connectionTestState = ConnectionTestUiState.Testing) }
         viewModelScope.launch {
-            val result = connectionTester.testConnection(config)
+            val result = llmClient.testConnection(config)
             if (result is ConnectionTestResult.Success && result.remainingDailyQuota != null) {
                 settingsRepository.updateRemainingDailyQuota(result.remainingDailyQuota)
             }
@@ -227,13 +227,13 @@ class SettingsViewModel(
 
     class Factory(
         private val settingsRepository: SettingsRepository,
-        private val connectionTester: LlmConnectionTester,
+        private val llmClient: LlmClient,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return SettingsViewModel(
                 settingsRepository = settingsRepository,
-                connectionTester = connectionTester,
+                llmClient = llmClient,
             ) as T
         }
     }

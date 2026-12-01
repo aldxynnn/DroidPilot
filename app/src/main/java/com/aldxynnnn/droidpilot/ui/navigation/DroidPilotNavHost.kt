@@ -123,7 +123,7 @@ fun DroidPilotApp(container: AppContainer) {
                 val settingsViewModel: SettingsViewModel = viewModel(
                     factory = SettingsViewModel.Factory(
                         settingsRepository = container.settingsRepository,
-                        connectionTester = container.connectionTester,
+                        llmClient = container.llmClient,
                     ),
                 )
                 SettingsScreen(viewModel = settingsViewModel)
