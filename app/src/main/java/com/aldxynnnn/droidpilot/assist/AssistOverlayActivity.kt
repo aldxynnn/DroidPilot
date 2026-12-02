@@ -109,7 +109,7 @@ private data class QuickAssistChip(
 
 private val QUICK_ASSIST_CHIPS = listOf(
     QuickAssistChip(
-        label = "Cek baterai & storage",
+        label = "Cek baterai & penyimpanan",
         command = "Buka Settings, cek status baterai dan sisa penyimpanan internal, lalu laporkan ringkasannya.",
     ),
     QuickAssistChip(

@@ -444,6 +444,7 @@ private fun CommandHubHeader(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(
+                modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -472,9 +473,11 @@ private fun CommandHubHeader(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "Autonomous Android AI Copilot",
+                        text = "Asisten AI Otonom Lintas Aplikasi Android",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -958,7 +961,7 @@ private fun ActiveAgentStatusCard(
                         dotSize = 9.dp,
                     )
                     Text(
-                        text = "Agen Aktif • Step ${agentState.currentStep}/${agentState.maxSteps}",
+                        text = "Agen Aktif • Langkah ${agentState.currentStep}/${agentState.maxSteps}",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                     )

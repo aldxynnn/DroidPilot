@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aldxynnnn.droidpilot.core.data.local.entity.ActionStepEntity
 import com.aldxynnnn.droidpilot.core.data.local.entity.TaskRunEntity
+import com.aldxynnnn.droidpilot.core.model.LlmMode
 import com.aldxynnnn.droidpilot.ui.components.DroidPilotCard
 import com.aldxynnnn.droidpilot.ui.components.TaskStatusBadge
 import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
@@ -194,6 +195,7 @@ fun TaskDetailScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TaskSummaryCard(run: TaskRunEntity) {
     val formattedStart = DateFormat.getDateTimeInstance(
@@ -230,10 +232,13 @@ private fun TaskSummaryCard(run: TaskRunEntity) {
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 DetailStatChip(text = "${run.stepCount}/${run.maxSteps} langkah")
                 DetailStatChip(text = durationText)
-                DetailStatChip(text = run.modeUsed.name)
+                DetailStatChip(text = formatLlmModeLabel(run.modeUsed))
             }
         }
     }
@@ -394,7 +399,7 @@ private fun StepTimelineRow(
                             shape = RoundedCornerShape(8.dp),
                         ) {
                             Text(
-                                text = step.safetyStatus,
+                                text = formatSafetyStatusLabel(step.safetyStatus),
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
@@ -453,7 +458,7 @@ private fun StepTimelineRow(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = "Error: $err",
+                            text = "Kendala: $err",
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.danger,
@@ -472,4 +477,17 @@ private fun formatDuration(durationMs: Long): String {
         val seconds = durationMs / 1_000.0
         String.format("%.1f dtk", seconds)
     }
+}
+
+private fun formatLlmModeLabel(mode: LlmMode): String = when (mode) {
+    LlmMode.MANAGED_PROXY -> "Managed Proxy"
+    LlmMode.BYOK_GEMINI -> "BYOK Gemini"
+    LlmMode.BYOK_OPENAI_COMPATIBLE -> "BYOK OpenAI"
+}
+
+private fun formatSafetyStatusLabel(status: String): String = when (status) {
+    "CONFIRMED_BY_USER" -> "Dikonfirmasi"
+    "BLOCKED" -> "Diblokir"
+    "NEEDS_CONFIRMATION" -> "Perlu Konfirmasi"
+    else -> status
 }

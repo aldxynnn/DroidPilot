@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aldxynnnn.droidpilot.core.data.local.entity.TaskRunEntity
+import com.aldxynnnn.droidpilot.core.model.LlmMode
 import com.aldxynnnn.droidpilot.ui.components.DroidPilotCard
 import com.aldxynnnn.droidpilot.ui.components.TaskStatusBadge
 import com.aldxynnnn.droidpilot.ui.components.TintedIconBox
@@ -168,7 +169,7 @@ private fun TaskRunCard(
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MetadataChip(text = "${run.stepCount}/${run.maxSteps} langkah")
-                MetadataChip(text = run.modeUsed.name)
+                MetadataChip(text = formatLlmModeLabel(run.modeUsed))
             }
 
             val detail = run.summary ?: run.errorMessage
@@ -205,4 +206,10 @@ private fun MetadataChip(text: String) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+}
+
+private fun formatLlmModeLabel(mode: LlmMode): String = when (mode) {
+    LlmMode.MANAGED_PROXY -> "Managed Proxy"
+    LlmMode.BYOK_GEMINI -> "BYOK Gemini"
+    LlmMode.BYOK_OPENAI_COMPATIBLE -> "BYOK OpenAI"
 }

@@ -16,9 +16,12 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 
 class LlmClientTest {
 
@@ -634,5 +637,49 @@ class LlmClientTest {
         assertTrue(bodies[1].contains("\"max_completion_tokens\":${LlmClient.MIN_OPENAI_MAX_TOKENS}"))
         assertEquals(AgentActionType.DONE, response.action.action)
         assertEquals("Siap", response.action.text)
+    }
+
+    @Test
+    fun `network errors return friendly messages without leaking raw exception details`() = runBlocking {
+        val unknownHostClient = LlmClient(
+            OkHttpClient.Builder()
+                .addInterceptor { throw UnknownHostException("raw-dns-leak.internal") }
+                .build(),
+        )
+        val unknownHostPing = unknownHostClient.testConnection(
+            LlmProviderConfig(
+                mode = LlmMode.MANAGED_PROXY,
+                proxyUrl = "https://droidpilot.workers.dev",
+            ),
+        )
+        assertTrue(unknownHostPing is ConnectionTestResult.Failure)
+        val unknownMsg = (unknownHostPing as ConnectionTestResult.Failure).message
+        assertTrue(unknownMsg.contains("Tidak dapat menjangkau server AI"))
+        assertFalse(unknownMsg.contains("raw-dns-leak.internal"))
+
+        val timeoutClient = LlmClient(
+            OkHttpClient.Builder()
+                .addInterceptor { throw SocketTimeoutException("read timed out after 60000ms") }
+                .build(),
+        )
+        var caughtTimeout: LlmClientException.NetworkException? = null
+        try {
+            timeoutClient.planNextAction(
+                config = LlmProviderConfig(
+                    mode = LlmMode.MANAGED_PROXY,
+                    proxyUrl = "https://droidpilot.workers.dev",
+                ),
+                goal = "Tes timeout",
+                screen = sampleScreen,
+                history = emptyList(),
+                currentStep = 1,
+                maxSteps = 15,
+            )
+        } catch (e: LlmClientException.NetworkException) {
+            caughtTimeout = e
+        }
+        assertTrue(caughtTimeout != null)
+        assertTrue(caughtTimeout!!.message.contains("timeout"))
+        assertFalse(caughtTimeout.message.contains("60000ms"))
     }
 }

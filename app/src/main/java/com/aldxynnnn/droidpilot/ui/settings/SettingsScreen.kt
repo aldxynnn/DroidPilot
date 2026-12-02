@@ -107,7 +107,7 @@ fun SettingsScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "Settings & Safety",
+                    text = "Pengaturan & Keamanan",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                 )
@@ -350,6 +350,7 @@ private fun AiModeCard(
                     shape = RoundedCornerShape(14.dp),
                     colors = fieldColors,
                     label = { Text("URL Cloudflare Worker Proxy") },
+                    placeholder = { Text("https://droidpilot-proxy.<subdomain>.workers.dev") },
                     singleLine = true,
                     trailingIcon = {
                         IconButton(onClick = onResetProxyUrl) {
@@ -360,7 +361,7 @@ private fun AiModeCard(
                         }
                     },
                 )
-                val shortDeviceId = state.deviceId.take(8).ifBlank { "generating..." }
+                val shortDeviceId = state.deviceId.take(8).ifBlank { "menyiapkan..." }
                 val quotaInfo = state.remainingDailyQuota?.let { " • Sisa kuota: $it/hari" }.orEmpty()
                 Surface(
                     color = colors.deepSurface,
@@ -448,7 +449,7 @@ private fun AiModeCard(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
                     colors = fieldColors,
-                    label = { Text("Model Name") },
+                    label = { Text("Nama Model") },
                     singleLine = true,
                 )
 
@@ -494,7 +495,7 @@ private fun AiModeCard(
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Test Connection", fontWeight = FontWeight.Bold)
+                    Text("Uji Koneksi", fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -772,7 +773,7 @@ private fun AppBlocklistCard(
                         focusedBorderColor = colors.accentCyan,
                         unfocusedBorderColor = colors.cardBorder,
                     ),
-                    label = { Text("Package name") },
+                    label = { Text("Nama Paket Aplikasi") },
                     placeholder = { Text("com.example.bank") },
                     singleLine = true,
                 )

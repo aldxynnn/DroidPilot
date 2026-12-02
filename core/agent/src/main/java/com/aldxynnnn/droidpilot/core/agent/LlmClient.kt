@@ -27,9 +27,13 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
 import java.net.URLEncoder
+import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
 
 data class LlmPlanResponse(
     val action: AgentAction,
@@ -497,7 +501,7 @@ class LlmClient(
         }
         if (normalizedUrl.contains("example.workers.dev", ignoreCase = true)) {
             throw LlmClientException.ConfigurationException(
-                "URL Proxy masih placeholder ($normalizedUrl). Deploy folder proxy/ lalu isi URL Worker Anda atau atur DEFAULT_PROXY_URL di local.properties.",
+                "URL Proxy default belum dikonfigurasi. Isi URL Worker Anda di Settings atau beralih ke mode BYOK.",
             )
         }
         return normalizedUrl
@@ -676,12 +680,12 @@ class LlmClient(
             }
         } catch (e: IOException) {
             throw LlmClientException.NetworkException(
-                "Gagal terhubung ke server AI: ${e.message ?: e.javaClass.simpleName}",
+                friendlyNetworkErrorMessage(e),
                 e,
             )
         } catch (e: IllegalArgumentException) {
             throw LlmClientException.ConfigurationException(
-                "Konfigurasi URL tidak valid: ${e.message ?: "cek URL"}",
+                "Alamat URL server tidak valid. Periksa format URL di Settings.",
             )
         }
     }
@@ -699,10 +703,23 @@ class LlmClient(
                 onResponse(response.code, latencyMs, remaining, body)
             }
         } catch (e: IOException) {
-            ConnectionTestResult.Failure("Gagal terhubung: ${e.message ?: e.javaClass.simpleName}")
+            ConnectionTestResult.Failure(friendlyNetworkErrorMessage(e))
         } catch (e: IllegalArgumentException) {
-            ConnectionTestResult.Failure("Konfigurasi URL tidak valid: ${e.message ?: "cek URL"}")
+            ConnectionTestResult.Failure("Alamat URL server tidak valid. Periksa format URL di Settings.")
         }
+    }
+
+    private fun friendlyNetworkErrorMessage(e: IOException): String = when (e) {
+        is UnknownHostException ->
+            "Tidak dapat menjangkau server AI. Periksa koneksi internet atau URL server di Settings."
+        is SocketTimeoutException ->
+            "Koneksi ke server AI habis waktu (timeout). Periksa jaringan Anda lalu coba lagi."
+        is ConnectException ->
+            "Server AI sedang tidak dapat dihubungi. Coba beberapa saat lagi."
+        is SSLException ->
+            "Koneksi aman (HTTPS) ke server AI gagal. Periksa koneksi atau tanggal perangkat Anda."
+        else ->
+            "Gangguan jaringan saat menghubungi server AI. Periksa koneksi internet Anda lalu coba lagi."
     }
 
     private fun isValidHttpUrl(url: String): Boolean {

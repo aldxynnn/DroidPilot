@@ -1,75 +1,54 @@
-# DroidPilot — Autonomous Android UI Agent
+# DroidPilot
 
-Asisten agen UI otonom Android berbasis **Kotlin 2.x**, **Jetpack Compose (Material 3)**, **`AccessibilityService`**, dan arsitektur AI **Hybrid (Mode Gratis Siap Pakai via Cloudflare Workers Proxy dengan Multi-Provider Edge Failover + opsi BYOK)**.
+**Asisten AI Otonom Lintas Aplikasi Android**
 
-DroidPilot membaca struktur hierarki UI layar aktif secara ringkas (*Compressed UI Tree*), merencanakan langkah berikutnya melalui LLM, melakukan validasi keamanan deterministik (*SafetyGuard*), lalu mengeksekusi aksi (`OPEN_APP`, `CLICK`, `TYPE`, `SCROLL_DOWN`, `SCROLL_UP`, `BACK`, `HOME`, `WAIT`) lintas aplikasi dengan pengawasan *human-in-the-loop* melalui **Floating Live HUD**.
+[![CI](https://github.com/aldxynnn/DroidPilot/actions/workflows/ci.yml/badge.svg)](https://github.com/aldxynnn/DroidPilot/actions/workflows/ci.yml)
+![Kotlin](https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white)
+![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
+![Android](https://img.shields.io/badge/Android-10%2B%20(API%2029%2B)-3DDC84?logo=android&logoColor=white)
+![License](https://img.shields.io/badge/License-MIT-38BDF8)
 
----
+DroidPilot adalah agen UI otonom Android berbasis `AccessibilityService` dan LLM *Edge Failover* yang mampu membaca hierarki layar secara ringkas, merencanakan aksi, melewati gerbang keamanan deterministik, dan mengendalikan aplikasi lain secara *hands-free* dengan pengawasan *human-in-the-loop*.
 
-## Fitur Utama Production-Grade
-
-1. **Asisten Sistem Bawaan (`ACTION_ASSIST` + Quick Settings Tile):**
-   - Daftarkan DroidPilot sebagai **Default Digital Assistant** lewat kartu 1-tap di Command Hub atau Settings (`Settings.ACTION_VOICE_INPUT_SETTINGS` / `ACTION_MANAGE_DEFAULT_APPS_SETTINGS`).
-   - Panggil `AssistOverlayActivity` kapan saja dari layar mana pun dengan **menahan tombol Home atau Power**, atau 1-tap lewat **Quick Settings Tile** (`DroidPilotTileService`).
-   - Antarmuka *glassmorphic dark bottom sheet* dengan *edge glow* halus, *live voice waveform*, tombol beralih ketik teks, serta 3 *quick command chip*.
-2. **Perintah Suara (`SpeechRecognizer`) & Voice Summary (`TextToSpeech`):**
-   - Mendukung perintah suara **Bahasa Indonesia (`id-ID`)** dan **Inggris (`en-US`)** langsung di `CommandHubScreen` maupun otomatis saat `AssistOverlayActivity` terbuka.
-   - Fitur opsional **Voice Summary (`TextToSpeech`)** (aktif secara default, dapat diatur di Settings) membacakan ringkasan hasil akhir secara singkat ketika agen mencapai status `DONE`.
-3. **Reliabilitas LLM & Multi-Provider Edge Failover (`proxy/` + `LlmClient`):**
-   - **Multi-Provider Edge Failover:** Cloudflare Worker memanggil **Google Gemini** terlebih dahulu dan otomatis melakukan *failover* ke **Groq (`openai/gpt-oss-120b`)** bila Gemini mengalami gangguan atau limit.
-   - **Reasoning Model Safe (`max_tokens >= 1024`):** Semua request OpenAI-Compatible (termasuk Groq failover) mengirim `max_tokens` / `max_completion_tokens` minimal `1536` token agar model reasoning tidak terpotong sebelum menulis JSON.
-   - **Zero-Crash HTTP 400 / 429 / 503 Recovery:** Jika provider mengembalikan HTTP `400` (`Failed to validate JSON` / `json_validate_failed` / `response_format`), sistem otomatis retry tanpa `response_format` dan mengekstrak objek JSON `{...}` secara tangguh lewat `AgentActionParser`. Error `429`/`503` ditangani dengan auto-retry membaca header `Retry-After` atau durasi di pesan error (maks 3x retry).
-   - **Pencocokan `OPEN_APP` Bilingual:** `ActionExecutor.OPEN_APP` mencocokkan `packageName`, label aktivitas/aplikasi (case-insensitive), serta sinonim bilingual ID/EN (misal `"Pengaturan"`/`"Settings"`, `"Kalkulator"`/`"Calculator"`, `"Kamera"`/`"Camera"`, `"Chrome"`).
-
----
-
-## Demo Video (45 Detik)
-
-> **[PLACEHOLDER VIDEO DEMO 45 DETIK]**
+> ### 🎬 Video Demo 45 Detik & Rilis v0.1.0
 >
-> Rekam layar HP Android selama ±45 detik yang menampilkan:
-> 1. Panggil DroidPilot dengan **tahan tombol Home/Power** atau **Quick Settings Tile**, lalu ucapkan perintah suara.
-> 2. **Floating Live HUD** mengendalikan aplikasi lain secara otonom (*Step X/Y*, Pause/Resume, Emergency **STOP**).
-> 3. **Safety Guardrail** memicu kartu konfirmasi *Lanjutkan / Batalkan* sebelum aksi sensitif.
-> 4. Hasil akhir dibacakan singkat oleh **Voice Summary (TTS)** dan tersimpan di **Task History & Action Replay**.
+> | 🎥 **Video Demo 45 Detik** | 📦 **Download APK v0.1.0** |
+> | :--- | :--- |
+> | `[PLACEHOLDER: Sematkan GIF / MP4 / Link YouTube Demo 45 Detik di sini]`<br>1. Panggil DroidPilot dengan **tahan tombol Home/Power** & ucapkan perintah.<br>2. **Floating Live HUD** menjalankan aksi lintas aplikasi secara otonom.<br>3. **Safety Gate** meminta konfirmasi sebelum aksi sensitif.<br>4. **Voice Summary (TTS)** membacakan hasil akhir & tersimpan di **History**. | **[Download DroidPilot v0.1.0 APK](https://github.com/aldxynnn/DroidPilot/releases/tag/v0.1.0)**<br>Siap pakai langsung dengan kuota demo gratis **20 langkah/hari** (tanpa perlu setup API Key). |
 
 ---
 
-## Arsitektur Observe–Plan–Act–Verify
-
-Setiap tugas dijalankan oleh `AgentOrchestrator` (`:core:agent`) dalam loop terkontrol:
+## Arsitektur Loop Agen (`Observe → Plan → Act → Verify`)
 
 ```mermaid
 flowchart LR
-    A["1. Observe\n(AccessibilityService +\nUiTreeCompressor)"] --> B["2. Safety Check\n(App Blocklist, Step Budget,\nStuck Detector)"]
-    B --> C["3. Plan\n(Managed Proxy Failover\natau BYOK)"]
-    C --> D["4. Action Safety Gate\n(Sensitive Keyword Gate &\nASK_CONFIRMATION)"]
-    D --> E["5. Act\n(ActionExecutor /\ndispatchGesture)"]
-    E --> F["6. Verify & Persist\n(Room DB + Floating HUD\n+ Voice Summary TTS)"]
-    F -->|Lanjut| A
+    A["1. Observe<br/>AccessibilityService +<br/>UiTreeCompressor (max 60 node)"] --> B["2. Safety Check<br/>App Blocklist, Step Budget,<br/>Stuck Detector"]
+    B --> C["3. Plan<br/>Cloudflare Edge Proxy<br/>(Gemini → Groq Failover) / BYOK"]
+    C --> D["4. Safety Gate<br/>Sensitive Keyword Gate &<br/>ASK_CONFIRMATION"]
+    D --> E["5. Act<br/>ActionExecutor /<br/>dispatchGesture"]
+    E --> F["6. Verify & Persist<br/>Room DB + Floating HUD<br/>+ Voice Summary TTS"]
+    F -->|Langkah Berikutnya| A
 ```
-
-1. **Observe:** `AgentAccessibilityService` menangkap `rootInActiveWindow`, lalu `UiTreeCompressor` memangkas node tak terlihat/kosong, membatasi maksimal **60 node** terpenting, menetapkan ID integer `1..N`, dan menghitung `screenHash` (SHA-256). Tidak ada XML penuh atau *screenshot* yang dikirim ke LLM.
-2. **Safety Check:** `SafetyGuard` memeriksa `packageName` terhadap *App Blocklist*, memastikan langkah belum melampaui batas (`maxSteps`), dan mendeteksi *loop* jika `screenHash` identik 3 kali berturut-turut.
-3. **Plan:** `PromptBuilder` mengirim *System Prompt*, riwayat 3 langkah terakhir, dan JSON *CompressedScreen* ke `LlmClient`. LLM mengembalikan tepat satu objek JSON `AgentAction`.
-4. **Action Safety Gate:** Sebelum `CLICK` dijalankan, `SafetyGuard` memeriksa teks dan `contentDescription` node target terhadap kata kunci sensitif. Jika cocok (atau jika LLM mengembalikan `ASK_CONFIRMATION` / `requiresConfirmation = true`), loop dijeda dan kartu konfirmasi ditampilkan di **Floating Live HUD**.
-5. **Act:** `ActionExecutor` menjalankan aksi pada node target (dengan *fallback* `dispatchGesture` pada titik tengah `bounds` bila diperlukan).
-6. **Verify & Persist:** Setiap langkah (`thought`, `action`, target, status keamanan, dan durasi ms) disimpan secara *real-time* ke **Room Database** agar bisa ditinjau ulang di layar **Task History & Action Replay**.
 
 ---
 
-## Arsitektur Keamanan Hybrid Proxy (Zero Hardcoded Key) & Safety Guardrails
+## Fitur Unggulan
 
-### 1. Hybrid AI Connection (Zero Hardcoded API Key di APK)
-- **Mode Siap Pakai (Default):** APK tidak pernah menyimpan API Key LLM. Aplikasi mengirim *payload* terkompresi ke `POST <proxyUrl>/v1/plan` dengan header `X-Device-Id` (UUID acak per instalasi).
-- **Cloudflare Workers Proxy (`proxy/`):** API key (`GEMINI_API_KEY` dan opsional `GROQ_API_KEY` untuk failover) disimpan aman sebagai **Cloudflare Worker Secret** di server dan dibatasi oleh *rate limit* harian (default **20 langkah/hari** per kombinasi `X-Device-Id` + IP) dengan header `X-RateLimit-Remaining`.
-- **Mode BYOK (Opsional di Settings):** Pengguna dapat beralih ke **BYOK Gemini** atau **BYOK OpenAI-Compatible** (Groq, OpenRouter, dll.) menggunakan API key pribadi yang disimpan terenkripsi menggunakan Android Keystore (AES-256-GCM).
+- **Hold Home / Power Assistant (`ACTION_ASSIST`):** Atur DroidPilot sebagai *Default Digital Assistant* agar bisa dipanggil kapan saja dari layar mana pun melalui *glassmorphic voice sheet*.
+- **Voice Command & Voice Summary (`SpeechRecognizer` + `TTS`):** Mendukung perintah suara **Bahasa Indonesia (`id-ID`)** dan **Inggris (`en-US`)**, serta membacakan ringkasan hasil akhir secara otomatis saat tugas selesai (`DONE`).
+- **Floating Live HUD (`TYPE_APPLICATION_OVERLAY`):** Pantau status langkah (*Langkah X/Y*), jeda/lanjutkan eksekusi, konfirmasi aksi sensitif, atau tekan tombol merah **STOP** kapan saja.
+- **Quick Settings Tile (`DroidPilotTileService`):** Akses 1-tap langsung dari panel notifikasi Android.
+- **Safety Guardrails & Action Replay:** Setiap langkah beserta alasan AI (`thought`), target node, dan durasi tersimpan di **Room Database** untuk audit di **Task History**.
 
-### 2. Empat Lapisan Safety Guardrails (`:core:safety`)
-- **App Blocklist:** Memblokir aplikasi sensitif (mobile banking, e-wallet, password manager, authenticator) secara bawaan dan dapat dikustomisasi di Settings.
-- **Deterministic Sensitive Keyword Gate:** Memaksa konfirmasi manual di overlay sebelum klik tombol yang mengandung kata seperti `bayar`, `pay`, `transfer`, `checkout`, `beli sekarang`, `buat pesanan`, `place order`, `kirim`, `send`, `hapus`, `delete`, `konfirmasi`, `pin`, `otp`.
-- **Floating Emergency Stop:** Tombol merah **STOP** di Floating Live HUD (`TYPE_APPLICATION_OVERLAY`) dan di notifikasi `AgentForegroundService` langsung membatalkan Coroutine `Job` aktif.
-- **Step Budget & Stuck Detector:** Batas langkah default **15 langkah** (maks 30) dan penghentian otomatis jika `screenHash` tidak berubah selama 3 langkah berturut-turut.
+---
+
+## Keamanan & Privasi
+
+- **Zero Hardcoded API Key:** APK tidak pernah menyimpan API key LLM. Mode default (*Managed Proxy*) berkomunikasi ke Cloudflare Workers menggunakan `X-Device-Id` acak per perangkat dengan batas demo **20 langkah/hari**.
+- **Mode BYOK Terenkripsi:** Pengguna dapat beralih ke **BYOK Gemini** atau **BYOK OpenAI-Compatible** (Groq, OpenRouter, dll.); API key disimpan terenkripsi via **Android Keystore (`AES-256-GCM`)**.
+- **App Blocklist:** Otomatis menghentikan agen (`BLOCKED_BY_SAFETY`) saat layar aktif berasal dari aplikasi sensitif (mobile banking, e-wallet, password manager, authenticator).
+- **Sensitive Keyword Gate:** Menjeda eksekusi dan memunculkan dialog konfirmasi manual di Floating HUD sebelum mengetuk elemen berisiko (`bayar`, `pay`, `transfer`, `checkout`, `hapus`, `delete`, `konfirmasi`, `otp`, `pin`).
+- **Privasi Data Layar:** Hanya JSON terkompresi maksimal **60 node** yang dikirim ke model AI—tanpa *screenshot* dan tanpa dump XML penuh.
 
 ---
 
@@ -77,67 +56,78 @@ flowchart LR
 
 ```text
 DroidPilot/
-├── app/                   # UI Compose Material 3, AssistOverlayActivity, DroidPilotTileService, VoiceInput/TTS, FloatingHudManager
+├── app/                   # Jetpack Compose UI, AssistOverlayActivity, FloatingHudManager, TileService, Voice/TTS
 ├── core/
-│   ├── model/             # Data class bersama (UiNode, CompressedScreen, AgentAction, AgentState, SafetyVerdict)
+│   ├── model/             # Kontrak data bersama (UiNode, CompressedScreen, AgentAction, SafetyVerdict)
 │   ├── accessibility/     # AgentAccessibilityService, UiTreeCompressor, ActionExecutor, AppLaunchMatcher
 │   ├── safety/            # SafetyGuard (App Blocklist, Keyword Gate, Stuck Detector, Step Budget)
-│   ├── agent/             # LlmClient (Managed Proxy + BYOK), AgentActionParser, PromptBuilder, AgentOrchestrator
-│   └── data/              # Room DB (TaskRunEntity, ActionStepEntity, RoutineEntity) & SettingsRepository
-└── proxy/                 # Cloudflare Workers TypeScript proxy dengan Multi-Provider Failover (wrangler.toml + src/index.ts)
+│   ├── agent/             # AgentOrchestrator, LlmClient (Proxy + BYOK + 400/429/503 recovery), PromptBuilder
+│   └── data/              # Room Database (TaskRun, ActionStep, Routine) & SettingsRepository (Keystore)
+├── proxy/                 # Cloudflare Workers TypeScript proxy dengan Gemini → Groq edge failover
+├── docs/
+│   └── SPEC.md            # Spesifikasi arsitektur teknis lengkap
+└── .github/workflows/
+    └── ci.yml             # GitHub Actions CI (Android unit tests & proxy TypeScript typecheck)
 ```
 
 ---
 
-## Panduan Singkat Deploy Cloudflare Workers Gratis
+## Tech Stack
 
-1. Masuk ke folder `proxy/` dan pasang dependensi:
-   ```bash
-   cd proxy
-   npm install
-   ```
-2. Login ke akun Cloudflare gratis:
-   ```bash
-   npx wrangler login
-   ```
-3. Simpan API Key sebagai secret server-side (tidak pernah masuk ke Git/APK):
-   ```bash
-   npx wrangler secret put GEMINI_API_KEY
-   npx wrangler secret put GROQ_API_KEY
-   ```
-4. Deploy Worker:
-   ```bash
-   npx wrangler deploy
-   ```
-5. Salin URL Worker yang dihasilkan (misalnya `https://droidpilot-proxy.<subdomain>.workers.dev`), lalu tambahkan ke `local.properties` di root proyek:
-   ```properties
-   DEFAULT_PROXY_URL=https://droidpilot-proxy.<subdomain>.workers.dev
-   ```
+| Lapisan | Teknologi |
+| :--- | :--- |
+| **Android & UI** | Kotlin 2.2, Jetpack Compose (Material 3), Navigation Compose, Coroutines & StateFlow |
+| **Otomasi & Suara** | `AccessibilityService`, `dispatchGesture`, `SpeechRecognizer`, `TextToSpeech`, `TileService` |
+| **Data & Keamanan** | Room Database, DataStore Preferences, Android Keystore (`AES-256-GCM`) |
+| **Jaringan & Edge AI** | OkHttp, Kotlinx Serialization, Cloudflare Workers (TypeScript), Google Gemini + Groq Failover |
+| **Testing & CI** | JUnit 4, OkHttp Interceptor Mocks, TypeScript (`tsc --noEmit`), GitHub Actions |
 
 ---
 
-## Build, Unit Test & Instalasi APK ke HP Android
+## Cara Instalasi & Uji Coba (3 Langkah)
 
-### Build & Jalankan Unit Test
+### 1. Pasang APK ke Perangkat Android (Android 10+)
+Unduh APK dari halaman **[GitHub Releases v0.1.0](https://github.com/aldxynnn/DroidPilot/releases/tag/v0.1.0)** (atau build sendiri dengan `./gradlew assembleDebug` → `app/build/outputs/apk/debug/app-debug.apk`) lalu pasang di perangkat Android.
+
+### 2. Aktifkan Izin Sistem (Penting untuk Android 13+)
+Buka **DroidPilot → Command Hub** dan aktifkan:
+1. **Accessibility Service** (DroidPilot)
+2. **Display Over Other Apps** (Overlay)
+3. **Mikrofon** *(saat pertama kali memakai perintah suara)*
+
+> [!IMPORTANT]
+> **Catatan Android 13+ untuk APK Sideload:** Jika tombol **Accessibility Service DroidPilot** berwarna abu-abu / terkunci (*Restricted setting*), buka **Settings → Apps → DroidPilot → ikon titik tiga (⋮) di pojok kanan atas → Allow restricted settings** (*Izinkan pengaturan yang dibatasi*), lalu kembali ke menu Accessibility untuk mengaktifkannya.
+
+### 3. Jalankan Perintah Pertama
+Pilih salah satu **Quick Routines**, ketik perintah Anda di **Command Hub**, atau atur DroidPilot sebagai **Default Digital Assistant** lalu tahan tombol **Home / Power** dan ucapkan:
+> *"Buka Settings, cek sisa penyimpanan internal, lalu laporkan hasilnya."*
+
+---
+
+<details>
+<summary>Panduan Developer: Build Lokal & Deploy Cloudflare Worker Proxy</summary>
+
+### Build & Unit Test Lokal
 ```bash
+# Android debug APK & seluruh unit test
 ./gradlew assembleDebug testDebugUnitTest
-```
-Di Windows PowerShell:
-```powershell
-.\gradlew.bat assembleDebug testDebugUnitTest
-```
-APK debug akan terbentuk di:
-`app/build/outputs/apk/debug/app-debug.apk`
 
-### Instalasi & Pengaturan Asisten ke HP Android (Android 10+)
-1. Aktifkan **USB Debugging** di HP Android dan sambungkan via USB.
-2. Pasang APK melalui `adb`:
-   ```bash
-   adb install -r app/build/outputs/apk/debug/app-debug.apk
-   ```
-3. Buka aplikasi **DroidPilot → Command Hub**, lalu aktifkan izin:
-   - **Accessibility Service** (DroidPilot)
-   - **Display Over Other Apps** (Overlay)
-   - **Mikrofon** (saat menekan tombol Mic atau memanggil asisten)
-4. *(Opsional)* Ketuk **Pilih Default** pada kartu Asisten untuk menetapkan DroidPilot sebagai **Default Digital Assistant** (dipanggil lewat tahan tombol Home/Power), atau tambahkan tile **DroidPilot** ke **Quick Settings**.
-5. Pilih **Quick Routines**, ketik perintah, atau ucapkan perintah suara, lalu tekan **Jalankan**.
+# Typecheck Cloudflare Worker proxy
+cd proxy && npm ci && npm run typecheck
+```
+
+### Deploy Proxy Sendiri (Gratis di Cloudflare Workers)
+```bash
+cd proxy
+npm install
+npx wrangler login
+npx wrangler secret put GEMINI_API_KEY
+npx wrangler secret put GROQ_API_KEY
+npx wrangler deploy
+```
+Tambahkan URL Worker Anda ke `local.properties` di root proyek:
+```properties
+DEFAULT_PROXY_URL=https://droidpilot-proxy.<subdomain>.workers.dev
+```
+
+</details>
