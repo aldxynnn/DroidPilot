@@ -6,6 +6,7 @@ import com.aldxynnnn.droidpilot.core.model.ConnectionTestResult
 import com.aldxynnnn.droidpilot.core.model.LlmMode
 import com.aldxynnnn.droidpilot.core.model.LlmProviderConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -77,6 +78,7 @@ interface AgentPlanner {
  */
 class LlmClient(
     private val client: OkHttpClient = defaultOkHttpClient(),
+    private val sleeper: suspend (Long) -> Unit = { delay(it) },
 ) : AgentPlanner {
 
     private val json = Json {
@@ -129,7 +131,7 @@ class LlmClient(
             }
         }
 
-    private fun planViaManagedProxy(
+    private suspend fun planViaManagedProxy(
         config: LlmProviderConfig,
         goal: String,
         screen: CompressedScreen,
@@ -153,7 +155,14 @@ class LlmClient(
             requestBuilder.header("X-Device-Id", config.deviceId.trim())
         }
 
-        val (statusCode, rawBody, remainingQuota, latencyMs) = executeHttp(requestBuilder.build())
+        val result = executeHttpWithRetry(
+            request = requestBuilder.build(),
+            isNonRetryable429 = { body -> isDailyQuotaExceeded(body) },
+        )
+        val statusCode = result.statusCode
+        val rawBody = result.body
+        val remainingQuota = result.remainingQuota
+        val latencyMs = result.latencyMs
         if (statusCode == 429) {
             val (quotaMsg, resetAt) = extractQuotaExceededDetails(rawBody)
             throw LlmClientException.QuotaExceededException(
@@ -176,7 +185,7 @@ class LlmClient(
         )
     }
 
-    private fun planViaGemini(
+    private suspend fun planViaGemini(
         config: LlmProviderConfig,
         goal: String,
         screen: CompressedScreen,
@@ -241,7 +250,10 @@ class LlmClient(
             .post(requestPayload.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
-        val (statusCode, rawBody, _, latencyMs) = executeHttp(request)
+        val result = executeHttpWithRetry(request)
+        val statusCode = result.statusCode
+        val rawBody = result.body
+        val latencyMs = result.latencyMs
         if (statusCode !in 200..299) {
             val detail = extractErrorMessage(rawBody) ?: "HTTP $statusCode"
             throw LlmClientException.NetworkException("Gemini API error ($statusCode): $detail")
@@ -256,7 +268,7 @@ class LlmClient(
         )
     }
 
-    private fun planViaOpenAiCompatible(
+    private suspend fun planViaOpenAiCompatible(
         config: LlmProviderConfig,
         goal: String,
         screen: CompressedScreen,
@@ -281,21 +293,36 @@ class LlmClient(
             maxSteps = maxSteps,
         )
 
+        var includeResponseFormat = true
+        var useMaxCompletionTokens = false
         var result = executeOpenAiChatCompletion(
             baseUrl = baseUrl,
             apiKey = apiKey,
             model = model,
             userPrompt = userPrompt,
-            includeResponseFormat = true,
+            includeResponseFormat = includeResponseFormat,
+            useMaxCompletionTokens = useMaxCompletionTokens,
         )
 
-        if (result.statusCode == 400 && isResponseFormatUnsupportedError(result.body)) {
+        var adjustments = 0
+        while (result.statusCode == 400 && adjustments < 2) {
+            adjustments++
+            when {
+                includeResponseFormat && shouldRetryWithoutResponseFormat(result.body) -> {
+                    includeResponseFormat = false
+                }
+                !useMaxCompletionTokens && shouldRetryWithMaxCompletionTokens(result.body) -> {
+                    useMaxCompletionTokens = true
+                }
+                else -> break
+            }
             result = executeOpenAiChatCompletion(
                 baseUrl = baseUrl,
                 apiKey = apiKey,
                 model = model,
                 userPrompt = userPrompt,
-                includeResponseFormat = false,
+                includeResponseFormat = includeResponseFormat,
+                useMaxCompletionTokens = useMaxCompletionTokens,
             )
         }
 
@@ -315,16 +342,22 @@ class LlmClient(
         )
     }
 
-    private fun executeOpenAiChatCompletion(
+    private suspend fun executeOpenAiChatCompletion(
         baseUrl: String,
         apiKey: String,
         model: String,
         userPrompt: String,
         includeResponseFormat: Boolean,
+        useMaxCompletionTokens: Boolean = false,
     ): HttpCallResult {
         val payload = buildJsonObject {
             put("model", model)
             put("temperature", 0.1)
+            if (useMaxCompletionTokens) {
+                put("max_completion_tokens", MIN_OPENAI_MAX_TOKENS)
+            } else {
+                put("max_tokens", MIN_OPENAI_MAX_TOKENS)
+            }
             if (includeResponseFormat) {
                 put(
                     "response_format",
@@ -358,7 +391,7 @@ class LlmClient(
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
-        return executeHttp(request)
+        return executeHttpWithRetry(request)
     }
 
     private fun testManagedProxy(config: LlmProviderConfig): ConnectionTestResult {
@@ -501,20 +534,28 @@ class LlmClient(
             ?: throw LlmClientException.ParseException("Field 'choices[0].message' tidak ditemukan.")
 
         val contentElement = message["content"]
-            ?: throw LlmClientException.ParseException("Field 'message.content' kosong.")
-
-        val text = when (contentElement) {
+        val primaryText = when (contentElement) {
             is JsonPrimitive -> contentElement.contentOrNull.orEmpty()
             is JsonArray -> contentElement.mapNotNull { item ->
                 (item as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull
             }.joinToString("\n")
-            else -> contentElement.toString()
+            else -> contentElement?.toString().orEmpty()
         }.trim()
 
-        if (text.isEmpty()) {
-            throw LlmClientException.ParseException("Konten respons model kosong.")
+        if (primaryText.isNotEmpty()) {
+            return primaryText
         }
-        return text
+
+        val reasoningFallback = listOf("reasoning_content", "reasoning")
+            .firstNotNullOfOrNull { key ->
+                (message[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.contains('{') }
+            }
+
+        if (!reasoningFallback.isNullOrEmpty()) {
+            return reasoningFallback
+        }
+
+        throw LlmClientException.ParseException("Konten respons model kosong.")
     }
 
     private fun extractQuotaExceededDetails(rawBody: String): Pair<String, String?> {
@@ -547,9 +588,15 @@ class LlmClient(
         return (obj[key] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
     }
 
-    private fun isResponseFormatUnsupportedError(rawBody: String): Boolean {
-        return rawBody.contains("response_format", ignoreCase = true) ||
-            rawBody.contains("json_object", ignoreCase = true)
+    private fun shouldRetryWithoutResponseFormat(rawBody: String): Boolean {
+        return RESPONSE_FORMAT_FALLBACK_KEYWORDS.any { keyword ->
+            rawBody.contains(keyword, ignoreCase = true)
+        }
+    }
+
+    private fun shouldRetryWithMaxCompletionTokens(rawBody: String): Boolean {
+        return rawBody.contains("max_completion_tokens", ignoreCase = true) ||
+            (rawBody.contains("max_tokens", ignoreCase = true) && rawBody.contains("unsupported", ignoreCase = true))
     }
 
     private fun parseJsonObjectOrNull(rawBody: String): JsonObject? {
@@ -560,18 +607,71 @@ class LlmClient(
         }
     }
 
+    private suspend fun executeHttpWithRetry(
+        request: Request,
+        isNonRetryable429: (String) -> Boolean = { false },
+    ): HttpCallResult {
+        var attempt = 0
+        while (true) {
+            val result = executeHttp(request)
+            val isRetryable = result.statusCode == 503 ||
+                (result.statusCode == 429 && !isNonRetryable429(result.body))
+            if (!isRetryable || attempt >= MAX_RETRY_ATTEMPTS) {
+                return result
+            }
+            val delayMs = resolveRetryDelayMs(result.retryAfterHeader, result.body)
+            sleeper(delayMs)
+            attempt++
+        }
+    }
+
+    internal fun resolveRetryDelayMs(retryAfterHeader: String?, rawBody: String): Long {
+        val headerSeconds = retryAfterHeader?.trim()?.toDoubleOrNull()
+        if (headerSeconds != null && headerSeconds > 0.0) {
+            return (headerSeconds * 1_000.0).toLong().coerceIn(1L, MAX_RETRY_DELAY_MS)
+        }
+
+        val searchText = extractErrorMessage(rawBody) ?: rawBody
+        val contextualMatch = RETRY_CONTEXT_REGEX.find(searchText)
+        if (contextualMatch != null) {
+            val value = contextualMatch.groupValues[1].toDoubleOrNull()
+            val unit = contextualMatch.groupValues[2].lowercase()
+            if (value != null && value > 0.0) {
+                val ms = if (unit == "ms") value.toLong() else (value * 1_000.0).toLong()
+                if (ms > 0L) return ms.coerceIn(1L, MAX_RETRY_DELAY_MS)
+            }
+        }
+
+        val secondsMatch = RETRY_SECONDS_REGEX.find(searchText)
+        if (secondsMatch != null) {
+            val seconds = secondsMatch.groupValues[1].toDoubleOrNull()
+            if (seconds != null && seconds > 0.0) {
+                return (seconds * 1_000.0).toLong().coerceIn(1L, MAX_RETRY_DELAY_MS)
+            }
+        }
+
+        return DEFAULT_RETRY_DELAY_MS
+    }
+
+    private fun isDailyQuotaExceeded(rawBody: String): Boolean {
+        val obj = parseJsonObjectOrNull(rawBody) ?: return false
+        return (obj["error"] as? JsonPrimitive)?.contentOrNull == "daily_quota_exceeded"
+    }
+
     private fun executeHttp(request: Request): HttpCallResult {
         val startNanos = System.nanoTime()
         return try {
             client.newCall(request).execute().use { response ->
                 val latencyMs = ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(1L)
                 val remaining = response.header("X-RateLimit-Remaining")?.toIntOrNull()
+                val retryAfterHeader = response.header("Retry-After")
                 val bodyString = response.body?.string().orEmpty()
                 HttpCallResult(
                     statusCode = response.code,
                     body = bodyString,
                     remainingQuota = remaining,
                     latencyMs = latencyMs,
+                    retryAfterHeader = retryAfterHeader,
                 )
             }
         } catch (e: IOException) {
@@ -624,10 +724,32 @@ class LlmClient(
         val body: String,
         val remainingQuota: Int?,
         val latencyMs: Long,
+        val retryAfterHeader: String? = null,
     )
 
     companion object {
+        internal const val MIN_OPENAI_MAX_TOKENS = 1536
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        private const val MAX_RETRY_ATTEMPTS = 3
+        private const val DEFAULT_RETRY_DELAY_MS = 4_000L
+        private const val MAX_RETRY_DELAY_MS = 15_000L
+        private val RESPONSE_FORMAT_FALLBACK_KEYWORDS = listOf(
+            "failed to validate json",
+            "json_validate_failed",
+            "failed_generation",
+            "response_format",
+            "json_object",
+            "json mode",
+            "json_mode",
+            "structured output",
+            "could not parse",
+        )
+        private val RETRY_CONTEXT_REGEX = Regex(
+            """(?i)(?:try again in|retry(?:\s+after|\s+in)?|wait(?:\s+for)?|retryDelay["']?\s*[:=]\s*["']?)\s*(\d+(?:\.\d+)?)\s*(ms|seconds?|secs?|s\b)""",
+        )
+        private val RETRY_SECONDS_REGEX = Regex(
+            """(?i)(\d+(?:\.\d+)?)\s*(?:seconds?|secs?|s\b)""",
+        )
 
         fun defaultOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)

@@ -11,6 +11,7 @@ import com.aldxynnnn.droidpilot.core.agent.LlmConnectionTester
 import com.aldxynnnn.droidpilot.core.data.local.DroidPilotDatabase
 import com.aldxynnnn.droidpilot.core.data.settings.SettingsRepository
 import com.aldxynnnn.droidpilot.core.safety.SafetyGuard
+import com.aldxynnnn.droidpilot.voice.VoiceSummarySpeaker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -43,6 +44,10 @@ class AppContainer(context: Context) {
 
     val connectionTester: LlmConnectionTester by lazy {
         LlmConnectionTester(llmClient)
+    }
+
+    val voiceSummarySpeaker: VoiceSummarySpeaker by lazy {
+        VoiceSummarySpeaker(appContext)
     }
 
     val screenObserver: ScreenObserver

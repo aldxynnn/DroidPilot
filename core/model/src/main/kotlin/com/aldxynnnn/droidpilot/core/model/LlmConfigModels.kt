@@ -24,8 +24,8 @@ data class LlmProviderConfig(
     val modelName: String = DEFAULT_GEMINI_MODEL,
 ) {
     companion object {
-        const val DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
-        const val DEFAULT_OPENAI_MODEL = "llama-3.3-70b-versatile"
+        const val DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+        const val DEFAULT_OPENAI_MODEL = "openai/gpt-oss-20b"
         const val DEFAULT_OPENAI_BASE_URL = "https://api.groq.com/openai/v1"
     }
 }
@@ -39,6 +39,7 @@ data class AppSettings(
     val stepDelayMs: Long = DEFAULT_STEP_DELAY_MS,
     val blockedPackages: Set<String> = DefaultSafetyConfig.DEFAULT_BLOCKED_PACKAGES,
     val remainingDailyQuota: Int? = null,
+    val voiceSummaryEnabled: Boolean = true,
 ) {
     companion object {
         const val DEFAULT_MAX_STEPS = 15

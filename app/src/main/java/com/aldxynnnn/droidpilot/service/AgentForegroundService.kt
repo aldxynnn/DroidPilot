@@ -17,8 +17,10 @@ import com.aldxynnnn.droidpilot.DroidPilotApplication
 import com.aldxynnnn.droidpilot.MainActivity
 import com.aldxynnnn.droidpilot.core.agent.AgentOrchestrator
 import com.aldxynnnn.droidpilot.core.agent.AgentRunUiState
+import com.aldxynnnn.droidpilot.core.data.settings.SettingsRepository
 import com.aldxynnnn.droidpilot.core.model.AgentState
 import com.aldxynnnn.droidpilot.overlay.FloatingHudManager
+import com.aldxynnnn.droidpilot.voice.VoiceSummarySpeaker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,6 +37,8 @@ class AgentForegroundService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private lateinit var orchestrator: AgentOrchestrator
+    private lateinit var settingsRepository: SettingsRepository
+    private lateinit var voiceSummarySpeaker: VoiceSummarySpeaker
     private lateinit var notificationManager: NotificationManager
     private lateinit var floatingHudManager: FloatingHudManager
 
@@ -45,6 +49,8 @@ class AgentForegroundService : Service() {
         super.onCreate()
         val container = (application as DroidPilotApplication).container
         orchestrator = container.agentOrchestrator
+        settingsRepository = container.settingsRepository
+        voiceSummarySpeaker = container.voiceSummarySpeaker
         notificationManager = getSystemService(NotificationManager::class.java)
         ensureNotificationChannels()
 
@@ -77,6 +83,7 @@ class AgentForegroundService : Service() {
                     stopSelf()
                     return START_NOT_STICKY
                 }
+                voiceSummarySpeaker.stop()
                 promoteToForeground(orchestrator.uiState.value)
                 hasSeenActiveState = false
                 observeOrchestratorState()
@@ -132,6 +139,16 @@ class AgentForegroundService : Service() {
                     AgentState.CANCELLED,
                     AgentState.BLOCKED_BY_SAFETY -> {
                         if (hasSeenActiveState) {
+                            if (state.status == AgentState.COMPLETED) {
+                                val voiceEnabled = runCatching {
+                                    settingsRepository.getSettings().voiceSummaryEnabled
+                                }.getOrDefault(true)
+                                if (voiceEnabled) {
+                                    val summary = state.finalSummary?.takeIf { it.isNotBlank() }
+                                        ?: "Tugas DroidPilot selesai."
+                                    voiceSummarySpeaker.speakSummary(summary)
+                                }
+                            }
                             floatingHudManager.hide()
                             postCompletionNotification(state)
                             ServiceCompat.stopForeground(this@AgentForegroundService, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -147,6 +164,7 @@ class AgentForegroundService : Service() {
 
     private fun stopAgentAndService() {
         hasSeenActiveState = false
+        voiceSummarySpeaker.stop()
         orchestrator.cancelTask()
         floatingHudManager.hide()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)

@@ -1,6 +1,8 @@
 export interface Env {
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
+  GROQ_API_KEY?: string;
+  GROQ_MODEL?: string;
   DAILY_LIMIT?: string;
   RATE_LIMIT_KV?: KVNamespace;
 }
@@ -81,11 +83,44 @@ interface GeminiResponsePayload {
   };
 }
 
+interface OpenAiChatResponsePayload {
+  choices?: Array<{
+    message?: {
+      content?: string | Array<{ text?: string }>;
+      reasoning?: string;
+      reasoning_content?: string;
+    };
+  }>;
+  error?: {
+    message?: string;
+    type?: string;
+    code?: string | number;
+  };
+}
+
+class UpstreamHttpError extends Error {
+  readonly status: number;
+  readonly retryAfterMs?: number;
+
+  constructor(message: string, status: number, retryAfterMs?: number) {
+    super(message);
+    this.name = "UpstreamHttpError";
+    this.status = status;
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
 const DEFAULT_DAILY_LIMIT = 20;
-const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
+const DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b";
+const GROQ_CHAT_COMPLETIONS_URL = "https://api.groq.com/openai/v1/chat/completions";
+const OPENAI_MAX_COMPLETION_TOKENS = 1536;
+const MAX_UPSTREAM_RETRIES = 3;
+const DEFAULT_WORKER_RETRY_DELAY_MS = 1500;
+const MAX_WORKER_RETRY_DELAY_MS = 5000;
 const MAX_GOAL_LENGTH = 2000;
 const MAX_NODES_PER_SCREEN = 150;
-const MAX_HISTORY_STEPS = 5;
+const MAX_HISTORY_STEPS = 3;
 
 const ALLOWED_ACTIONS = new Set<AgentActionType>([
   "OPEN_APP",
@@ -133,7 +168,7 @@ const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, X-Device-Id",
   "Access-Control-Expose-Headers":
-    "X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After",
+    "X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After, X-LLM-Provider",
 };
 
 // Mirror in-memory rate limit per isolate sebagai fallback tambahan selain KV/Cache API.
@@ -169,6 +204,9 @@ export default {
 async function handleHealth(request: Request, env: Env): Promise<Response> {
   const dailyLimit = resolveDailyLimit(env.DAILY_LIMIT);
   const model = resolveGeminiModel(env.GEMINI_MODEL);
+  const fallbackModel = resolveGroqModel(env.GROQ_MODEL);
+  const hasGemini = Boolean(env.GEMINI_API_KEY?.trim());
+  const hasGroq = Boolean(env.GROQ_API_KEY?.trim());
   const windowInfo = getUtcWindowInfo();
   const rateKey = buildRateLimitKey(request, windowInfo.dateKey);
   const used = await readQuotaCount(env, rateKey);
@@ -179,7 +217,9 @@ async function handleHealth(request: Request, env: Env): Promise<Response> {
       ok: true,
       service: "droidpilot-proxy",
       model,
-      configured: Boolean(env.GEMINI_API_KEY?.trim()),
+      fallbackModel,
+      configured: hasGemini || hasGroq,
+      fallbackConfigured: hasGroq,
       dailyLimit,
       remaining,
       resetAt: windowInfo.resetIso,
@@ -190,13 +230,14 @@ async function handleHealth(request: Request, env: Env): Promise<Response> {
 }
 
 async function handlePlan(request: Request, env: Env): Promise<Response> {
-  const apiKey = env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
+  const geminiApiKey = env.GEMINI_API_KEY?.trim();
+  const groqApiKey = env.GROQ_API_KEY?.trim();
+  if (!geminiApiKey && !groqApiKey) {
     return jsonResponse(
       {
         error: "proxy_not_configured",
         message:
-          "GEMINI_API_KEY belum disetel pada Cloudflare Worker Secret. Jalankan `npx wrangler secret put GEMINI_API_KEY` lalu coba lagi.",
+          "GEMINI_API_KEY atau GROQ_API_KEY belum disetel pada Cloudflare Worker Secret. Jalankan `npx wrangler secret put GEMINI_API_KEY` lalu coba lagi.",
       },
       503,
     );
@@ -255,22 +296,40 @@ async function handlePlan(request: Request, env: Env): Promise<Response> {
   const remaining = Math.max(0, dailyLimit - nextUsed);
   const rateHeaders = buildRateLimitHeaders(dailyLimit, remaining, windowInfo.resetIso);
 
-  const model = resolveGeminiModel(env.GEMINI_MODEL);
+  const geminiModel = resolveGeminiModel(env.GEMINI_MODEL);
+  const groqModel = resolveGroqModel(env.GROQ_MODEL);
   const userPrompt = buildUserPrompt(payload);
 
   try {
-    const action = await callGeminiPlanner(apiKey, model, userPrompt);
-    return jsonResponse(action, 200, rateHeaders);
+    const { action, provider } = await planWithMultiProviderFailover({
+      geminiApiKey,
+      geminiModel,
+      groqApiKey,
+      groqModel,
+      userPrompt,
+    });
+    return jsonResponse(action, 200, {
+      ...rateHeaders,
+      "X-LLM-Provider": provider,
+    });
   } catch (error) {
+    const upstreamStatus =
+      error instanceof UpstreamHttpError && (error.status === 429 || error.status === 503)
+        ? error.status
+        : 502;
     const message =
-      error instanceof Error ? error.message : "Terjadi kesalahan saat memanggil Gemini API.";
+      error instanceof Error ? error.message : "Terjadi kesalahan saat memanggil provider LLM.";
+    const errorHeaders: Record<string, string> = { ...rateHeaders };
+    if (error instanceof UpstreamHttpError && error.retryAfterMs) {
+      errorHeaders["Retry-After"] = String(Math.max(1, Math.ceil(error.retryAfterMs / 1000)));
+    }
     return jsonResponse(
       {
         error: "upstream_llm_error",
         message,
       },
-      502,
-      rateHeaders,
+      upstreamStatus,
+      errorHeaders,
     );
   }
 }
@@ -324,7 +383,7 @@ function buildUserPrompt(payload: PlanRequestPayload): string {
 
   const historyLines =
     recentHistory.length === 0
-      ? "RECENT HISTORY (last 5 steps): None yet."
+      ? "RECENT HISTORY (last 3 steps): None yet."
       : [
           `RECENT HISTORY (last ${recentHistory.length} steps):`,
           ...recentHistory.map((item, idx) => {
@@ -351,11 +410,23 @@ function buildUserPrompt(payload: PlanRequestPayload): string {
       ? "\nWARNING: The last 2 steps had the exact same screenHash as the current screen. Do NOT repeat the exact same action; try scrolling, BACK, or FAIL if blocked."
       : "";
 
+  const compactNodes = payload.screen.nodes.map((node) => {
+    const compact: UiNodePayload = { id: node.id, role: node.role };
+    if (typeof node.text === "string" && node.text.length > 0) compact.text = node.text;
+    if (typeof node.desc === "string" && node.desc.length > 0) compact.desc = node.desc;
+    if (node.clickable === true) compact.clickable = true;
+    if (node.editable === true) compact.editable = true;
+    if (node.scrollable === true) compact.scrollable = true;
+    if (node.checkable === true) compact.checkable = true;
+    if (Array.isArray(node.bounds) && node.bounds.length > 0) compact.bounds = node.bounds;
+    return compact;
+  });
+
   const compactScreen: CompressedScreenPayload = {
     packageName: payload.screen.packageName,
-    timestamp: payload.screen.timestamp,
+    ...(typeof payload.screen.timestamp === "number" ? { timestamp: payload.screen.timestamp } : {}),
     screenHash: payload.screen.screenHash,
-    nodes: payload.screen.nodes,
+    nodes: compactNodes,
   };
 
   return [
@@ -365,6 +436,53 @@ function buildUserPrompt(payload: PlanRequestPayload): string {
     `CURRENT SCREEN JSON:\n${JSON.stringify(compactScreen)}`,
     "Return EXACTLY ONE valid JSON AgentAction object.",
   ].join("\n\n");
+}
+
+async function planWithMultiProviderFailover(params: {
+  geminiApiKey?: string;
+  geminiModel: string;
+  groqApiKey?: string;
+  groqModel: string;
+  userPrompt: string;
+}): Promise<{ action: AgentActionPayload; provider: "gemini" | "groq" }> {
+  const { geminiApiKey, geminiModel, groqApiKey, groqModel, userPrompt } = params;
+
+  if (geminiApiKey) {
+    const maxGeminiRetries = groqApiKey ? 2 : MAX_UPSTREAM_RETRIES;
+    let lastGeminiError: unknown;
+    for (let attempt = 0; attempt <= maxGeminiRetries; attempt++) {
+      try {
+        const action = await callGeminiPlanner(geminiApiKey, geminiModel, userPrompt);
+        return { action, provider: "gemini" };
+      } catch (err) {
+        lastGeminiError = err;
+        const isTransientLimit =
+          err instanceof UpstreamHttpError && (err.status === 503 || err.status === 429);
+        if (isTransientLimit && attempt < maxGeminiRetries) {
+          const waitMs = Math.min(
+            Math.max(err.retryAfterMs ?? DEFAULT_WORKER_RETRY_DELAY_MS, 300),
+            MAX_WORKER_RETRY_DELAY_MS,
+          );
+          await sleepMs(waitMs);
+          continue;
+        }
+        break;
+      }
+    }
+
+    if (groqApiKey) {
+      const action = await callGroqPlanner(groqApiKey, groqModel, userPrompt);
+      return { action, provider: "groq" };
+    }
+    throw lastGeminiError;
+  }
+
+  if (groqApiKey) {
+    const action = await callGroqPlanner(groqApiKey, groqModel, userPrompt);
+    return { action, provider: "groq" };
+  }
+
+  throw new Error("Tidak ada provider LLM yang terkonfigurasi.");
 }
 
 async function callGeminiPlanner(
@@ -400,10 +518,21 @@ async function callGeminiPlanner(
     }),
   });
 
-  const data = (await response.json().catch(() => null)) as GeminiResponsePayload | null;
+  const rawBodyText = await response.text().catch(() => "");
+  let data: GeminiResponsePayload | null = null;
+  try {
+    data = rawBodyText ? (JSON.parse(rawBodyText) as GeminiResponsePayload) : null;
+  } catch {
+    data = null;
+  }
+
   if (!response.ok) {
     const upstreamMsg = data?.error?.message ?? `Gemini API HTTP ${response.status}`;
-    throw new Error(upstreamMsg);
+    const retryAfterMs = resolveRetryDelayMs(
+      response.headers.get("Retry-After"),
+      upstreamMsg || rawBodyText,
+    );
+    throw new UpstreamHttpError(upstreamMsg, response.status, retryAfterMs);
   }
 
   const parts = data?.candidates?.[0]?.content?.parts ?? [];
@@ -420,8 +549,200 @@ async function callGeminiPlanner(
   return parseAndValidateAgentAction(rawText);
 }
 
+async function callGroqPlanner(
+  apiKey: string,
+  model: string,
+  userPrompt: string,
+): Promise<AgentActionPayload> {
+  let includeResponseFormat = true;
+  let retryAttempt = 0;
+
+  while (true) {
+    const result = await executeGroqRequest(apiKey, model, userPrompt, includeResponseFormat);
+
+    if (
+      result.status === 400 &&
+      includeResponseFormat &&
+      shouldRetryWithoutResponseFormat(result.rawText)
+    ) {
+      includeResponseFormat = false;
+      continue;
+    }
+
+    if ((result.status === 429 || result.status === 503) && retryAttempt < MAX_UPSTREAM_RETRIES) {
+      const delayMs = resolveRetryDelayMs(
+        result.retryAfterHeader,
+        result.data?.error?.message ?? result.rawText,
+      );
+      await sleepMs(delayMs);
+      retryAttempt++;
+      continue;
+    }
+
+    if (!result.ok) {
+      const msg = result.data?.error?.message ?? `Groq API HTTP ${result.status}`;
+      throw new UpstreamHttpError(msg, result.status, result.retryAfterMs);
+    }
+
+    const message = result.data?.choices?.[0]?.message;
+    const content = message?.content;
+    const primaryText =
+      typeof content === "string"
+        ? content.trim()
+        : Array.isArray(content)
+          ? content
+              .map((part) => (typeof part?.text === "string" ? part.text : ""))
+              .join("\n")
+              .trim()
+          : "";
+
+    const rawText =
+      primaryText ||
+      (typeof message?.reasoning_content === "string" && message.reasoning_content.includes("{")
+        ? message.reasoning_content.trim()
+        : "") ||
+      (typeof message?.reasoning === "string" && message.reasoning.includes("{")
+        ? message.reasoning.trim()
+        : "");
+
+    if (!rawText) {
+      throw new Error("Groq API tidak mengembalikan konten teks aksi.");
+    }
+
+    return parseAndValidateAgentAction(rawText);
+  }
+}
+
+async function executeGroqRequest(
+  apiKey: string,
+  model: string,
+  userPrompt: string,
+  includeResponseFormat: boolean,
+): Promise<{
+  ok: boolean;
+  status: number;
+  rawText: string;
+  data: OpenAiChatResponsePayload | null;
+  retryAfterHeader: string | null;
+  retryAfterMs?: number;
+}> {
+  const bodyPayload: Record<string, unknown> = {
+    model,
+    temperature: 0.1,
+    max_completion_tokens: OPENAI_MAX_COMPLETION_TOKENS,
+    messages: [
+      { role: "system", content: SYSTEM_PROMPT },
+      { role: "user", content: userPrompt },
+    ],
+  };
+  if (includeResponseFormat) {
+    bodyPayload.response_format = { type: "json_object" };
+  }
+
+  const response = await fetch(GROQ_CHAT_COMPLETIONS_URL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify(bodyPayload),
+  });
+
+  const rawText = await response.text().catch(() => "");
+  let data: OpenAiChatResponsePayload | null = null;
+  try {
+    data = rawText ? (JSON.parse(rawText) as OpenAiChatResponsePayload) : null;
+  } catch {
+    data = null;
+  }
+
+  const retryAfterHeader = response.headers.get("Retry-After");
+  return {
+    ok: response.ok,
+    status: response.status,
+    rawText,
+    data,
+    retryAfterHeader,
+    retryAfterMs: resolveRetryDelayMs(retryAfterHeader, data?.error?.message ?? rawText),
+  };
+}
+
+function shouldRetryWithoutResponseFormat(rawText: string): boolean {
+  const lower = rawText.toLowerCase();
+  return [
+    "failed to validate json",
+    "json_validate_failed",
+    "failed_generation",
+    "response_format",
+    "json_object",
+    "json mode",
+    "json_mode",
+    "structured output",
+    "could not parse",
+  ].some((kw) => lower.includes(kw));
+}
+
+function resolveRetryDelayMs(retryAfterHeader: string | null, rawBody: string): number {
+  const headerMs = parseRetryAfterHeaderMs(retryAfterHeader);
+  if (headerMs !== undefined) {
+    return Math.min(Math.max(headerMs, 300), MAX_WORKER_RETRY_DELAY_MS);
+  }
+
+  const contextMatch = rawBody.match(
+    /(?:try again in|retry(?:\s+after|\s+in)?|wait(?:\s+for)?|retryDelay["']?\s*[:=]\s*["']?)\s*(\d+(?:\.\d+)?)\s*(ms|seconds?|secs?|s\b)/i,
+  );
+  if (contextMatch) {
+    const value = Number.parseFloat(contextMatch[1]);
+    const unit = contextMatch[2].toLowerCase();
+    if (Number.isFinite(value) && value > 0) {
+      const ms = unit === "ms" ? Math.round(value) : Math.round(value * 1000);
+      return Math.min(Math.max(ms, 300), MAX_WORKER_RETRY_DELAY_MS);
+    }
+  }
+
+  const secondsMatch = rawBody.match(/(\d+(?:\.\d+)?)\s*(?:seconds?|secs?|s\b)/i);
+  if (secondsMatch) {
+    const seconds = Number.parseFloat(secondsMatch[1]);
+    if (Number.isFinite(seconds) && seconds > 0) {
+      return Math.min(Math.max(Math.round(seconds * 1000), 300), MAX_WORKER_RETRY_DELAY_MS);
+    }
+  }
+
+  return DEFAULT_WORKER_RETRY_DELAY_MS;
+}
+
+function parseRetryAfterHeaderMs(headerValue: string | null): number | undefined {
+  if (!headerValue) return undefined;
+  const seconds = Number.parseFloat(headerValue.trim());
+  if (!Number.isFinite(seconds) || seconds <= 0) return undefined;
+  return Math.round(seconds * 1000);
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function parseAndValidateAgentAction(rawText: string): AgentActionPayload {
-  const jsonSlice = extractJsonObjectText(rawText);
+  const candidates = extractJsonObjectCandidates(rawText);
+  if (candidates.length === 0) {
+    return parseSingleAgentAction(extractJsonObjectText(rawText));
+  }
+
+  let lastError: unknown;
+  for (let i = candidates.length - 1; i >= 0; i--) {
+    try {
+      return parseSingleAgentAction(candidates[i]);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error("Respons LLM bukan JSON AgentAction yang valid.");
+}
+
+function parseSingleAgentAction(jsonSlice: string): AgentActionPayload {
   let parsed: unknown;
   try {
     parsed = JSON.parse(jsonSlice);
@@ -468,21 +789,25 @@ function parseAndValidateAgentAction(rawText: string): AgentActionPayload {
   };
 }
 
-function extractJsonObjectText(raw: string): string {
-  const trimmed = raw
+function stripReasoningAndFences(raw: string): string {
+  return raw
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
     .trim()
     .replace(/^```(?:json)?\s*/i, "")
     .replace(/\s*```$/i, "")
     .trim();
+}
 
-  const firstBrace = trimmed.indexOf("{");
-  if (firstBrace < 0) return trimmed;
+function extractJsonObjectCandidates(raw: string): string[] {
+  const trimmed = stripReasoningAndFences(raw);
+  const candidates: string[] = [];
 
   let depth = 0;
+  let startIdx = -1;
   let inString = false;
   let escaped = false;
 
-  for (let i = firstBrace; i < trimmed.length; i++) {
+  for (let i = 0; i < trimmed.length; i++) {
     const ch = trimmed[i];
     if (inString) {
       if (escaped) {
@@ -498,16 +823,32 @@ function extractJsonObjectText(raw: string): string {
     if (ch === '"') {
       inString = true;
     } else if (ch === "{") {
+      if (depth === 0) {
+        startIdx = i;
+      }
       depth++;
     } else if (ch === "}") {
-      depth--;
-      if (depth === 0) {
-        return trimmed.slice(firstBrace, i + 1);
+      if (depth > 0) {
+        depth--;
+        if (depth === 0 && startIdx >= 0) {
+          candidates.push(trimmed.slice(startIdx, i + 1));
+          startIdx = -1;
+        }
       }
     }
   }
 
-  return trimmed.slice(firstBrace);
+  return candidates;
+}
+
+function extractJsonObjectText(raw: string): string {
+  const candidates = extractJsonObjectCandidates(raw);
+  if (candidates.length > 0) {
+    return candidates[candidates.length - 1];
+  }
+  const trimmed = stripReasoningAndFences(raw);
+  const firstBrace = trimmed.indexOf("{");
+  return firstBrace >= 0 ? trimmed.slice(firstBrace) : trimmed;
 }
 
 function resolveDailyLimit(rawLimit?: string): number {
@@ -518,6 +859,11 @@ function resolveDailyLimit(rawLimit?: string): number {
 function resolveGeminiModel(rawModel?: string): string {
   const trimmed = (rawModel ?? "").trim();
   return trimmed.length > 0 ? trimmed : DEFAULT_GEMINI_MODEL;
+}
+
+function resolveGroqModel(rawModel?: string): string {
+  const trimmed = (rawModel ?? "").trim();
+  return trimmed.length > 0 ? trimmed : DEFAULT_GROQ_MODEL;
 }
 
 function getUtcWindowInfo(now = new Date()): {

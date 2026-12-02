@@ -1,6 +1,5 @@
 package com.aldxynnnn.droidpilot.ui.history
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,10 +11,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -30,13 +29,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aldxynnnn.droidpilot.core.data.local.entity.TaskRunEntity
-import com.aldxynnnn.droidpilot.core.model.TaskStatus
-import com.aldxynnnn.droidpilot.ui.theme.StatusDanger
-import com.aldxynnnn.droidpilot.ui.theme.StatusDangerContainer
-import com.aldxynnnn.droidpilot.ui.theme.StatusSuccess
-import com.aldxynnnn.droidpilot.ui.theme.StatusSuccessContainer
-import com.aldxynnnn.droidpilot.ui.theme.StatusWarning
-import com.aldxynnnn.droidpilot.ui.theme.StatusWarningContainer
+import com.aldxynnnn.droidpilot.ui.components.DroidPilotCard
+import com.aldxynnnn.droidpilot.ui.components.TaskStatusBadge
+import com.aldxynnnn.droidpilot.ui.components.TintedIconBox
+import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
 import java.text.DateFormat
 import java.util.Date
 
@@ -47,6 +43,7 @@ fun HistoryScreen(
     modifier: Modifier = Modifier,
 ) {
     val taskRuns by viewModel.taskRuns.collectAsStateWithLifecycle()
+    val colors = DroidPilotTheme.colors
 
     if (taskRuns.isEmpty()) {
         Box(
@@ -55,41 +52,57 @@ fun HistoryScreen(
                 .padding(24.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+            DroidPilotCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.History,
-                    contentDescription = null,
-                    modifier = Modifier.size(48.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = "Belum Ada Riwayat Tugas",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = "Setiap tugas yang dijalankan agen akan tercatat di sini lengkap dengan status, jumlah langkah, dan hasil akhir.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    TintedIconBox(
+                        icon = Icons.Rounded.History,
+                        tint = colors.accentCyan,
+                        containerColor = colors.runningContainer,
+                        boxSize = 52.dp,
+                        iconSize = 28.dp,
+                    )
+                    Text(
+                        text = "Belum Ada Riwayat Tugas",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "Setiap tugas yang dijalankan agen akan tercatat di sini lengkap dengan status, timeline langkah, dan hasil akhir.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
     } else {
         LazyColumn(
             modifier = modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                Text(
-                    text = "Riwayat Tugas",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Riwayat Tugas",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "${taskRuns.size} sesi eksekusi tersimpan",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             items(taskRuns, key = { it.id }) { run ->
                 TaskRunCard(
@@ -106,19 +119,20 @@ private fun TaskRunCard(
     run: TaskRunEntity,
     onClick: () -> Unit,
 ) {
+    val colors = DroidPilotTheme.colors
     val formattedDate = DateFormat.getDateTimeInstance(
         DateFormat.SHORT,
         DateFormat.SHORT,
     ).format(Date(run.startedAt))
 
-    ElevatedCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
+    DroidPilotCard(
+        modifier = Modifier.fillMaxWidth(),
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -143,50 +157,52 @@ private fun TaskRunCard(
                     )
                 }
             }
+
             Text(
                 text = run.goal,
                 style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = "Langkah: ${run.stepCount}/${run.maxSteps} • Mode: ${run.modeUsed.name}",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MetadataChip(text = "${run.stepCount}/${run.maxSteps} langkah")
+                MetadataChip(text = run.modeUsed.name)
+            }
+
             val detail = run.summary ?: run.errorMessage
             if (!detail.isNullOrBlank()) {
-                Text(
-                    text = detail,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Surface(
+                    color = colors.deepSurface,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = detail,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-internal fun TaskStatusBadge(status: TaskStatus) {
-    val (bg, fg) = when (status) {
-        TaskStatus.DONE -> StatusSuccessContainer to StatusSuccess
-        TaskStatus.RUNNING -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.primary
-        TaskStatus.CANCELLED -> StatusWarningContainer to StatusWarning
-        TaskStatus.FAILED, TaskStatus.BLOCKED_BY_SAFETY -> StatusDangerContainer to StatusDanger
-    }
-
+private fun MetadataChip(text: String) {
     Surface(
-        color = bg,
-        contentColor = fg,
-        shape = MaterialTheme.shapes.small,
+        color = DroidPilotTheme.colors.elevatedSurface,
+        shape = RoundedCornerShape(8.dp),
     ) {
         Text(
-            text = status.name,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            text = text,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

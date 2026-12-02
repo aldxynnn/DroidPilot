@@ -18,7 +18,7 @@ class PromptBuilderTest {
     }
 
     @Test
-    fun `buildUserPrompt includes goal, only last 5 steps, and compressed screen JSON`() {
+    fun `buildUserPrompt includes goal, only last 3 steps, and compact compressed screen JSON`() {
         val history = (1..7).map { step ->
             StepHistoryItem(
                 stepNumber = step,
@@ -57,10 +57,18 @@ class PromptBuilderTest {
         assertTrue(prompt.contains("CURRENT PROGRESS: Step 8 of 15"))
         assertFalse(prompt.contains("- Step 1:"))
         assertFalse(prompt.contains("- Step 2:"))
-        assertTrue(prompt.contains("- Step 3:"))
+        assertFalse(prompt.contains("- Step 3:"))
+        assertFalse(prompt.contains("- Step 4:"))
+        assertTrue(prompt.contains("- Step 5:"))
+        assertTrue(prompt.contains("- Step 6:"))
         assertTrue(prompt.contains("- Step 7:"))
         assertTrue(prompt.contains("\"screenHash\":\"current_hash\""))
         assertTrue(prompt.contains("\"text\":\"Cari\""))
+        assertTrue(prompt.contains("\"clickable\":true"))
+        assertFalse(prompt.contains("\"desc\""))
+        assertFalse(prompt.contains("\"editable\":false"))
+        assertFalse(prompt.contains("\"scrollable\":false"))
+        assertFalse(prompt.contains("\"checkable\":false"))
     }
 
     @Test

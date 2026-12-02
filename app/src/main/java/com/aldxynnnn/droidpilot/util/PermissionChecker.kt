@@ -1,16 +1,21 @@
 package com.aldxynnnn.droidpilot.util
 
+import android.Manifest
 import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import com.aldxynnnn.droidpilot.core.accessibility.AccessibilityContract
 
 data class DevicePermissionsState(
     val accessibilityEnabled: Boolean = false,
     val overlayGranted: Boolean = false,
+    val recordAudioGranted: Boolean = false,
+    val isDefaultAssistant: Boolean = false,
 ) {
     val allGranted: Boolean
         get() = accessibilityEnabled && overlayGranted
@@ -21,7 +26,27 @@ object PermissionChecker {
         return DevicePermissionsState(
             accessibilityEnabled = isAccessibilityServiceEnabled(context),
             overlayGranted = isOverlayPermissionGranted(context),
+            recordAudioGranted = isRecordAudioGranted(context),
+            isDefaultAssistant = isDefaultAssistant(context),
         )
+    }
+
+    fun isRecordAudioGranted(context: Context): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun isDefaultAssistant(context: Context): Boolean {
+        return runCatching {
+            val resolver = context.contentResolver
+            val assistantValue = Settings.Secure.getString(resolver, "assistant").orEmpty()
+            val voiceInteractionValue = Settings.Secure.getString(resolver, "voice_interaction_service").orEmpty()
+            val pkg = context.packageName
+            assistantValue.contains(pkg, ignoreCase = true) ||
+                voiceInteractionValue.contains(pkg, ignoreCase = true)
+        }.getOrDefault(false)
     }
 
     fun isAccessibilityServiceEnabled(context: Context): Boolean {
@@ -69,6 +94,17 @@ object PermissionChecker {
         )
         if (!launchSettingsIntent(context, intent)) {
             launchSettingsIntent(context, Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
+        }
+    }
+
+    fun openDefaultAssistantSettings(context: Context) {
+        val candidates = listOf(
+            Intent(Settings.ACTION_VOICE_INPUT_SETTINGS),
+            Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
+            Intent(Settings.ACTION_SETTINGS),
+        )
+        for (intent in candidates) {
+            if (launchSettingsIntent(context, intent)) return
         }
     }
 

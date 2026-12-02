@@ -158,6 +158,12 @@ class SettingsRepository(
         }
     }
 
+    suspend fun updateVoiceSummaryEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_VOICE_SUMMARY_ENABLED] = enabled
+        }
+    }
+
     private fun mapPreferencesToSettings(prefs: Preferences): AppSettings {
         val mode = prefs[KEY_LLM_MODE]
             ?.let { raw -> enumValues<LlmMode>().firstOrNull { it.name == raw } }
@@ -201,6 +207,7 @@ class SettingsRepository(
             stepDelayMs = stepDelayMs,
             blockedPackages = blockedPackages.toSortedSet(),
             remainingDailyQuota = prefs[KEY_REMAINING_DAILY_QUOTA],
+            voiceSummaryEnabled = prefs[KEY_VOICE_SUMMARY_ENABLED] ?: true,
         )
     }
 
@@ -216,5 +223,6 @@ class SettingsRepository(
         val KEY_BLOCKED_PACKAGES = stringSetPreferencesKey("blocked_packages")
         val KEY_BLOCKLIST_INITIALIZED = booleanPreferencesKey("blocklist_initialized")
         val KEY_REMAINING_DAILY_QUOTA = intPreferencesKey("remaining_daily_quota")
+        val KEY_VOICE_SUMMARY_ENABLED = booleanPreferencesKey("voice_summary_enabled")
     }
 }

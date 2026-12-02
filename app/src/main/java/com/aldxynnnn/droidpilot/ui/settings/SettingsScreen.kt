@@ -1,32 +1,45 @@
 package com.aldxynnnn.droidpilot.ui.settings
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Assistant
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -34,11 +47,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,20 +62,25 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aldxynnnn.droidpilot.core.model.AppSettings
 import com.aldxynnnn.droidpilot.core.model.ConnectionTestResult
 import com.aldxynnnn.droidpilot.core.model.LlmMode
 import com.aldxynnnn.droidpilot.core.model.LlmProviderConfig
-import com.aldxynnnn.droidpilot.ui.theme.StatusDanger
-import com.aldxynnnn.droidpilot.ui.theme.StatusDangerContainer
-import com.aldxynnnn.droidpilot.ui.theme.StatusSuccess
-import com.aldxynnnn.droidpilot.ui.theme.StatusSuccessContainer
+import com.aldxynnnn.droidpilot.ui.components.DroidPilotCard
+import com.aldxynnnn.droidpilot.ui.components.TintedIconBox
+import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
+import com.aldxynnnn.droidpilot.util.PermissionChecker
 import kotlin.math.roundToInt
 
 @Composable
@@ -69,19 +88,45 @@ fun SettingsScreen(
     viewModel: SettingsViewModel,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var apiKeyVisible by rememberSaveable { mutableStateOf(false) }
+    var isDefaultAssistant by rememberSaveable {
+        mutableStateOf(PermissionChecker.isDefaultAssistant(context))
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        isDefaultAssistant = PermissionChecker.isDefaultAssistant(context)
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item {
-            Text(
-                text = "Safety & Model Settings",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Settings & Safety",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "Konfigurasi model AI, asisten sistem, suara, dan App Blocklist",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        item {
+            AssistantVoiceCard(
+                isDefaultAssistant = isDefaultAssistant,
+                voiceSummaryEnabled = state.voiceSummaryEnabled,
+                onOpenDefaultAssistantSettings = {
+                    PermissionChecker.openDefaultAssistantSettings(context)
+                },
+                onVoiceSummaryChanged = viewModel::onVoiceSummaryEnabledChanged,
             )
         }
 
@@ -124,6 +169,117 @@ fun SettingsScreen(
 }
 
 @Composable
+private fun AssistantVoiceCard(
+    isDefaultAssistant: Boolean,
+    voiceSummaryEnabled: Boolean,
+    onOpenDefaultAssistantSettings: () -> Unit,
+    onVoiceSummaryChanged: (Boolean) -> Unit,
+) {
+    val colors = DroidPilotTheme.colors
+    DroidPilotCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                TintedIconBox(
+                    icon = Icons.Rounded.Assistant,
+                    tint = colors.accentIndigo,
+                    containerColor = colors.accentIndigo.copy(alpha = 0.16f),
+                )
+                Column {
+                    Text(
+                        text = "Asisten Sistem & Respon Suara",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "Tahan Home/Power, Quick Settings Tile, & Text-to-Speech",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isDefaultAssistant) {
+                            "Default Digital Assistant: Aktif"
+                        } else {
+                            "Atur Sebagai Default Digital Assistant"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "Panggil DroidPilot dari layar mana pun dengan menahan tombol Home atau Power.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                OutlinedButton(
+                    onClick = onOpenDefaultAssistantSettings,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, colors.accentCyan.copy(alpha = 0.5f)),
+                ) {
+                    Text(
+                        text = if (isDefaultAssistant) "Ubah" else "Buka",
+                        color = colors.accentCyan,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+
+            HorizontalDivider(color = colors.cardBorder)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.RecordVoiceOver,
+                    contentDescription = null,
+                    tint = colors.accentCyan,
+                    modifier = Modifier.size(20.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Voice Summary (Text-to-Speech)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "Bacakan ringkasan hasil akhir secara singkat saat tugas selesai (DONE).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = voiceSummaryEnabled,
+                    onCheckedChange = onVoiceSummaryChanged,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                        checkedTrackColor = colors.accentCyan,
+                    ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun AiModeCard(
     state: SettingsUiState,
     apiKeyVisible: Boolean,
@@ -137,33 +293,49 @@ private fun AiModeCard(
     onModelNameChanged: (String) -> Unit,
     onTestConnection: () -> Unit,
 ) {
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+    val colors = DroidPilotTheme.colors
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = colors.deepSurface,
+        unfocusedContainerColor = colors.deepSurface,
+        focusedBorderColor = colors.accentCyan,
+        unfocusedBorderColor = colors.cardBorder,
+    )
+
+    DroidPilotCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+    ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text(
-                text = "Koneksi AI (Hybrid)",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
-
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                SegmentedButton(
-                    selected = !state.mode.isByok,
-                    onClick = { onToggleHybridMode(false) },
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                ) {
-                    Text("Mode Siap Pakai")
-                }
-                SegmentedButton(
-                    selected = state.mode.isByok,
-                    onClick = { onToggleHybridMode(true) },
-                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                ) {
-                    Text("Mode BYOK")
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                TintedIconBox(
+                    icon = Icons.Rounded.AutoAwesome,
+                    tint = colors.accentCyan,
+                    containerColor = colors.runningContainer,
+                )
+                Column {
+                    Text(
+                        text = "Koneksi AI (Hybrid)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = if (state.mode.isByok) "Bring Your Own Key" else "Managed Cloud Proxy",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
+
+            HybridSegmentedToggle(
+                isByokSelected = state.mode.isByok,
+                onSelect = onToggleHybridMode,
+            )
 
             if (!state.mode.isByok) {
                 Text(
@@ -175,6 +347,8 @@ private fun AiModeCard(
                     value = state.proxyUrl,
                     onValueChange = onProxyUrlChanged,
                     modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
                     label = { Text("URL Cloudflare Worker Proxy") },
                     singleLine = true,
                     trailingIcon = {
@@ -188,12 +362,18 @@ private fun AiModeCard(
                 )
                 val shortDeviceId = state.deviceId.take(8).ifBlank { "generating..." }
                 val quotaInfo = state.remainingDailyQuota?.let { " • Sisa kuota: $it/hari" }.orEmpty()
-                Text(
-                    text = "X-Device-Id: $shortDeviceId...$quotaInfo",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Surface(
+                    color = colors.deepSurface,
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text(
+                        text = "X-Device-Id: $shortDeviceId...$quotaInfo",
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             } else {
                 Text(
                     text = "API Key disimpan terenkripsi menggunakan Android Keystore (AES-256-GCM).",
@@ -218,6 +398,8 @@ private fun AiModeCard(
                     value = state.apiKey,
                     onValueChange = onApiKeyChanged,
                     modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
                     label = {
                         Text(
                             if (state.mode == LlmMode.BYOK_GEMINI) {
@@ -252,6 +434,8 @@ private fun AiModeCard(
                         value = state.baseUrl,
                         onValueChange = onBaseUrlChanged,
                         modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = fieldColors,
                         label = { Text("Base URL") },
                         placeholder = { Text(LlmProviderConfig.DEFAULT_OPENAI_BASE_URL) },
                         singleLine = true,
@@ -262,20 +446,22 @@ private fun AiModeCard(
                     value = state.modelName,
                     onValueChange = onModelNameChanged,
                     modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
                     label = { Text("Model Name") },
                     singleLine = true,
                 )
 
                 val presets = if (state.mode == LlmMode.BYOK_GEMINI) {
-                    listOf("gemini-2.5-flash", "gemini-2.5-pro")
+                    listOf("gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.5-pro")
                 } else {
-                    listOf("llama-3.3-70b-versatile", "openai/gpt-4o-mini")
+                    listOf("openai/gpt-oss-20b", "openai/gpt-oss-120b", "llama-3.3-70b-versatile")
                 }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(presets) { preset ->
                         AssistChip(
                             onClick = { onModelNameChanged(preset) },
-                            label = { Text(preset) },
+                            label = { Text(preset, style = MaterialTheme.typography.labelSmall) },
                         )
                     }
                 }
@@ -284,7 +470,14 @@ private fun AiModeCard(
             Button(
                 onClick = onTestConnection,
                 enabled = state.connectionTestState !is ConnectionTestUiState.Testing,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.accentCyan,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ),
             ) {
                 if (state.connectionTestState is ConnectionTestUiState.Testing) {
                     CircularProgressIndicator(
@@ -293,14 +486,15 @@ private fun AiModeCard(
                         color = MaterialTheme.colorScheme.onPrimary,
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Menguji Koneksi...")
+                    Text("Menguji Koneksi...", fontWeight = FontWeight.Bold)
                 } else {
                     Icon(
                         imageVector = Icons.Rounded.WifiTethering,
                         contentDescription = null,
+                        modifier = Modifier.size(18.dp),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Test Connection")
+                    Text("Test Connection", fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -312,10 +506,70 @@ private fun AiModeCard(
 }
 
 @Composable
+private fun HybridSegmentedToggle(
+    isByokSelected: Boolean,
+    onSelect: (useByok: Boolean) -> Unit,
+) {
+    val colors = DroidPilotTheme.colors
+    Surface(
+        color = colors.deepSurface,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, colors.cardBorder),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            SegmentedOption(
+                label = "Mode Siap Pakai",
+                selected = !isByokSelected,
+                onClick = { onSelect(false) },
+                modifier = Modifier.weight(1f),
+            )
+            SegmentedOption(
+                label = "Mode BYOK",
+                selected = isByokSelected,
+                onClick = { onSelect(true) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SegmentedOption(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = DroidPilotTheme.colors
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) colors.elevatedSurface else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) colors.accentCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
 private fun ConnectionResultBanner(result: ConnectionTestResult) {
+    val colors = DroidPilotTheme.colors
     val isSuccess = result is ConnectionTestResult.Success
-    val bg = if (isSuccess) StatusSuccessContainer else StatusDangerContainer
-    val fg = if (isSuccess) StatusSuccess else StatusDanger
+    val bg = if (isSuccess) colors.successContainer else colors.dangerContainer
+    val fg = if (isSuccess) colors.success else colors.danger
     val icon = if (isSuccess) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline
     val text = when (result) {
         is ConnectionTestResult.Success -> "${result.message} (${result.latencyMs} ms)"
@@ -325,7 +579,8 @@ private fun ConnectionResultBanner(result: ConnectionTestResult) {
     Surface(
         color = bg,
         contentColor = fg,
-        shape = MaterialTheme.shapes.medium,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, fg.copy(alpha = 0.35f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -333,7 +588,7 @@ private fun ConnectionResultBanner(result: ConnectionTestResult) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Icon(imageVector = icon, contentDescription = null)
+            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(18.dp))
             Text(
                 text = text,
                 style = MaterialTheme.typography.bodySmall,
@@ -350,34 +605,90 @@ private fun ExecutionLimitsCard(
     onMaxStepsChanged: (Int) -> Unit,
     onStepDelayChanged: (Long) -> Unit,
 ) {
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+    val colors = DroidPilotTheme.colors
+    DroidPilotCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+    ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                text = "Batas Eksekusi",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                TintedIconBox(
+                    icon = Icons.Rounded.Tune,
+                    tint = colors.accentIndigo,
+                    containerColor = colors.accentIndigo.copy(alpha = 0.16f),
+                )
+                Text(
+                    text = "Batas Eksekusi",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
 
-            Text(
-                text = "Maksimal Langkah per Tugas: $maxSteps",
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Maksimal Langkah per Tugas",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Surface(
+                    color = colors.runningContainer,
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Text(
+                        text = "$maxSteps langkah",
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.accentCyan,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
             Slider(
                 value = maxSteps.toFloat(),
                 onValueChange = { onMaxStepsChanged(it.roundToInt()) },
                 valueRange = AppSettings.MIN_MAX_STEPS.toFloat()..AppSettings.MAX_MAX_STEPS.toFloat(),
                 steps = AppSettings.MAX_MAX_STEPS - AppSettings.MIN_MAX_STEPS - 1,
+                colors = SliderDefaults.colors(
+                    thumbColor = colors.accentCyan,
+                    activeTrackColor = colors.accentCyan,
+                    inactiveTrackColor = colors.cardBorder,
+                ),
             )
 
-            HorizontalDivider()
+            HorizontalDivider(color = colors.cardBorder)
 
-            Text(
-                text = "Jeda Antar Langkah: $stepDelayMs ms",
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Jeda Antar Langkah",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Surface(
+                    color = colors.runningContainer,
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Text(
+                        text = "$stepDelayMs ms",
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = colors.accentCyan,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
             Slider(
                 value = stepDelayMs.toFloat(),
                 onValueChange = {
@@ -385,11 +696,17 @@ private fun ExecutionLimitsCard(
                     onStepDelayChanged(snapped)
                 },
                 valueRange = AppSettings.MIN_STEP_DELAY_MS.toFloat()..AppSettings.MAX_STEP_DELAY_MS.toFloat(),
+                colors = SliderDefaults.colors(
+                    thumbColor = colors.accentCyan,
+                    activeTrackColor = colors.accentCyan,
+                    inactiveTrackColor = colors.cardBorder,
+                ),
             )
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AppBlocklistCard(
     blockedPackages: List<String>,
@@ -399,7 +716,11 @@ private fun AppBlocklistCard(
     onRemovePackage: (String) -> Unit,
     onResetDefaults: () -> Unit,
 ) {
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+    val colors = DroidPilotTheme.colors
+    DroidPilotCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+    ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -411,26 +732,26 @@ private fun AppBlocklistCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Security,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                    TintedIconBox(
+                        icon = Icons.Rounded.Security,
+                        tint = colors.warning,
+                        containerColor = colors.warningContainer,
                     )
                     Text(
                         text = "App Blocklist (${blockedPackages.size})",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                     )
                 }
                 TextButton(onClick = onResetDefaults) {
-                    Text("Reset Default")
+                    Text("Reset Default", color = colors.accentCyan)
                 }
             }
 
             Text(
-                text = "Agen akan otomatis berhenti (BLOCKED_BY_SAFETY) jika layar aktif berasal dari paket berikut.",
+                text = "Agen otomatis berhenti (BLOCKED_BY_SAFETY) jika layar aktif berasal dari paket berikut.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -444,6 +765,13 @@ private fun AppBlocklistCard(
                     value = newPackageInput,
                     onValueChange = onNewPackageInputChanged,
                     modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = colors.deepSurface,
+                        unfocusedContainerColor = colors.deepSurface,
+                        focusedBorderColor = colors.accentCyan,
+                        unfocusedBorderColor = colors.cardBorder,
+                    ),
                     label = { Text("Package name") },
                     placeholder = { Text("com.example.bank") },
                     singleLine = true,
@@ -451,6 +779,11 @@ private fun AppBlocklistCard(
                 OutlinedButton(
                     onClick = onAddPackage,
                     enabled = newPackageInput.isNotBlank(),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (newPackageInput.isNotBlank()) colors.accentCyan else colors.cardBorder,
+                    ),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
@@ -462,35 +795,42 @@ private fun AppBlocklistCard(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 blockedPackages.forEach { pkg ->
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier.fillMaxWidth(),
+                        color = colors.deepSurface,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, colors.cardBorder),
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(
                                 text = pkg,
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.labelSmall,
                                 fontFamily = FontFamily.Monospace,
-                                modifier = Modifier.weight(1f),
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
-                            IconButton(
+                            Surface(
                                 onClick = { onRemovePackage(pkg) },
-                                modifier = Modifier.size(32.dp),
+                                shape = CircleShape,
+                                color = colors.elevatedSurface,
+                                modifier = Modifier.size(20.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Hapus $pkg",
-                                    modifier = Modifier.size(16.dp),
-                                )
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Hapus $pkg",
+                                        modifier = Modifier.size(12.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }

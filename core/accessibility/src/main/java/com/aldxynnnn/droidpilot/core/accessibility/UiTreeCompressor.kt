@@ -58,11 +58,11 @@ data class CompressionResult(
 )
 
 /**
- * Mengompresi pohon [AccessibilityNodeInfo] menjadi [CompressedScreen] ringkas (maks 100 node)
+ * Mengompresi pohon [AccessibilityNodeInfo] menjadi [CompressedScreen] ringkas (maks 60 node)
  * tanpa menyisakan referensi node hidup yang berpotensi membocorkan memori.
  */
 object UiTreeCompressor {
-    const val MAX_NODES = 100
+    const val MAX_NODES = 60
     const val MAX_DEPTH = 40
     const val MAX_RAW_NODES = 1500
     const val MAX_TEXT_LENGTH = 200

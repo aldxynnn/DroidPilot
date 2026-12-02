@@ -2,6 +2,7 @@ package com.aldxynnnn.droidpilot.core.accessibility
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Path
@@ -73,10 +74,7 @@ class ActionExecutor(
             return
         }
 
-        if (query.equals("settings", ignoreCase = true) ||
-            query.equals("pengaturan", ignoreCase = true) ||
-            query.equals("setelan", ignoreCase = true)
-        ) {
+        if (AppLaunchMatcher.isSettingsAlias(query)) {
             val settingsIntent = Intent(Settings.ACTION_SETTINGS).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
@@ -101,20 +99,26 @@ class ActionExecutor(
             pm.queryIntentActivities(launcherQuery, 0)
         }
 
-        val normalizedQuery = query.lowercase()
-        val exactMatch = activities.firstOrNull { resolveInfo ->
-            val label = resolveInfo.loadLabel(pm).toString().trim().lowercase()
-            val pkg = resolveInfo.activityInfo.packageName.lowercase()
-            label == normalizedQuery || pkg == normalizedQuery
+        val launchableApps = activities.mapNotNull { resolveInfo ->
+            val activityInfo = resolveInfo.activityInfo ?: return@mapNotNull null
+            val activityLabel = resolveInfo.loadLabel(pm)?.toString().orEmpty()
+            val appLabel = activityInfo.applicationInfo?.let { appInfo ->
+                pm.getApplicationLabel(appInfo)?.toString()
+            }.orEmpty().ifBlank { activityLabel }
+            LaunchableApp(
+                packageName = activityInfo.packageName,
+                activityName = activityInfo.name,
+                activityLabel = activityLabel,
+                appLabel = appLabel,
+            )
         }
 
-        val partialMatch = exactMatch ?: activities.firstOrNull { resolveInfo ->
-            val label = resolveInfo.loadLabel(pm).toString().trim().lowercase()
-            val pkg = resolveInfo.activityInfo.packageName.lowercase()
-            label.contains(normalizedQuery) || pkg.contains(normalizedQuery)
-        } ?: return null
-
-        return pm.getLaunchIntentForPackage(partialMatch.activityInfo.packageName)
+        val matched = AppLaunchMatcher.findBestMatch(launchableApps, query) ?: return null
+        return pm.getLaunchIntentForPackage(matched.packageName)
+            ?: Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+                component = ComponentName(matched.packageName, matched.activityName)
+            }
     }
 
     private suspend fun executeClick(targetNodeId: Int?) {

@@ -147,7 +147,7 @@ class UiTreeCompressorTest {
     }
 
     @Test
-    fun `caps output at 100 nodes prioritizing interactive and center nodes in reading order`() {
+    fun `caps output at 60 nodes prioritizing interactive and center nodes in reading order`() {
         val children = mutableListOf<RawUiNode>()
 
         // 110 non-interactive text labels near the top-left edge
@@ -205,8 +205,8 @@ class UiTreeCompressorTest {
             screenHeight = 2400,
         )
 
-        assertEquals(100, result.screen.nodes.size)
-        assertEquals((1..100).toList(), result.screen.nodes.map { it.id })
+        assertEquals(60, result.screen.nodes.size)
+        assertEquals((1..60).toList(), result.screen.nodes.map { it.id })
         assertTrue(result.screen.nodes.any { it.text == "Input Utama" })
         assertTrue(result.screen.nodes.any { it.text == "Kirim" })
 

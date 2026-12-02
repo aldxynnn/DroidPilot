@@ -120,6 +120,10 @@ class CommandHubViewModel(
         agentOrchestrator.cancelTask()
     }
 
+    fun dismissCompletedBanner() {
+        agentOrchestrator.resetToIdle()
+    }
+
     class Factory(
         private val appContext: Context,
         private val settingsRepository: SettingsRepository,

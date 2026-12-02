@@ -31,7 +31,10 @@ class LlmClientTest {
         ),
     )
 
-    private fun buildClient(handler: (Request, String) -> Response): LlmClient {
+    private fun buildClient(
+        sleeper: suspend (Long) -> Unit = {},
+        handler: (Request, String) -> Response,
+    ): LlmClient {
         val interceptor = Interceptor { chain ->
             val request = chain.request()
             val bodyBuffer = Buffer()
@@ -41,7 +44,7 @@ class LlmClientTest {
         val okHttp = OkHttpClient.Builder()
             .addInterceptor(interceptor)
             .build()
-        return LlmClient(okHttp)
+        return LlmClient(okHttp, sleeper = sleeper)
     }
 
     private fun jsonResponse(
@@ -323,5 +326,313 @@ class LlmClientTest {
         )
         assertTrue(openAiResult is ConnectionTestResult.Failure)
         assertTrue((openAiResult as ConnectionTestResult.Failure).message.contains("401"))
+    }
+
+    @Test
+    fun `byok gemini retries on HTTP 503 using Retry-After header and succeeds`() = runBlocking {
+        var callCount = 0
+        val recordedDelays = mutableListOf<Long>()
+
+        val client = buildClient(sleeper = { recordedDelays += it }) { request, _ ->
+            callCount++
+            if (callCount == 1) {
+                jsonResponse(
+                    request = request,
+                    code = 503,
+                    body = """{"error":{"message":"Service temporarily overloaded"}}""",
+                    headers = mapOf("Retry-After" to "6"),
+                )
+            } else {
+                jsonResponse(
+                    request = request,
+                    code = 200,
+                    body = """
+                        {
+                          "candidates": [
+                            {
+                              "content": {
+                                "parts": [
+                                  {"text": "{\"thought\":\"OK\",\"action\":\"DONE\",\"targetNodeId\":null,\"text\":\"Selesai\",\"requiresConfirmation\":false}"}
+                                ]
+                              }
+                            }
+                          ]
+                        }
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        val response = client.planNextAction(
+            config = LlmProviderConfig(
+                mode = LlmMode.BYOK_GEMINI,
+                apiKey = "gemini-key",
+            ),
+            goal = "Tes retry",
+            screen = sampleScreen,
+            history = emptyList(),
+            currentStep = 1,
+            maxSteps = 15,
+        )
+
+        assertEquals(2, callCount)
+        assertEquals(listOf(6_000L), recordedDelays)
+        assertEquals(AgentActionType.DONE, response.action.action)
+    }
+
+    @Test
+    fun `byok openai retries on HTTP 429 parsing seconds from error message with 15s cap and 4s fallback`() = runBlocking {
+        var callCount = 0
+        val recordedDelays = mutableListOf<Long>()
+
+        val client = buildClient(sleeper = { recordedDelays += it }) { request, _ ->
+            callCount++
+            when (callCount) {
+                1 -> jsonResponse(
+                    request = request,
+                    code = 429,
+                    body = """{"error":{"message":"Rate limit reached for TPM. Please try again in 7.5s."}}""",
+                )
+                2 -> jsonResponse(
+                    request = request,
+                    code = 429,
+                    body = """{"error":{"message":"Too many requests. Please try again in 45 seconds."}}""",
+                )
+                3 -> jsonResponse(
+                    request = request,
+                    code = 429,
+                    body = """{"error":{"message":"Rate limit exceeded without duration"}}""",
+                )
+                else -> jsonResponse(
+                    request = request,
+                    code = 200,
+                    body = """
+                        {
+                          "choices": [
+                            {
+                              "message": {
+                                "content": "{\"thought\":\"Lanjut\",\"action\":\"BACK\",\"targetNodeId\":null,\"text\":null,\"requiresConfirmation\":false}"
+                              }
+                            }
+                          ]
+                        }
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        val response = client.planNextAction(
+            config = LlmProviderConfig(
+                mode = LlmMode.BYOK_OPENAI_COMPATIBLE,
+                apiKey = "groq-key",
+                baseUrl = "https://api.groq.com/openai/v1",
+            ),
+            goal = "Kembali",
+            screen = sampleScreen,
+            history = emptyList(),
+            currentStep = 1,
+            maxSteps = 15,
+        )
+
+        assertEquals(4, callCount)
+        assertEquals(listOf(7_500L, 15_000L, 4_000L), recordedDelays)
+        assertEquals(AgentActionType.BACK, response.action.action)
+    }
+
+    @Test
+    fun `byok gemini throws NetworkException after exhausting 3 retries on HTTP 503`() = runBlocking {
+        var callCount = 0
+        val recordedDelays = mutableListOf<Long>()
+
+        val client = buildClient(sleeper = { recordedDelays += it }) { request, _ ->
+            callCount++
+            jsonResponse(
+                request = request,
+                code = 503,
+                body = """{"error":{"message":"High demand"}}""",
+            )
+        }
+
+        var caught: LlmClientException.NetworkException? = null
+        try {
+            client.planNextAction(
+                config = LlmProviderConfig(
+                    mode = LlmMode.BYOK_GEMINI,
+                    apiKey = "gemini-key",
+                ),
+                goal = "Tes gagal",
+                screen = sampleScreen,
+                history = emptyList(),
+                currentStep = 1,
+                maxSteps = 15,
+            )
+        } catch (e: LlmClientException.NetworkException) {
+            caught = e
+        }
+
+        assertTrue(caught != null)
+        assertEquals(4, callCount)
+        assertEquals(listOf(4_000L, 4_000L, 4_000L), recordedDelays)
+    }
+
+    @Test
+    fun `managed proxy retries on HTTP 503 while failing fast on daily_quota_exceeded 429`() = runBlocking {
+        var callCount = 0
+        val recordedDelays = mutableListOf<Long>()
+
+        val client = buildClient(sleeper = { recordedDelays += it }) { request, _ ->
+            callCount++
+            if (callCount == 1) {
+                jsonResponse(
+                    request = request,
+                    code = 503,
+                    body = """{"error":"upstream_overloaded","message":"High demand"}""",
+                )
+            } else {
+                jsonResponse(
+                    request = request,
+                    code = 429,
+                    body = """{"error":"daily_quota_exceeded","message":"Kuota harian habis","resetAt":"2026-12-03T00:00:00.000Z"}""",
+                )
+            }
+        }
+
+        var caught: LlmClientException.QuotaExceededException? = null
+        try {
+            client.planNextAction(
+                config = LlmProviderConfig(
+                    mode = LlmMode.MANAGED_PROXY,
+                    proxyUrl = "https://droidpilot.workers.dev",
+                    deviceId = "dev-1",
+                ),
+                goal = "Tes proxy",
+                screen = sampleScreen,
+                history = emptyList(),
+                currentStep = 1,
+                maxSteps = 15,
+            )
+        } catch (e: LlmClientException.QuotaExceededException) {
+            caught = e
+        }
+
+        assertTrue(caught != null)
+        assertEquals(2, callCount)
+        assertEquals(listOf(4_000L), recordedDelays)
+    }
+
+    @Test
+    fun `default model constants match gemini-3_8-flash and openai gpt-oss-20b`() {
+        assertEquals("gemini-3.8-flash", LlmProviderConfig.DEFAULT_GEMINI_MODEL)
+        assertEquals("openai/gpt-oss-20b", LlmProviderConfig.DEFAULT_OPENAI_MODEL)
+    }
+
+    @Test
+    fun `byok openai compatible sends max_tokens at least 1024 and retries without response_format on json_validate_failed`() = runBlocking {
+        var callCount = 0
+        val bodies = mutableListOf<String>()
+
+        val client = buildClient { request, body ->
+            callCount++
+            bodies += body
+            if (callCount == 1) {
+                jsonResponse(
+                    request = request,
+                    code = 400,
+                    body = """{"error":{"message":"Failed to validate JSON. Please adjust your prompt.","type":"invalid_request_error","code":"json_validate_failed"}}""",
+                )
+            } else {
+                jsonResponse(
+                    request = request,
+                    code = 200,
+                    body = """
+                        {
+                          "choices": [
+                            {
+                              "message": {
+                                "content": "<think>Analyzing node {id: 1} before outputting JSON.</think>\n{\"thought\":\"Buka Chrome\",\"action\":\"OPEN_APP\",\"targetNodeId\":null,\"text\":\"Chrome\",\"requiresConfirmation\":false}"
+                              }
+                            }
+                          ]
+                        }
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        val response = client.planNextAction(
+            config = LlmProviderConfig(
+                mode = LlmMode.BYOK_OPENAI_COMPATIBLE,
+                apiKey = "groq-key",
+                baseUrl = "https://api.groq.com/openai/v1",
+                modelName = "openai/gpt-oss-120b",
+            ),
+            goal = "Buka Chrome",
+            screen = sampleScreen,
+            history = emptyList(),
+            currentStep = 1,
+            maxSteps = 15,
+        )
+
+        assertEquals(2, callCount)
+        assertTrue(bodies[0].contains("\"max_tokens\":${LlmClient.MIN_OPENAI_MAX_TOKENS}"))
+        assertTrue(LlmClient.MIN_OPENAI_MAX_TOKENS >= 1024)
+        assertTrue(bodies[0].contains("response_format"))
+        assertTrue(!bodies[1].contains("response_format"))
+        assertEquals(AgentActionType.OPEN_APP, response.action.action)
+        assertEquals("Chrome", response.action.text)
+    }
+
+    @Test
+    fun `byok openai compatible switches to max_completion_tokens when max_tokens is unsupported`() = runBlocking {
+        var callCount = 0
+        val bodies = mutableListOf<String>()
+
+        val client = buildClient { request, body ->
+            callCount++
+            bodies += body
+            if (callCount == 1) {
+                jsonResponse(
+                    request = request,
+                    code = 400,
+                    body = """{"error":{"message":"Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead."}}""",
+                )
+            } else {
+                jsonResponse(
+                    request = request,
+                    code = 200,
+                    body = """
+                        {
+                          "choices": [
+                            {
+                              "message": {
+                                "content": "{\"thought\":\"Selesai\",\"action\":\"DONE\",\"targetNodeId\":null,\"text\":\"Siap\",\"requiresConfirmation\":false}"
+                              }
+                            }
+                          ]
+                        }
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        val response = client.planNextAction(
+            config = LlmProviderConfig(
+                mode = LlmMode.BYOK_OPENAI_COMPATIBLE,
+                apiKey = "openai-key",
+                baseUrl = "https://api.openai.com/v1",
+                modelName = "o3-mini",
+            ),
+            goal = "Tes parameter",
+            screen = sampleScreen,
+            history = emptyList(),
+            currentStep = 1,
+            maxSteps = 15,
+        )
+
+        assertEquals(2, callCount)
+        assertTrue(bodies[0].contains("\"max_tokens\":"))
+        assertTrue(bodies[1].contains("\"max_completion_tokens\":${LlmClient.MIN_OPENAI_MAX_TOKENS}"))
+        assertEquals(AgentActionType.DONE, response.action.action)
+        assertEquals("Siap", response.action.text)
     }
 }

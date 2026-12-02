@@ -22,11 +22,31 @@ object AgentActionParser {
         isLenient = true
     }
 
+    private val thinkBlockRegex = Regex("<think>.*?</think>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     private val leadingFenceRegex = Regex("^```(?:json)?\\s*", RegexOption.IGNORE_CASE)
     private val trailingFenceRegex = Regex("\\s*```$")
 
     fun parse(rawOutput: String): AgentAction {
-        val candidateJson = extractJsonObjectText(rawOutput)
+        val candidates = extractJsonObjectCandidates(rawOutput)
+        if (candidates.isEmpty()) {
+            val fallback = extractJsonObjectText(rawOutput)
+            return parseSingleCandidate(fallback)
+        }
+
+        var lastException: LlmClientException.ParseException? = null
+        for (candidate in candidates.asReversed()) {
+            try {
+                return parseSingleCandidate(candidate)
+            } catch (e: LlmClientException.ParseException) {
+                lastException = e
+            }
+        }
+        throw lastException ?: LlmClientException.ParseException(
+            "Gagal mem-parsing JSON AgentAction dari respons model.",
+        )
+    }
+
+    private fun parseSingleCandidate(candidateJson: String): AgentAction {
         val rootElement: JsonElement = try {
             lenientJson.parseToJsonElement(candidateJson)
         } catch (e: Exception) {
@@ -76,20 +96,24 @@ object AgentActionParser {
     }
 
     internal fun extractJsonObjectText(raw: String): String {
-        val stripped = raw
-            .trim()
-            .replace(leadingFenceRegex, "")
-            .replace(trailingFenceRegex, "")
-            .trim()
+        val candidates = extractJsonObjectCandidates(raw)
+        if (candidates.isNotEmpty()) return candidates.last()
 
+        val stripped = stripReasoningAndFences(raw)
         val firstBrace = stripped.indexOf('{')
-        if (firstBrace < 0) return stripped
+        return if (firstBrace >= 0) stripped.substring(firstBrace) else stripped
+    }
+
+    internal fun extractJsonObjectCandidates(raw: String): List<String> {
+        val stripped = stripReasoningAndFences(raw)
+        val candidates = mutableListOf<String>()
 
         var depth = 0
+        var startIdx = -1
         var inString = false
         var escaped = false
 
-        for (i in firstBrace until stripped.length) {
+        for (i in stripped.indices) {
             val ch = stripped[i]
             if (inString) {
                 if (escaped) {
@@ -104,17 +128,34 @@ object AgentActionParser {
 
             when (ch) {
                 '"' -> inString = true
-                '{' -> depth++
-                '}' -> {
-                    depth--
+                '{' -> {
                     if (depth == 0) {
-                        return stripped.substring(firstBrace, i + 1)
+                        startIdx = i
+                    }
+                    depth++
+                }
+                '}' -> {
+                    if (depth > 0) {
+                        depth--
+                        if (depth == 0 && startIdx >= 0) {
+                            candidates += stripped.substring(startIdx, i + 1)
+                            startIdx = -1
+                        }
                     }
                 }
             }
         }
 
-        return stripped.substring(firstBrace)
+        return candidates
+    }
+
+    private fun stripReasoningAndFences(raw: String): String {
+        return raw
+            .replace(thinkBlockRegex, "")
+            .trim()
+            .replace(leadingFenceRegex, "")
+            .replace(trailingFenceRegex, "")
+            .trim()
     }
 
     private fun parseNullableInt(element: JsonElement?): Int? {

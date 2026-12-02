@@ -2,12 +2,13 @@ package com.aldxynnnn.droidpilot.core.agent
 
 import com.aldxynnnn.droidpilot.core.model.AgentActionType
 import com.aldxynnnn.droidpilot.core.model.CompressedScreen
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 /**
- * Ringkasan langkah sebelumnya yang disertakan ke prompt LLM (maksimal 5 langkah terakhir).
+ * Ringkasan langkah sebelumnya yang disertakan ke prompt LLM (maksimal 3 langkah terakhir).
  */
 @Serializable
 data class StepHistoryItem(
@@ -24,11 +25,11 @@ data class StepHistoryItem(
 
 /**
  * Menyusun System Prompt dari SPEC.md serta User Prompt yang memuat tujuan pengguna,
- * riwayat 5 langkah terakhir, peringatan loop-recovery, dan CompressedScreen JSON.
+ * riwayat 3 langkah terakhir, peringatan loop-recovery, dan CompressedScreen JSON.
  */
 object PromptBuilder {
 
-    const val MAX_HISTORY_STEPS = 5
+    const val MAX_HISTORY_STEPS = 3
 
     const val SYSTEM_PROMPT = """You are DroidPilot, an autonomous Android UI execution agent.
 Your job is to complete the user's goal step by step by observing the current Android screen's compressed UI tree and outputting EXACTLY ONE JSON action.
@@ -42,8 +43,10 @@ RULES:
 5. LOOP RECOVERY: If the previous 2 steps did not change the screenHash, do NOT repeat the exact same action. Try scrolling, going BACK, or return "FAIL" with a clear reason.
 6. When the goal is achieved, return action "DONE" with a clear, concise summary of the gathered information or completed task in "text" (in the same language as the user's goal)."""
 
+    @OptIn(ExperimentalSerializationApi::class)
     private val compactJson = Json {
-        encodeDefaults = true
+        encodeDefaults = false
+        explicitNulls = false
         prettyPrint = false
     }
 
@@ -56,7 +59,7 @@ RULES:
     ): String {
         val recentHistory = history.takeLast(MAX_HISTORY_STEPS)
         val historySection = if (recentHistory.isEmpty()) {
-            "RECENT HISTORY (last 5 steps): None yet."
+            "RECENT HISTORY (last 3 steps): None yet."
         } else {
             buildString {
                 appendLine("RECENT HISTORY (last ${recentHistory.size} steps):")

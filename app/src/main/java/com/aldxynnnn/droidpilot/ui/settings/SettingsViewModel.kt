@@ -35,6 +35,7 @@ data class SettingsUiState(
     val stepDelayMs: Long = AppSettings.DEFAULT_STEP_DELAY_MS,
     val blockedPackages: Set<String> = DefaultSafetyConfig.DEFAULT_BLOCKED_PACKAGES,
     val remainingDailyQuota: Int? = null,
+    val voiceSummaryEnabled: Boolean = true,
     val newPackageInput: String = "",
     val connectionTestState: ConnectionTestUiState = ConnectionTestUiState.Idle,
 )
@@ -65,6 +66,7 @@ class SettingsViewModel(
                             stepDelayMs = settings.stepDelayMs,
                             blockedPackages = settings.blockedPackages,
                             remainingDailyQuota = settings.remainingDailyQuota,
+                            voiceSummaryEnabled = settings.voiceSummaryEnabled,
                         )
                     } else {
                         current.copy(
@@ -74,6 +76,7 @@ class SettingsViewModel(
                             stepDelayMs = settings.stepDelayMs,
                             blockedPackages = settings.blockedPackages,
                             remainingDailyQuota = settings.remainingDailyQuota,
+                            voiceSummaryEnabled = settings.voiceSummaryEnabled,
                         )
                     }
                 }
@@ -175,6 +178,13 @@ class SettingsViewModel(
         _uiState.update { it.copy(stepDelayMs = clamped) }
         viewModelScope.launch {
             settingsRepository.updateStepDelayMs(clamped)
+        }
+    }
+
+    fun onVoiceSummaryEnabledChanged(enabled: Boolean) {
+        _uiState.update { it.copy(voiceSummaryEnabled = enabled) }
+        viewModelScope.launch {
+            settingsRepository.updateVoiceSummaryEnabled(enabled)
         }
     }
 

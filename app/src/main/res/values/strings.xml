@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">DroidPilot</string>
+    <string name="assist_activity_label">DroidPilot Assistant</string>
+    <string name="tile_label">DroidPilot</string>
 </resources>

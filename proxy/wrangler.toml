@@ -4,11 +4,13 @@ compatibility_date = "2025-01-01"
 
 [vars]
 DAILY_LIMIT = "20"
-GEMINI_MODEL = "gemini-2.5-flash"
+GEMINI_MODEL = "gemini-3.8-flash"
+GROQ_MODEL = "openai/gpt-oss-120b"
 
-# Jangan pernah menaruh GEMINI_API_KEY di file ini.
+# Jangan pernah menaruh API key di file ini.
 # Simpan secret secara aman lewat CLI:
 #   npx wrangler secret put GEMINI_API_KEY
+#   npx wrangler secret put GROQ_API_KEY
 #
 # Opsional (disarankan untuk konsistensi lintas edge POP):
 # Buat KV namespace dengan `npx wrangler kv namespace create RATE_LIMIT_KV`

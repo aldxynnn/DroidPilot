@@ -51,10 +51,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aldxynnnn.droidpilot.core.accessibility.AgentAccessibilityService
 import com.aldxynnnn.droidpilot.core.model.CompressedScreen
-import com.aldxynnnn.droidpilot.ui.theme.StatusSuccess
-import com.aldxynnnn.droidpilot.ui.theme.StatusSuccessContainer
-import com.aldxynnnn.droidpilot.ui.theme.StatusWarning
-import com.aldxynnnn.droidpilot.ui.theme.StatusWarningContainer
+import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
@@ -105,7 +102,8 @@ fun LiveUiTreeInspectorDialog(
                 .fillMaxSize()
                 .padding(16.dp),
             shape = MaterialTheme.shapes.extraLarge,
-            tonalElevation = 6.dp,
+            color = DroidPilotTheme.colors.cardSurface,
+            tonalElevation = 0.dp,
         ) {
             Column(
                 modifier = Modifier
@@ -141,8 +139,9 @@ fun LiveUiTreeInspectorDialog(
                     }
                 }
 
-                val badgeBg = if (isServiceConnected) StatusSuccessContainer else StatusWarningContainer
-                val badgeFg = if (isServiceConnected) StatusSuccess else StatusWarning
+                val colors = DroidPilotTheme.colors
+                val badgeBg = if (isServiceConnected) colors.successContainer else colors.warningContainer
+                val badgeFg = if (isServiceConnected) colors.success else colors.warning
                 Surface(
                     color = badgeBg,
                     contentColor = badgeFg,
