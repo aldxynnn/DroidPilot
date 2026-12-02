@@ -112,9 +112,10 @@ class UpstreamHttpError extends Error {
 
 const DEFAULT_DAILY_LIMIT = 20;
 const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
-const DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b";
+const DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b";
 const GROQ_CHAT_COMPLETIONS_URL = "https://api.groq.com/openai/v1/chat/completions";
-const OPENAI_MAX_COMPLETION_TOKENS = 1536;
+const GEMINI_TIMEOUT_MS = 8000;
+const OPENAI_MAX_COMPLETION_TOKENS = 1024;
 const MAX_UPSTREAM_RETRIES = 3;
 const DEFAULT_WORKER_RETRY_DELAY_MS = 1500;
 const MAX_WORKER_RETRY_DELAY_MS = 5000;
@@ -448,33 +449,16 @@ async function planWithMultiProviderFailover(params: {
   const { geminiApiKey, geminiModel, groqApiKey, groqModel, userPrompt } = params;
 
   if (geminiApiKey) {
-    const maxGeminiRetries = groqApiKey ? 2 : MAX_UPSTREAM_RETRIES;
-    let lastGeminiError: unknown;
-    for (let attempt = 0; attempt <= maxGeminiRetries; attempt++) {
-      try {
-        const action = await callGeminiPlanner(geminiApiKey, geminiModel, userPrompt);
-        return { action, provider: "gemini" };
-      } catch (err) {
-        lastGeminiError = err;
-        const isTransientLimit =
-          err instanceof UpstreamHttpError && (err.status === 503 || err.status === 429);
-        if (isTransientLimit && attempt < maxGeminiRetries) {
-          const waitMs = Math.min(
-            Math.max(err.retryAfterMs ?? DEFAULT_WORKER_RETRY_DELAY_MS, 300),
-            MAX_WORKER_RETRY_DELAY_MS,
-          );
-          await sleepMs(waitMs);
-          continue;
-        }
-        break;
+    try {
+      const action = await callGeminiPlanner(geminiApiKey, geminiModel, userPrompt);
+      return { action, provider: "gemini" };
+    } catch (err) {
+      if (groqApiKey) {
+        const action = await callGroqPlanner(groqApiKey, groqModel, userPrompt);
+        return { action, provider: "groq" };
       }
+      throw err;
     }
-
-    if (groqApiKey) {
-      const action = await callGroqPlanner(groqApiKey, groqModel, userPrompt);
-      return { action, provider: "groq" };
-    }
-    throw lastGeminiError;
   }
 
   if (groqApiKey) {
@@ -496,6 +480,7 @@ async function callGeminiPlanner(
 
   const response = await fetch(endpoint, {
     method: "POST",
+    signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
     headers: {
       "Content-Type": "application/json",
       "x-goog-api-key": apiKey,
