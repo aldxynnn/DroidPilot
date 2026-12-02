@@ -12,9 +12,10 @@ DroidPilot adalah agen UI otonom Android berbasis `AccessibilityService` dan LLM
 
 > ### 🎬 Video Demo 45 Detik & Rilis v0.1.0
 >
-> | 🎥 **Video Demo 45 Detik** | 📦 **Download APK v0.1.0** |
-> | :--- | :--- |
-> | `[PLACEHOLDER: Sematkan GIF / MP4 / Link YouTube Demo 45 Detik di sini]`<br>1. Panggil DroidPilot dengan **tahan tombol Home/Power** & ucapkan perintah.<br>2. **Floating Live HUD** menjalankan aksi lintas aplikasi secara otonom.<br>3. **Safety Gate** meminta konfirmasi sebelum aksi sensitif.<br>4. **Voice Summary (TTS)** membacakan hasil akhir & tersimpan di **History**. | **[Download DroidPilot v0.1.0 APK](https://github.com/aldxynnn/DroidPilot/releases/tag/v0.1.0)**<br>Siap pakai langsung dengan kuota demo gratis **20 langkah/hari** (tanpa perlu setup API Key). |
+> | 🎥 **Video Demo** | 📦 **Download APK v0.1.0** |
+> https://github.com/user-attachments/assets/7ba148c0-4d30-4ad9-bdaa-fc21f28a1098
+
+Panggil DroidPilot dengan **tahan tombol Home/Power** & ucapkan perintah.<br>2. **Floating Live HUD** menjalankan aksi lintas aplikasi secara otonom.<br>3. **Safety Gate** meminta konfirmasi sebelum aksi sensitif.<br>4. **Voice Summary (TTS)** membacakan hasil akhir & tersimpan di **History**. | **[Download DroidPilot v0.1.0 APK](https://github.com/aldxynnn/DroidPilot/releases/tag/v0.1.0)**<br>Siap pakai langsung dengan kuota demo gratis **20 langkah/hari** (tanpa perlu setup API Key). |
 
 ---
 
