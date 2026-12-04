@@ -2,17 +2,17 @@
 
 **Autonomous Cross-App AI UI Agent for Android**
 
-[[https://github.com/aldxynnn/DroidPilot/actions/workflows/ci.yml/badge.svg]](https://github.com/aldxynnn/DroidPilot/actions/workflows/ci.yml)
-[https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white]
-[https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white]
-[https://img.shields.io/badge/Android-10%2B%20(API%2029%2B]-3DDC84?logo=android&logoColor=white)
-[https://img.shields.io/badge/License-MIT-38BDF8]
+[](https://github.com/aldxynnn/DroidPilot/actions/workflows/ci.yml)
+
+
+
+
 
 DroidPilot is an autonomous Android UI agent powered by `AccessibilityService` and an Edge-failover LLM proxy. It compresses the active screen hierarchy into a lightweight JSON tree, plans multi-step actions, enforces deterministic safety guardrails, and executes tasks hands-free across apps with human-in-the-loop oversight.
 
-## 45-Second Demo & Release v0.1.0
+## 52-Second Demo & Release v0.1.0
 
-https://github.com/user-attachments/assets/7ba148c0-4d30-4ad9-bdaa-fc21f28a1098
+https://www.google.com/search?q=https://github.com/user-attachments/assets/7ba148c0-4d30-4ad9-bdaa-fc21f28a1098
 
 1. Invoke DroidPilot by **holding Home/Power** and speaking a command.
 2. **Floating Live HUD** executes cross-app UI actions autonomously.
@@ -62,7 +62,7 @@ DroidPilot/
 │   └── data/             # Room Database (TaskRun, ActionStep, Routine) & SettingsRepository (Keystore)
 ├── proxy/                # Cloudflare Workers TypeScript proxy with Gemini → Groq edge failover
 ├── docs/
-│   └── [invalid URL]           # Full technical architecture specification
+│   └── SPEC.md           # Full technical architecture specification
 └── .github/workflows/
     └── ci.yml            # GitHub Actions CI (Android unit tests & proxy TypeScript typecheck)
 ```
@@ -95,8 +95,8 @@ Open **DroidPilot → Command Hub** and grant:
 Pick one of the **Quick Routines**, type a prompt in **Command Hub**, or set DroidPilot as your **Default Digital Assistant**, hold **Home / Power**, and say:
 > *"Open Settings, check remaining internal storage, and report back."*
 
-<details>
-<summary>Developer Guide: Local Build & Cloudflare Worker Proxy Deployment</summary>
+&lt;details&gt;
+&lt;summary&gt;Developer Guide: Local Build &amp; Cloudflare Worker Proxy Deployment&lt;/summary&gt;
 
 ### Local Build & Unit Tests
 ```bash
@@ -116,9 +116,9 @@ npx wrangler secret put GEMINI_API_KEY
 npx wrangler secret put GROQ_API_KEY
 npx wrangler deploy
 ```
-Add your Worker URL to `[invalid URL]` at the project root:
+Add your Worker URL to `local.properties` at the project root:
 ```properties
-DEFAULT_PROXY_URL=[invalid URL].<subdomain>.workers.dev
+DEFAULT_PROXY_URL=https://droidpilot-proxy.<subdomain>.workers.dev
 ```
 
-</details>
+&lt;/details&gt;
