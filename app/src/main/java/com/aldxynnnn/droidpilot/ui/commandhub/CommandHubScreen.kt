@@ -309,7 +309,7 @@ fun CommandHubScreen(
                         state.settings.llmConfig.mode == LlmMode.MANAGED_PROXY &&
                             state.effectiveRemainingQuota == 0 -> {
                             onShowMessage(
-                                "Kuota demo harian habis (0/20). Tunggu besok atau beralih ke mode BYOK di Settings.",
+                                "Kuota demo harian habis (0/50). Tunggu besok atau beralih ke mode BYOK di Settings.",
                             )
                         }
                         else -> {
@@ -507,7 +507,7 @@ private fun CommandHubHeader(
         ) {
             val quotaLabel = when (mode) {
                 LlmMode.MANAGED_PROXY -> {
-                    val q = remainingDailyQuota?.let { "$it/20" } ?: "20/hari"
+                    val q = remainingDailyQuota?.let { "$it/${maxOf(50, it)}" } ?: "50/hari"
                     "Gratis • Sisa $q"
                 }
                 LlmMode.BYOK_GEMINI -> "BYOK • $modelName"

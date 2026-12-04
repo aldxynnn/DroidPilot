@@ -339,25 +339,29 @@ class FloatingHudManager(
         pillRow.addView(stepBadgeText)
         pillRow.addView(
             statusText,
-            LinearLayout.LayoutParams(dp(128), LinearLayout.LayoutParams.WRAP_CONTENT),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
         pillRow.addView(
             pauseResumeButton,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(30),
+                LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { marginEnd = dp(6) },
         )
         pillRow.addView(
             stopButton,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(30),
+                LinearLayout.LayoutParams.WRAP_CONTENT,
             ),
         )
 
         attachDragListener(pillRow)
-        root.addView(pillRow)
+        val maxPillWidth = (appContext.resources.displayMetrics.widthPixels * 0.92f).roundToInt()
+        root.addView(
+            pillRow,
+            LinearLayout.LayoutParams(maxPillWidth, LinearLayout.LayoutParams.WRAP_CONTENT),
+        )
 
         confirmationCard = LinearLayout(appContext).apply {
             orientation = LinearLayout.VERTICAL
@@ -497,6 +501,10 @@ class FloatingHudManager(
         return Button(appContext).apply {
             text = label
             isAllCaps = false
+            isSingleLine = true
+            maxLines = 1
+            gravity = Gravity.CENTER
+            includeFontPadding = false
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.DEFAULT_BOLD
@@ -504,7 +512,7 @@ class FloatingHudManager(
             minimumWidth = 0
             minHeight = 0
             minimumHeight = 0
-            setPadding(dp(12), dp(4), dp(12), dp(4))
+            setPadding(dp(10), dp(6), dp(10), dp(6))
             background = roundedRect(
                 fillColor = bgColor,
                 strokeColor = strokeColor,
