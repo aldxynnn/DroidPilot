@@ -2,6 +2,12 @@
 
 **Autonomous Cross-App AI UI Agent for Android**
 
+[![CI](https://github.com/aldxynnn/DroidPilot/actions/workflows/ci.yml/badge.svg)](https://github.com/aldxynnn/DroidPilot/actions/workflows/ci.yml)
+![Kotlin](https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white)
+![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
+![Android](https://img.shields.io/badge/Android-10%2B%20(API%2029%2B)-3DDC84?logo=android&logoColor=white)
+![License](https://img.shields.io/badge/License-MIT-38BDF8)
+
 [](https://github.com/aldxynnn/DroidPilot/actions/workflows/ci.yml)
 
 
@@ -12,7 +18,7 @@ DroidPilot is an autonomous Android UI agent powered by `AccessibilityService` a
 
 ## 52-Second Demo & Release v0.1.0
 
-https://www.google.com/search?q=https://github.com/user-attachments/assets/7ba148c0-4d30-4ad9-bdaa-fc21f28a1098
+https://github.com/user-attachments/assets/7ba148c0-4d30-4ad9-bdaa-fc21f28a1098
 
 1. Invoke DroidPilot by **holding Home/Power** and speaking a command.
 2. **Floating Live HUD** executes cross-app UI actions autonomously.
