@@ -1,14 +1,21 @@
 package com.aldxynnnn.droidpilot.di
 
 import android.content.Context
+import android.os.Build
 import com.aldxynnnn.droidpilot.BuildConfig
+import com.aldxynnnn.droidpilot.bridge.MissionControlBridge
+import com.aldxynnnn.droidpilot.bridge.MissionControlCommandHandler
 import com.aldxynnnn.droidpilot.core.accessibility.AccessibilityBridge
+import com.aldxynnnn.droidpilot.core.accessibility.AgentAccessibilityService
 import com.aldxynnnn.droidpilot.core.accessibility.ScreenObserver
 import com.aldxynnnn.droidpilot.core.accessibility.UiActionExecutor
 import com.aldxynnnn.droidpilot.core.accessibility.observer.UiTreeObserver
 import com.aldxynnnn.droidpilot.core.accessibility.skills.SkillRecorder
+import com.aldxynnnn.droidpilot.core.accessibility.vision.ScreenVisionCapture
+import com.aldxynnnn.droidpilot.core.accessibility.vision.VisionScreenCapturer
 import com.aldxynnnn.droidpilot.core.agent.AgentOrchestrator
 import com.aldxynnnn.droidpilot.core.agent.AgentPlanner
+import com.aldxynnnn.droidpilot.core.agent.AgentRunUiState
 import com.aldxynnnn.droidpilot.core.agent.LlmClient
 import com.aldxynnnn.droidpilot.core.agent.LlmConnectionTester
 import com.aldxynnnn.droidpilot.core.agent.RepositoryAgentSettingsProvider
@@ -19,16 +26,21 @@ import com.aldxynnnn.droidpilot.core.agent.skills.RoomSkillStore
 import com.aldxynnnn.droidpilot.core.agent.skills.SkillReplayEngine
 import com.aldxynnnn.droidpilot.core.data.local.DroidPilotDatabase
 import com.aldxynnnn.droidpilot.core.data.settings.SettingsRepository
+import com.aldxynnnn.droidpilot.core.data.skills.SkillJsonCodec
+import com.aldxynnnn.droidpilot.core.model.AgentRunMode
 import com.aldxynnnn.droidpilot.core.safety.SafetyGuard
+import com.aldxynnnn.droidpilot.service.AgentForegroundService
 import com.aldxynnnn.droidpilot.voice.VoiceSummarySpeaker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Container dependensi manual untuk seluruh aplikasi.
+ * Container dependensi manual untuk seluruh aplikasi DroidPilot v2.0.
  */
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -50,6 +62,18 @@ class AppContainer(context: Context) {
                         useMockAiFlag.set(settings.useMockAiInDebug)
                     }
                 }
+            }
+            applicationScope.launch {
+                repo.settingsFlow
+                    .map { it.missionControlEnabled to it.missionControlPort }
+                    .distinctUntilChanged()
+                    .collect { (enabled, port) ->
+                        if (enabled) {
+                            missionControlBridge.start(port)
+                        } else {
+                            missionControlBridge.stop()
+                        }
+                    }
             }
         }
     }
@@ -83,6 +107,12 @@ class AppContainer(context: Context) {
         UiTreeObserver(AccessibilityBridge)
     }
 
+    val visionCapturer: VisionScreenCapturer by lazy {
+        ScreenVisionCapture(
+            serviceProvider = { AgentAccessibilityService.getInstance() },
+        )
+    }
+
     val actionExecutor: UiActionExecutor
         get() = AccessibilityBridge
 
@@ -102,6 +132,7 @@ class AppContainer(context: Context) {
                 taskRunDao = database.taskRunDao(),
                 actionStepDao = database.actionStepDao(),
             ),
+            visionCapturer = visionCapturer,
         )
     }
 
@@ -116,6 +147,56 @@ class AppContainer(context: Context) {
             actionStepDao = database.actionStepDao(),
             scope = applicationScope,
             skillReplayEngine = skillReplayEngine,
+            visionCapturer = visionCapturer,
+        )
+    }
+
+    val missionControlBridge: MissionControlBridge by lazy {
+        MissionControlBridge(
+            orchestrator = agentOrchestrator,
+            commandHandler = object : MissionControlCommandHandler {
+                override fun currentUiState(): AgentRunUiState = agentOrchestrator.uiState.value
+
+                override fun startMission(goal: String, mode: AgentRunMode): Result<String> = runCatching {
+                    AgentForegroundService.startTask(appContext, goal, mode)
+                    "Misi '${goal.take(64)}' dimulai (${mode.name})."
+                }
+
+                override fun pauseMission(): Result<String> = runCatching {
+                    agentOrchestrator.pause()
+                    "Agen dijeda."
+                }
+
+                override fun resumeMission(): Result<String> = runCatching {
+                    agentOrchestrator.resume()
+                    "Agen dilanjutkan."
+                }
+
+                override fun stopMission(): Result<String> = runCatching {
+                    AgentForegroundService.stopTask(appContext)
+                    agentOrchestrator.cancelTask()
+                    "Agen dihentikan."
+                }
+
+                override fun resolveSafetyGate(approved: Boolean): Result<String> = runCatching {
+                    if (approved) {
+                        agentOrchestrator.confirmPendingAction()
+                        "Konfirmasi Safety Gate disetujui oleh operator."
+                    } else {
+                        agentOrchestrator.denyPendingAction()
+                        "Aksi sensitif dibatalkan oleh operator di Safety Gate."
+                    }
+                }
+
+                override suspend fun importSkillJson(rawJson: String): Result<String> {
+                    return SkillJsonCodec.importFromJson(rawJson).mapCatching { (skill, steps) ->
+                        database.skillDao().saveSkillWithSteps(skill, steps)
+                        "Skill '${skill.name}' (${steps.size} langkah) berhasil diimpor ke Android."
+                    }
+                }
+            },
+            deviceModelProvider = { "${Build.MANUFACTURER} ${Build.MODEL}".trim() },
+            scope = applicationScope,
         )
     }
 }

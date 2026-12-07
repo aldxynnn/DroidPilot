@@ -57,6 +57,8 @@ interface PlanRequestPayload {
   history?: StepHistoryPayload[];
   currentStep?: number;
   maxSteps?: number;
+  visionImageBase64?: string | null;
+  visionMimeType?: string | null;
 }
 
 interface AgentActionPayload {
@@ -308,6 +310,14 @@ async function handlePlan(request: Request, env: Env): Promise<Response> {
       groqApiKey,
       groqModel,
       userPrompt,
+      visionImageBase64:
+        typeof payload.visionImageBase64 === "string" && payload.visionImageBase64.length > 0
+          ? payload.visionImageBase64
+          : undefined,
+      visionMimeType:
+        typeof payload.visionMimeType === "string" && payload.visionMimeType.length > 0
+          ? payload.visionMimeType
+          : "image/jpeg",
     });
     return jsonResponse(action, 200, {
       ...rateHeaders,
@@ -445,12 +455,28 @@ async function planWithMultiProviderFailover(params: {
   groqApiKey?: string;
   groqModel: string;
   userPrompt: string;
+  visionImageBase64?: string;
+  visionMimeType?: string;
 }): Promise<{ action: AgentActionPayload; provider: "gemini" | "groq" }> {
-  const { geminiApiKey, geminiModel, groqApiKey, groqModel, userPrompt } = params;
+  const {
+    geminiApiKey,
+    geminiModel,
+    groqApiKey,
+    groqModel,
+    userPrompt,
+    visionImageBase64,
+    visionMimeType,
+  } = params;
 
   if (geminiApiKey) {
     try {
-      const action = await callGeminiPlanner(geminiApiKey, geminiModel, userPrompt);
+      const action = await callGeminiPlanner(
+        geminiApiKey,
+        geminiModel,
+        userPrompt,
+        visionImageBase64,
+        visionMimeType,
+      );
       return { action, provider: "gemini" };
     } catch (err) {
       if (groqApiKey) {
@@ -473,10 +499,22 @@ async function callGeminiPlanner(
   apiKey: string,
   model: string,
   userPrompt: string,
+  visionImageBase64?: string,
+  visionMimeType?: string,
 ): Promise<AgentActionPayload> {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     model,
   )}:generateContent`;
+
+  const userParts: Array<Record<string, unknown>> = [{ text: userPrompt }];
+  if (visionImageBase64) {
+    userParts.push({
+      inline_data: {
+        mime_type: visionMimeType ?? "image/jpeg",
+        data: visionImageBase64,
+      },
+    });
+  }
 
   const response = await fetch(endpoint, {
     method: "POST",
@@ -492,7 +530,7 @@ async function callGeminiPlanner(
       contents: [
         {
           role: "user",
-          parts: [{ text: userPrompt }],
+          parts: userParts,
         },
       ],
       generationConfig: {

@@ -38,6 +38,7 @@ data class AgentRunUiState(
     val activeSkillName: String? = null,
     val zeroTokenSteps: Int = 0,
     val healedSteps: Int = 0,
+    val visionSteps: Int = 0,
     val pendingConfirmation: PendingConfirmation? = null,
     val remainingDailyQuota: Int? = null,
     val finalSummary: String? = null,

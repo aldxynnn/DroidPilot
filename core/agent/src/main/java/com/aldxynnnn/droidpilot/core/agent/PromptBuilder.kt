@@ -1,8 +1,10 @@
 package com.aldxynnnn.droidpilot.core.agent
 
 import com.aldxynnnn.droidpilot.core.accessibility.observer.CompactScreenSerializer
+import com.aldxynnnn.droidpilot.core.accessibility.vision.SetOfMarkAnnotator
 import com.aldxynnnn.droidpilot.core.model.AgentActionType
 import com.aldxynnnn.droidpilot.core.model.CompressedScreen
+import com.aldxynnnn.droidpilot.core.model.VisionCapturePayload
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -66,6 +68,17 @@ RULES:
 3. When you have gathered enough comparison items (or when ready to summarize findings), return action "DONE" with "text" set to a compact JSON string matching:
    {"topPickTitle":"...","recommendationSummary":"...","findings":[{"title":"...","sourceApp":"...","primaryMetric":"...","rating":"4.9","highlights":["...","..."],"deepLinkOrPackage":"com.example.app","isTopPick":true}]}
 4. Never wrap the outer AgentAction JSON in markdown code fences."""
+
+    const val VISION_SYSTEM_PROMPT = """You are DroidPilot Vision Set-of-Mark (SoM) Fallback Agent for Android.
+The Accessibility UI tree on this screen is sparse, opaque (WebView/Canvas), or text-only recovery failed repeatedly.
+You are given an annotated Android screenshot overlaid with numbered markers [1], [2], [3], ... along with the marker coordinate legend.
+
+RULES:
+1. Output ONLY valid raw JSON matching this schema:
+   {"thought": string, "action": "OPEN_APP"|"CLICK"|"TYPE"|"SCROLL_DOWN"|"SCROLL_UP"|"BACK"|"HOME"|"WAIT"|"ASK_CONFIRMATION"|"DONE"|"FAIL", "targetNodeId": int|null, "text": string|null, "requiresConfirmation": boolean}
+2. Set "targetNodeId" to the EXACT integer marker number [N] visible on the annotated screenshot (e.g., 4 for marker [4]).
+3. SAFETY FIRST: Before clicking any visual element related to payments, transfers, checkout, orders, deletion, OTP/PIN, or security settings, you MUST return action "ASK_CONFIRMATION" or set "requiresConfirmation": true.
+4. Never wrap JSON in markdown code fences or add extra commentary."""
 
     @OptIn(ExperimentalSerializationApi::class)
     private val compactJson = Json {
@@ -168,6 +181,35 @@ RULES:
         )
         return buildString {
             appendLine(workingMemoryContext)
+            appendLine()
+            append(basePrompt)
+        }
+    }
+
+    fun buildVisionUserPrompt(
+        goal: String,
+        screen: CompressedScreen,
+        visionPayload: VisionCapturePayload,
+        history: List<StepHistoryItem>,
+        currentStep: Int,
+        maxSteps: Int,
+        failureContext: String? = null,
+    ): String {
+        val basePrompt = buildUserPrompt(
+            goal = "[VISION SET-OF-MARK FALLBACK] $goal",
+            screen = screen,
+            history = history,
+            currentStep = currentStep,
+            maxSteps = maxSteps,
+            failureContext = failureContext,
+        )
+        val legend = SetOfMarkAnnotator.formatMarksLegend(visionPayload.marks)
+        return buildString {
+            appendLine("VISION FALLBACK REASON: ${visionPayload.reason.ifBlank { "Sparse Accessibility UI tree" }}")
+            appendLine("ANNOTATED IMAGE DIMENSIONS: ${visionPayload.width}x${visionPayload.height} (${visionPayload.mimeType})")
+            appendLine()
+            appendLine("SET-OF-MARK MARKERS ([N] corresponds to targetNodeId=N):")
+            appendLine(legend)
             appendLine()
             append(basePrompt)
         }

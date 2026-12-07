@@ -30,6 +30,8 @@ data class AgentAction(
     val targetNodeId: Int? = null,
     val text: String? = null,
     val requiresConfirmation: Boolean = false,
+    val tapX: Int? = null,
+    val tapY: Int? = null,
 )
 
 /**
@@ -53,6 +55,7 @@ enum class AgentPhase(val hudLabel: String) {
     OBSERVING("Observing"),
     FAST_LOCAL("Fast Local"),
     AI_PLANNING("AI Planning"),
+    VISION_FALLBACK("Vision"),
     GUIDING("Guiding"),
     RESEARCHING("Researching"),
     RECORDING("Recording"),

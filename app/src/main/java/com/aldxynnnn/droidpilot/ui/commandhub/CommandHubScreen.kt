@@ -39,6 +39,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Assistant
@@ -49,7 +50,6 @@ import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -1305,7 +1305,7 @@ private fun RoutineCard(
     val (icon, tint, bg) = when (routine.iconName) {
         "storage" -> Triple(Icons.Rounded.Storage, colors.accentCyan, colors.runningContainer)
         "search" -> Triple(Icons.Rounded.Search, colors.accentIndigo, colors.accentIndigo.copy(alpha = 0.16f))
-        "compare" -> Triple(Icons.Rounded.CompareArrows, colors.warning, colors.warningContainer)
+        "compare" -> Triple(Icons.AutoMirrored.Rounded.CompareArrows, colors.warning, colors.warningContainer)
         "battery" -> Triple(Icons.Rounded.BatteryChargingFull, colors.success, colors.successContainer)
         else -> Triple(Icons.Rounded.Bolt, colors.accentCyan, colors.runningContainer)
     }

@@ -57,6 +57,8 @@ data class AppSettings(
     val remainingDailyQuota: Int? = null,
     val voiceSummaryEnabled: Boolean = true,
     val useMockAiInDebug: Boolean = false,
+    val missionControlEnabled: Boolean = false,
+    val missionControlPort: Int = DEFAULT_MISSION_CONTROL_PORT,
 ) {
     companion object {
         const val DEFAULT_MAX_STEPS = 15
@@ -65,6 +67,9 @@ data class AppSettings(
         const val DEFAULT_STEP_DELAY_MS = 1200L
         const val MIN_STEP_DELAY_MS = 300L
         const val MAX_STEP_DELAY_MS = 3000L
+        const val DEFAULT_MISSION_CONTROL_PORT = 8765
+        const val MIN_MISSION_CONTROL_PORT = 1024
+        const val MAX_MISSION_CONTROL_PORT = 65535
     }
 }
 

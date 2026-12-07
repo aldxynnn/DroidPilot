@@ -3,6 +3,8 @@ package com.aldxynnnn.droidpilot.ui.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.aldxynnnn.droidpilot.bridge.MissionControlBridge
+import com.aldxynnnn.droidpilot.bridge.MissionControlBridgeStatus
 import com.aldxynnnn.droidpilot.core.agent.LlmClient
 import com.aldxynnnn.droidpilot.core.data.settings.SettingsRepository
 import com.aldxynnnn.droidpilot.core.model.AppSettings
@@ -37,6 +39,9 @@ data class SettingsUiState(
     val remainingDailyQuota: Int? = null,
     val voiceSummaryEnabled: Boolean = true,
     val useMockAiInDebug: Boolean = false,
+    val missionControlEnabled: Boolean = false,
+    val missionControlPortInput: String = AppSettings.DEFAULT_MISSION_CONTROL_PORT.toString(),
+    val missionControlBridgeStatus: MissionControlBridgeStatus = MissionControlBridgeStatus(),
     val newPackageInput: String = "",
     val connectionTestState: ConnectionTestUiState = ConnectionTestUiState.Idle,
 )
@@ -44,6 +49,7 @@ data class SettingsUiState(
 class SettingsViewModel(
     private val settingsRepository: SettingsRepository,
     private val llmClient: LlmClient,
+    private val missionControlBridge: MissionControlBridge? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
@@ -69,6 +75,8 @@ class SettingsViewModel(
                             remainingDailyQuota = settings.remainingDailyQuota,
                             voiceSummaryEnabled = settings.voiceSummaryEnabled,
                             useMockAiInDebug = settings.useMockAiInDebug,
+                            missionControlEnabled = settings.missionControlEnabled,
+                            missionControlPortInput = settings.missionControlPort.toString(),
                         )
                     } else {
                         current.copy(
@@ -80,8 +88,16 @@ class SettingsViewModel(
                             remainingDailyQuota = settings.remainingDailyQuota,
                             voiceSummaryEnabled = settings.voiceSummaryEnabled,
                             useMockAiInDebug = settings.useMockAiInDebug,
+                            missionControlEnabled = settings.missionControlEnabled,
                         )
                     }
+                }
+            }
+        }
+        missionControlBridge?.let { bridge ->
+            viewModelScope.launch {
+                bridge.status.collect { bridgeStatus ->
+                    _uiState.update { it.copy(missionControlBridgeStatus = bridgeStatus) }
                 }
             }
         }
@@ -198,6 +214,28 @@ class SettingsViewModel(
         }
     }
 
+    fun onMissionControlEnabledChanged(enabled: Boolean) {
+        _uiState.update { it.copy(missionControlEnabled = enabled) }
+        viewModelScope.launch {
+            settingsRepository.updateMissionControlEnabled(enabled)
+        }
+    }
+
+    fun onMissionControlPortInputChanged(rawValue: String) {
+        val digitsOnly = rawValue.filter { it.isDigit() }.take(5)
+        _uiState.update { it.copy(missionControlPortInput = digitsOnly) }
+        val parsed = digitsOnly.toIntOrNull() ?: return
+        if (parsed in AppSettings.MIN_MISSION_CONTROL_PORT..AppSettings.MAX_MISSION_CONTROL_PORT) {
+            viewModelScope.launch {
+                settingsRepository.updateMissionControlPort(parsed)
+            }
+        }
+    }
+
+    fun regenerateMissionControlToken() {
+        missionControlBridge?.regenerateToken()
+    }
+
     fun applyEmulatorOllamaPreset() {
         _uiState.update {
             it.copy(
@@ -264,12 +302,14 @@ class SettingsViewModel(
     class Factory(
         private val settingsRepository: SettingsRepository,
         private val llmClient: LlmClient,
+        private val missionControlBridge: MissionControlBridge? = null,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return SettingsViewModel(
                 settingsRepository = settingsRepository,
                 llmClient = llmClient,
+                missionControlBridge = missionControlBridge,
             ) as T
         }
     }

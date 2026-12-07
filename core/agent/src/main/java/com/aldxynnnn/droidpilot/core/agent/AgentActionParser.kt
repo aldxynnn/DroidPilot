@@ -75,6 +75,11 @@ object AgentActionParser {
             ?: "Melanjutkan langkah berikutnya sesuai kondisi layar saat ini."
 
         val targetNodeId = parseNullableInt(payloadObj["targetNodeId"])
+            ?: parseNullableInt(payloadObj["targetMarkId"])
+            ?: parseNullableInt(payloadObj["markId"])
+
+        val tapX = parseNullableInt(payloadObj["tapX"])
+        val tapY = parseNullableInt(payloadObj["tapY"])
 
         val text = (payloadObj["text"] as? JsonPrimitive)
             ?.takeIf { it.isString }
@@ -92,6 +97,8 @@ object AgentActionParser {
             targetNodeId = targetNodeId,
             text = text,
             requiresConfirmation = requiresConfirmation,
+            tapX = tapX,
+            tapY = tapY,
         )
     }
 

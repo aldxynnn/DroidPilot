@@ -170,6 +170,19 @@ class SettingsRepository(
         }
     }
 
+    suspend fun updateMissionControlEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_MISSION_CONTROL_ENABLED] = enabled
+        }
+    }
+
+    suspend fun updateMissionControlPort(port: Int) {
+        val clamped = port.coerceIn(AppSettings.MIN_MISSION_CONTROL_PORT, AppSettings.MAX_MISSION_CONTROL_PORT)
+        dataStore.edit { prefs ->
+            prefs[KEY_MISSION_CONTROL_PORT] = clamped
+        }
+    }
+
     private fun mapPreferencesToSettings(prefs: Preferences): AppSettings {
         val mode = prefs[KEY_LLM_MODE]
             ?.let { raw -> enumValues<LlmMode>().firstOrNull { it.name == raw } }
@@ -200,6 +213,9 @@ class SettingsRepository(
             DefaultSafetyConfig.DEFAULT_BLOCKED_PACKAGES
         }
 
+        val missionControlPort = (prefs[KEY_MISSION_CONTROL_PORT] ?: AppSettings.DEFAULT_MISSION_CONTROL_PORT)
+            .coerceIn(AppSettings.MIN_MISSION_CONTROL_PORT, AppSettings.MAX_MISSION_CONTROL_PORT)
+
         return AppSettings(
             llmConfig = LlmProviderConfig(
                 mode = mode,
@@ -215,6 +231,8 @@ class SettingsRepository(
             remainingDailyQuota = prefs[KEY_REMAINING_DAILY_QUOTA],
             voiceSummaryEnabled = prefs[KEY_VOICE_SUMMARY_ENABLED] ?: true,
             useMockAiInDebug = prefs[KEY_USE_MOCK_AI_IN_DEBUG] ?: false,
+            missionControlEnabled = prefs[KEY_MISSION_CONTROL_ENABLED] ?: false,
+            missionControlPort = missionControlPort,
         )
     }
 
@@ -232,5 +250,7 @@ class SettingsRepository(
         val KEY_REMAINING_DAILY_QUOTA = intPreferencesKey("remaining_daily_quota")
         val KEY_VOICE_SUMMARY_ENABLED = booleanPreferencesKey("voice_summary_enabled")
         val KEY_USE_MOCK_AI_IN_DEBUG = booleanPreferencesKey("use_mock_ai_in_debug")
+        val KEY_MISSION_CONTROL_ENABLED = booleanPreferencesKey("mission_control_enabled")
+        val KEY_MISSION_CONTROL_PORT = intPreferencesKey("mission_control_port")
     }
 }

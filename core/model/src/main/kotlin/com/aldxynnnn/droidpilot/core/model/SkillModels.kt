@@ -132,6 +132,7 @@ data class SkillReplayResult(
     val completedSteps: Int,
     val zeroTokenSteps: Int,
     val healedByAiSteps: Int,
+    val visionFallbackSteps: Int = 0,
     val healedStepIds: List<Long> = emptyList(),
     val durationMs: Long = 0L,
     val summary: String = "",

@@ -266,6 +266,7 @@ class FloatingHudManager(
 
         phaseBadgeText.text = when {
             hasComparisonCard -> "Top Pick"
+            phase == AgentPhase.VISION_FALLBACK -> "Vision SoM"
             state.activeSkillName != null && phase == AgentPhase.FAST_LOCAL -> "0-Token"
             else -> phase.hudLabel
         }
@@ -624,6 +625,7 @@ class FloatingHudManager(
             chipBorderColor = COLOR_SEMANTIC_FAST_BORDER,
         )
         AgentPhase.AI_PLANNING,
+        AgentPhase.VISION_FALLBACK,
         AgentPhase.GUIDING,
         AgentPhase.RESEARCHING,
         -> PhaseVisual(

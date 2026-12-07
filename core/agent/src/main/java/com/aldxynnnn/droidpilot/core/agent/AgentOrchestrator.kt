@@ -2,6 +2,7 @@ package com.aldxynnnn.droidpilot.core.agent
 
 import com.aldxynnnn.droidpilot.core.accessibility.ScreenObserver
 import com.aldxynnnn.droidpilot.core.accessibility.UiActionExecutor
+import com.aldxynnnn.droidpilot.core.accessibility.vision.VisionScreenCapturer
 import com.aldxynnnn.droidpilot.core.agent.recovery.ActionVerificationEngine
 import com.aldxynnnn.droidpilot.core.agent.recovery.LocalPopupInterceptor
 import com.aldxynnnn.droidpilot.core.agent.recovery.PopupInterceptResult
@@ -10,6 +11,7 @@ import com.aldxynnnn.droidpilot.core.agent.recovery.StartNormalizationDecision
 import com.aldxynnnn.droidpilot.core.agent.recovery.StartStateNormalizer
 import com.aldxynnnn.droidpilot.core.agent.research.ResearchWorkingMemory
 import com.aldxynnnn.droidpilot.core.agent.skills.SkillReplayEngine
+import com.aldxynnnn.droidpilot.core.agent.vision.VisionFallbackPolicy
 import com.aldxynnnn.droidpilot.core.data.local.dao.ActionStepDao
 import com.aldxynnnn.droidpilot.core.data.local.dao.TaskRunDao
 import com.aldxynnnn.droidpilot.core.data.local.entity.ActionStepEntity
@@ -21,9 +23,14 @@ import com.aldxynnnn.droidpilot.core.model.AgentPhase
 import com.aldxynnnn.droidpilot.core.model.AgentRunMode
 import com.aldxynnnn.droidpilot.core.model.AgentState
 import com.aldxynnnn.droidpilot.core.model.AppSettings
+import com.aldxynnnn.droidpilot.core.model.BrainGraphNode
 import com.aldxynnnn.droidpilot.core.model.CompressedScreen
 import com.aldxynnnn.droidpilot.core.model.GuidanceHighlight
+import com.aldxynnnn.droidpilot.core.model.MissionControlEvent
+import com.aldxynnnn.droidpilot.core.model.MissionControlEventType
+import com.aldxynnnn.droidpilot.core.model.MissionControlMetrics
 import com.aldxynnnn.droidpilot.core.model.SafetyVerdict
+import com.aldxynnnn.droidpilot.core.model.StepTelemetrySource
 import com.aldxynnnn.droidpilot.core.model.TaskStatus
 import com.aldxynnnn.droidpilot.core.safety.SafetyEvaluator
 import com.aldxynnnn.droidpilot.core.safety.SafetyGuard
@@ -35,8 +42,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -119,6 +129,8 @@ class AgentOrchestrator(
     private val actionVerificationEngine: ActionVerificationEngine = ActionVerificationEngine(popupInterceptor),
     private val loadingToleranceDelayMs: Long = if (observeRetryDelayMs == 0L) 0L else ActionVerificationEngine.DEFAULT_LOADING_TOLERANCE_MS,
     private val skillReplayEngine: SkillReplayEngine? = null,
+    private val visionCapturer: VisionScreenCapturer? = null,
+    private val visionFallbackPolicy: VisionFallbackPolicy = VisionFallbackPolicy(),
 ) {
     constructor(
         screenObserver: ScreenObserver,
@@ -131,6 +143,7 @@ class AgentOrchestrator(
         scope: CoroutineScope,
         dispatcher: CoroutineDispatcher = Dispatchers.Default,
         skillReplayEngine: SkillReplayEngine? = null,
+        visionCapturer: VisionScreenCapturer? = null,
     ) : this(
         screenObserver = screenObserver,
         actionExecutor = actionExecutor,
@@ -141,10 +154,14 @@ class AgentOrchestrator(
         scope = scope,
         dispatcher = dispatcher,
         skillReplayEngine = skillReplayEngine,
+        visionCapturer = visionCapturer,
     )
 
     private val _uiState = MutableStateFlow(AgentRunUiState())
     val uiState: StateFlow<AgentRunUiState> = _uiState.asStateFlow()
+
+    private val _telemetryEvents = MutableSharedFlow<MissionControlEvent>(extraBufferCapacity = 64)
+    val telemetryEvents: SharedFlow<MissionControlEvent> = _telemetryEvents.asSharedFlow()
 
     private val runStartMutex = Mutex()
     private val isPaused = MutableStateFlow(false)
@@ -222,6 +239,7 @@ class AgentOrchestrator(
                     awaitUserConfirmation = { action, reason, matchedKeyword, targetLabel ->
                         awaitUserConfirmation(action, reason, matchedKeyword, targetLabel)
                     },
+                    onTelemetryEvent = { event -> _telemetryEvents.tryEmit(event) },
                 )
             }
         }
@@ -322,6 +340,9 @@ class AgentOrchestrator(
         val dismissedPopupKeys = mutableSetOf<String>()
         val scrollRecoveredHashes = mutableSetOf<String>()
         var currentStep = 0
+        var zeroTokenSteps = 0
+        var visionSteps = 0
+        var consecutiveTextFailures = 0
         var startNormalized = false
         var cachedNextScreen: CompressedScreen? = null
         var pendingFailureContext: String? = null
@@ -391,10 +412,12 @@ class AgentOrchestrator(
                         StartNormalizationDecision.AlreadyNormalized -> null
                     }
                     if (localStartAction != null) {
+                        zeroTokenSteps++
                         val summary = formatActionSummary(localStartAction, null)
                         _uiState.update {
                             it.copy(
                                 phase = AgentPhase.FAST_LOCAL,
+                                zeroTokenSteps = zeroTokenSteps,
                                 lastThought = localStartAction.thought,
                                 lastActionSummary = "Fast Local • $summary",
                             )
@@ -419,6 +442,22 @@ class AgentOrchestrator(
                         )
                         currentTaskRun = currentTaskRun.copy(stepCount = currentStep)
                         persistence.updateTaskRun(currentTaskRun)
+                        emitStepTelemetry(
+                            taskRunId = taskRunId,
+                            goal = goal,
+                            runMode = AgentRunMode.AUTO_ACT,
+                            stepNumber = currentStep,
+                            maxSteps = maxSteps,
+                            activeNode = BrainGraphNode.START_NORMALIZER,
+                            source = StepTelemetrySource.ZERO_TOKEN,
+                            action = localStartAction,
+                            targetLabel = localStartAction.text,
+                            succeeded = execResult.isSuccess,
+                            durationMs = durationMs,
+                            zeroTokenSteps = zeroTokenSteps,
+                            healedSteps = 0,
+                            visionSteps = visionSteps,
+                        )
                         history += StepHistoryItem(
                             stepNumber = currentStep,
                             screenHash = screen.screenHash,
@@ -439,11 +478,13 @@ class AgentOrchestrator(
                 // 2B. ZERO-TOKEN LOCAL POP-UP & DIALOG INTERCEPTOR
                 when (val popupResult = popupInterceptor.inspect(screen, dismissedPopupKeys)) {
                     is PopupInterceptResult.DismissLocally -> {
+                        zeroTokenSteps++
                         dismissedPopupKeys += "${screen.screenHash}:${popupResult.targetNodeId}"
                         val popupAction = popupResult.action
                         _uiState.update {
                             it.copy(
                                 phase = AgentPhase.FAST_LOCAL,
+                                zeroTokenSteps = zeroTokenSteps,
                                 lastThought = popupAction.thought,
                                 lastActionSummary = "Fast Local • Tutup '${popupResult.matchedLabel}'",
                             )
@@ -469,6 +510,22 @@ class AgentOrchestrator(
                         )
                         currentTaskRun = currentTaskRun.copy(stepCount = currentStep)
                         persistence.updateTaskRun(currentTaskRun)
+                        emitStepTelemetry(
+                            taskRunId = taskRunId,
+                            goal = goal,
+                            runMode = AgentRunMode.AUTO_ACT,
+                            stepNumber = currentStep,
+                            maxSteps = maxSteps,
+                            activeNode = BrainGraphNode.POPUP_GUARD,
+                            source = StepTelemetrySource.ZERO_TOKEN,
+                            action = popupAction,
+                            targetLabel = popupResult.matchedLabel,
+                            succeeded = execResult.isSuccess,
+                            durationMs = durationMs,
+                            zeroTokenSteps = zeroTokenSteps,
+                            healedSteps = 0,
+                            visionSteps = visionSteps,
+                        )
                         history += StepHistoryItem(
                             stepNumber = currentStep,
                             screenHash = screen.screenHash,
@@ -513,21 +570,57 @@ class AgentOrchestrator(
 
                 awaitIfPaused()
 
-                // 3. AI PLANNING
-                updatePhase(AgentPhase.AI_PLANNING)
+                // 3. AI PLANNING atau VISION SET-OF-MARK FALLBACK (v2.0)
                 val failureContextForStep = pendingFailureContext
                 pendingFailureContext = null
 
+                val visionDecision = visionFallbackPolicy.evaluate(
+                    screen = screen,
+                    consecutiveTextFailures = consecutiveTextFailures,
+                )
+                var usedVisionFallback = false
+                val visionPayload = if (visionDecision.shouldTrigger && visionCapturer != null) {
+                    _uiState.update {
+                        it.copy(
+                            phase = AgentPhase.VISION_FALLBACK,
+                            lastThought = visionDecision.reason,
+                            lastActionSummary = "Vision • Set-of-Mark analisis layar",
+                        )
+                    }
+                    visionCapturer.captureAnnotatedScreen(screen, visionDecision.reason)
+                } else {
+                    null
+                }
+
+                if (visionPayload == null) {
+                    updatePhase(AgentPhase.AI_PLANNING)
+                } else {
+                    usedVisionFallback = true
+                }
+
                 val planResponse = try {
-                    planner.planNextActionWithContext(
-                        config = liveSettings.llmConfig,
-                        goal = goal,
-                        screen = screen,
-                        history = history,
-                        currentStep = currentStep,
-                        maxSteps = maxSteps,
-                        failureContext = failureContextForStep,
-                    )
+                    if (visionPayload != null) {
+                        planner.planNextActionWithVision(
+                            config = liveSettings.llmConfig,
+                            goal = goal,
+                            screen = screen,
+                            visionPayload = visionPayload,
+                            history = history,
+                            currentStep = currentStep,
+                            maxSteps = maxSteps,
+                            failureContext = failureContextForStep,
+                        )
+                    } else {
+                        planner.planNextActionWithContext(
+                            config = liveSettings.llmConfig,
+                            goal = goal,
+                            screen = screen,
+                            history = history,
+                            currentStep = currentStep,
+                            maxSteps = maxSteps,
+                            failureContext = failureContextForStep,
+                        )
+                    }
                 } catch (quotaError: LlmClientException.QuotaExceededException) {
                     settingsProvider.updateRemainingDailyQuota(0)
                     _uiState.update { it.copy(remainingDailyQuota = 0) }
@@ -550,13 +643,34 @@ class AgentOrchestrator(
                     settingsProvider.updateRemainingDailyQuota(planResponse.remainingDailyQuota)
                 }
 
-                val action = planResponse.action
+                val action = if (visionPayload != null) {
+                    visionSteps++
+                    visionFallbackPolicy.resolveActionFromMarks(
+                        action = planResponse.action,
+                        screen = screen,
+                        visionPayload = visionPayload,
+                    )
+                } else {
+                    planResponse.action
+                }
                 val targetLabel = resolveTargetLabel(screen, action.targetNodeId)
+                    ?: if (usedVisionFallback && action.targetNodeId != null) {
+                        visionPayload?.marks?.firstOrNull { it.markId == action.targetNodeId }
+                            ?.let { "[${it.markId}] ${it.label ?: "Visual Target"}" }
+                            ?: "Marker [${action.targetNodeId}]"
+                    } else {
+                        null
+                    }
 
                 _uiState.update {
                     it.copy(
+                        visionSteps = visionSteps,
                         lastThought = action.thought,
-                        lastActionSummary = formatActionSummary(action, targetLabel),
+                        lastActionSummary = if (usedVisionFallback) {
+                            "Vision SoM • ${formatActionSummary(action, targetLabel)}"
+                        } else {
+                            formatActionSummary(action, targetLabel)
+                        },
                         remainingDailyQuota = planResponse.remainingDailyQuota ?: it.remainingDailyQuota,
                     )
                 }
@@ -643,7 +757,7 @@ class AgentOrchestrator(
                     safetyEvaluator.evaluateAction(action = action, screen = screen)
                 }
 
-                var safetyStatus = "ALLOWED"
+                var safetyStatus = if (usedVisionFallback) "VISION_FALLBACK" else "ALLOWED"
                 when (actionVerdict) {
                     is SafetyVerdict.Block -> {
                         val durationMs = (clock() - stepStartMs).coerceAtLeast(0L)
@@ -752,6 +866,27 @@ class AgentOrchestrator(
                 currentTaskRun = currentTaskRun.copy(stepCount = currentStep)
                 persistence.updateTaskRun(currentTaskRun)
 
+                emitStepTelemetry(
+                    taskRunId = taskRunId,
+                    goal = goal,
+                    runMode = AgentRunMode.AUTO_ACT,
+                    stepNumber = currentStep,
+                    maxSteps = maxSteps,
+                    activeNode = if (usedVisionFallback) BrainGraphNode.VISION_FALLBACK else BrainGraphNode.AI_PLAN,
+                    source = when {
+                        usedVisionFallback -> StepTelemetrySource.VISION_SOM
+                        safetyStatus.startsWith("CONFIRMED") -> StepTelemetrySource.SAFETY
+                        else -> StepTelemetrySource.AI_PLAN
+                    },
+                    action = action,
+                    targetLabel = targetLabel,
+                    succeeded = succeeded,
+                    durationMs = durationMs,
+                    zeroTokenSteps = zeroTokenSteps,
+                    healedSteps = 0,
+                    visionSteps = visionSteps,
+                )
+
                 recentScreenHashes += screen.screenHash
                 history += StepHistoryItem(
                     stepNumber = currentStep,
@@ -782,6 +917,7 @@ class AgentOrchestrator(
                             }
 
                             if (diff.changed) {
+                                consecutiveTextFailures = 0
                                 cachedNextScreen = postScreen
                             } else {
                                 updatePhase(AgentPhase.RECOVERING)
@@ -794,6 +930,7 @@ class AgentOrchestrator(
                                 )
                                 when (recoveryPlan) {
                                     is RecoveryPlan.VerifiedChanged -> {
+                                        consecutiveTextFailures = 0
                                         cachedNextScreen = postScreen
                                     }
                                     is RecoveryPlan.DismissBlockingPopup -> {
@@ -849,6 +986,7 @@ class AgentOrchestrator(
                                         cachedNextScreen = screenObserver.captureScreen()
                                     }
                                     is RecoveryPlan.ReplanWithFailureContext -> {
+                                        consecutiveTextFailures++
                                         pendingFailureContext = recoveryPlan.failureContext
                                         _uiState.update {
                                             it.copy(
@@ -862,7 +1000,10 @@ class AgentOrchestrator(
                             }
                         }
                     } else if (!succeeded) {
+                        consecutiveTextFailures++
                         pendingFailureContext = "PREVIOUS ACTION EXECUTION FAILED: ${action.action.name} failed with error '${errorMessage ?: "unknown"}'. Choose a different approach."
+                    } else {
+                        consecutiveTextFailures = 0
                     }
                 }
             }
@@ -1290,6 +1431,22 @@ class AgentOrchestrator(
                             activeGuidance = null,
                         )
                     }
+                    _telemetryEvents.tryEmit(
+                        MissionControlEvent(
+                            type = MissionControlEventType.RESEARCH_RESULT,
+                            timestamp = clock(),
+                            taskRunId = taskRunId,
+                            goal = query,
+                            runMode = AgentRunMode.RESEARCH_COMPARE,
+                            activeNode = BrainGraphNode.VERIFY,
+                            stepSource = StepTelemetrySource.RESEARCH,
+                            stepNumber = currentStep,
+                            durationMs = durationMs,
+                            succeeded = true,
+                            researchComparison = report,
+                            finalSummary = summary,
+                        ),
+                    )
                     return
                 }
 
@@ -1384,6 +1541,23 @@ class AgentOrchestrator(
                 )
                 currentTaskRun = currentTaskRun.copy(stepCount = currentStep)
                 persistence.updateTaskRun(currentTaskRun)
+
+                emitStepTelemetry(
+                    taskRunId = taskRunId,
+                    goal = query,
+                    runMode = AgentRunMode.RESEARCH_COMPARE,
+                    stepNumber = currentStep,
+                    maxSteps = maxSteps,
+                    activeNode = BrainGraphNode.AI_PLAN,
+                    source = StepTelemetrySource.RESEARCH,
+                    action = action,
+                    targetLabel = targetLabel,
+                    succeeded = succeeded,
+                    durationMs = (clock() - stepStartMs).coerceAtLeast(0L),
+                    zeroTokenSteps = 0,
+                    healedSteps = 0,
+                    visionSteps = 0,
+                )
 
                 recentScreenHashes += screen.screenHash
                 history += StepHistoryItem(
@@ -1647,6 +1821,48 @@ class AgentOrchestrator(
                 activeGuidance = null,
             )
         }
+    }
+
+    private fun emitStepTelemetry(
+        taskRunId: Long,
+        goal: String,
+        runMode: AgentRunMode,
+        stepNumber: Int,
+        maxSteps: Int,
+        activeNode: BrainGraphNode,
+        source: StepTelemetrySource,
+        action: AgentAction,
+        targetLabel: String?,
+        succeeded: Boolean,
+        durationMs: Long,
+        zeroTokenSteps: Int,
+        healedSteps: Int,
+        visionSteps: Int,
+    ) {
+        _telemetryEvents.tryEmit(
+            MissionControlEvent(
+                type = MissionControlEventType.STEP_LOG,
+                timestamp = clock(),
+                taskRunId = taskRunId,
+                goal = goal,
+                runMode = runMode,
+                activeNode = activeNode,
+                targetLabel = targetLabel,
+                thought = action.thought,
+                actionType = action.action,
+                stepSource = source,
+                stepNumber = stepNumber,
+                durationMs = durationMs,
+                succeeded = succeeded,
+                metrics = MissionControlMetrics(
+                    currentStep = stepNumber,
+                    maxSteps = maxSteps,
+                    zeroTokenSteps = zeroTokenSteps,
+                    healedSteps = healedSteps,
+                    visionSteps = visionSteps,
+                ),
+            ),
+        )
     }
 
     private fun resolveTargetLabel(screen: CompressedScreen, targetNodeId: Int?): String? {

@@ -33,8 +33,8 @@ class ActionExecutor(
     override suspend fun execute(action: AgentAction): Result<Unit> = runCatching {
         when (action.action) {
             AgentActionType.OPEN_APP -> executeOpenApp(action.text)
-            AgentActionType.CLICK -> executeClick(action.targetNodeId)
-            AgentActionType.TYPE -> executeType(action.targetNodeId, action.text)
+            AgentActionType.CLICK -> executeClick(action)
+            AgentActionType.TYPE -> executeType(action.targetNodeId, action.text, action.tapX, action.tapY)
             AgentActionType.SCROLL_DOWN -> executeScroll(action.targetNodeId, forward = true)
             AgentActionType.SCROLL_UP -> executeScroll(action.targetNodeId, forward = false)
             AgentActionType.BACK -> {
@@ -122,32 +122,83 @@ class ActionExecutor(
             }
     }
 
-    private suspend fun executeClick(targetNodeId: Int?) {
-        val nodeId = targetNodeId ?: error("CLICK membutuhkan targetNodeId.")
-        val target = targetLookup(nodeId)
-            ?: error("Target node id $nodeId tidak ditemukan pada snapshot layar saat ini.")
+    private suspend fun executeClick(action: AgentAction) {
+        val nodeId = action.targetNodeId
+        val target = nodeId?.let { targetLookup(it) }
 
-        val clickedByNode = withContext(Dispatchers.Main) {
-            performActionOnTarget(target) { node ->
-                SmartClickResolver.performClickOnClickableOrAncestor(node)
+        if (target != null) {
+            val clickedByNode = withContext(Dispatchers.Main) {
+                performActionOnTarget(target) { node ->
+                    SmartClickResolver.performClickOnClickableOrAncestor(node)
+                }
             }
-        }
-        if (clickedByNode) return
+            if (clickedByNode) return
 
-        val fallbackPoint = SmartClickResolver.resolveGestureFallbackPoint(target)
-            ?: error("Bounds target node id $nodeId tidak valid untuk tap gesture: ${target.bounds}")
-        val gestured = dispatchTapGesture(fallbackPoint.first, fallbackPoint.second)
-        check(gestured) { "Gagal mengeksekusi CLICK pada node id $nodeId (gesture fallback gagal)." }
+            val fallbackPoint = SmartClickResolver.resolveGestureFallbackPoint(target)
+                ?: error("Bounds target node id $nodeId tidak valid untuk tap gesture: ${target.bounds}")
+            val gestured = dispatchTapGesture(fallbackPoint.first, fallbackPoint.second)
+            check(gestured) { "Gagal mengeksekusi CLICK pada node id $nodeId (gesture fallback gagal)." }
+            return
+        }
+
+        // Vision Set-of-Mark coordinate fallback (untuk WebView/Canvas tanpa node Accessibility)
+        val tapX = action.tapX
+        val tapY = action.tapY
+        if (tapX != null && tapY != null && tapX >= 0 && tapY >= 0) {
+            val gestured = dispatchTapGesture(tapX.toFloat(), tapY.toFloat())
+            check(gestured) { "Gagal mengeksekusi CLICK koordinat Vision ($tapX, $tapY)." }
+            return
+        }
+
+        if (nodeId == null) {
+            error("CLICK membutuhkan targetNodeId atau koordinat Vision.")
+        } else {
+            error("Target node id $nodeId tidak ditemukan pada snapshot layar saat ini.")
+        }
     }
 
-    private suspend fun executeType(targetNodeId: Int?, text: String?) {
-        val nodeId = targetNodeId ?: error("TYPE membutuhkan targetNodeId.")
+    private suspend fun executeType(
+        targetNodeId: Int?,
+        text: String?,
+        tapX: Int? = null,
+        tapY: Int? = null,
+    ) {
         val inputText = text ?: error("TYPE membutuhkan field text.")
-        val target = targetLookup(nodeId)
+        val target = targetNodeId?.let { targetLookup(it) }
+
+        if (target == null && tapX != null && tapY != null && tapX >= 0 && tapY >= 0) {
+            // Fokuskan elemen WebView/Canvas melalui tap koordinat Vision, lalu cari node terfokus.
+            val tapped = dispatchTapGesture(tapX.toFloat(), tapY.toFloat())
+            if (tapped) {
+                delay(220L)
+                val typedFocused = withContext(Dispatchers.Main) {
+                    val root = service.rootInActiveWindow ?: return@withContext false
+                    var focused: AccessibilityNodeInfo? = null
+                    try {
+                        focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                        if (focused != null) {
+                            val args = Bundle().apply {
+                                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, inputText)
+                            }
+                            focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                        } else {
+                            false
+                        }
+                    } finally {
+                        if (focused != null && focused !== root) UiTreeCompressor.recycleSafely(focused)
+                        UiTreeCompressor.recycleSafely(root)
+                    }
+                }
+                if (typedFocused) return
+            }
+        }
+
+        val nodeId = targetNodeId ?: error("TYPE membutuhkan targetNodeId.")
+        val resolvedTarget = target
             ?: error("Target node id $nodeId tidak ditemukan pada snapshot layar saat ini.")
 
         val typed = withContext(Dispatchers.Main) {
-            performActionOnTarget(target) { node ->
+            performActionOnTarget(resolvedTarget) { node ->
                 node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
                 node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 val args = Bundle().apply {
@@ -159,11 +210,11 @@ class ActionExecutor(
         if (typed) return
 
         // Jika fokus awal belum aktif, tap tengah bounds terlebih dahulu lalu coba ACTION_SET_TEXT ulang.
-        if (target.centerX > 0 && target.centerY > 0) {
-            dispatchTapGesture(target.centerX.toFloat(), target.centerY.toFloat())
+        if (resolvedTarget.centerX > 0 && resolvedTarget.centerY > 0) {
+            dispatchTapGesture(resolvedTarget.centerX.toFloat(), resolvedTarget.centerY.toFloat())
             delay(200L)
             val retried = withContext(Dispatchers.Main) {
-                performActionOnTarget(target) { node ->
+                performActionOnTarget(resolvedTarget) { node ->
                     val args = Bundle().apply {
                         putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, inputText)
                     }

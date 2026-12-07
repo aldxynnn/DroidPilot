@@ -238,6 +238,7 @@ fun DroidPilotApp(
                     factory = SettingsViewModel.Factory(
                         settingsRepository = container.settingsRepository,
                         llmClient = container.llmClient,
+                        missionControlBridge = container.missionControlBridge,
                     ),
                 )
                 SettingsScreen(viewModel = settingsViewModel)

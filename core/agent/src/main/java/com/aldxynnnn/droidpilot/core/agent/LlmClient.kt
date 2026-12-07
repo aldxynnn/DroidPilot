@@ -5,6 +5,7 @@ import com.aldxynnnn.droidpilot.core.model.CompressedScreen
 import com.aldxynnnn.droidpilot.core.model.ConnectionTestResult
 import com.aldxynnnn.droidpilot.core.model.LlmMode
 import com.aldxynnnn.droidpilot.core.model.LlmProviderConfig
+import com.aldxynnnn.droidpilot.core.model.VisionCapturePayload
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -115,6 +116,25 @@ interface AgentPlanner {
     ): LlmPlanResponse = planNextActionWithContext(
         config = config,
         goal = "[RESEARCH COMPARE] $query\n$workingMemoryContext",
+        screen = screen,
+        history = history,
+        currentStep = currentStep,
+        maxSteps = maxSteps,
+        failureContext = failureContext,
+    )
+
+    suspend fun planNextActionWithVision(
+        config: LlmProviderConfig,
+        goal: String,
+        screen: CompressedScreen,
+        visionPayload: VisionCapturePayload,
+        history: List<StepHistoryItem>,
+        currentStep: Int,
+        maxSteps: Int,
+        failureContext: String? = null,
+    ): LlmPlanResponse = planNextActionWithContext(
+        config = config,
+        goal = goal,
         screen = screen,
         history = history,
         currentStep = currentStep,
@@ -295,6 +315,58 @@ class LlmClient(
         }
     }
 
+    override suspend fun planNextActionWithVision(
+        config: LlmProviderConfig,
+        goal: String,
+        screen: CompressedScreen,
+        visionPayload: VisionCapturePayload,
+        history: List<StepHistoryItem>,
+        currentStep: Int,
+        maxSteps: Int,
+        failureContext: String?,
+    ): LlmPlanResponse = withContext(Dispatchers.IO) {
+        val visionUserPrompt = PromptBuilder.buildVisionUserPrompt(
+            goal = goal,
+            screen = screen,
+            visionPayload = visionPayload,
+            history = history,
+            currentStep = currentStep,
+            maxSteps = maxSteps,
+            failureContext = failureContext,
+        )
+        when (config.mode) {
+            LlmMode.MANAGED_PROXY -> {
+                val visionGoal = buildString {
+                    append("[VISION SET-OF-MARK] ").append(goal.trim())
+                    if (!failureContext.isNullOrBlank()) {
+                        append("\n[").append(failureContext.take(350)).append("]")
+                    }
+                }
+                planViaManagedProxy(
+                    config = config,
+                    goal = visionGoal.take(1_850),
+                    screen = screen,
+                    history = history,
+                    currentStep = currentStep,
+                    maxSteps = maxSteps,
+                    visionPayload = visionPayload,
+                )
+            }
+            LlmMode.BYOK_GEMINI -> planViaGemini(
+                config = config,
+                systemPrompt = PromptBuilder.VISION_SYSTEM_PROMPT,
+                userPrompt = visionUserPrompt,
+                visionPayload = visionPayload,
+            )
+            LlmMode.BYOK_OPENAI_COMPATIBLE -> planViaOpenAiCompatible(
+                config = config,
+                systemPrompt = PromptBuilder.VISION_SYSTEM_PROMPT,
+                userPrompt = visionUserPrompt,
+                visionPayload = visionPayload,
+            )
+        }
+    }
+
     suspend fun testConnection(config: LlmProviderConfig): ConnectionTestResult =
         withContext(Dispatchers.IO) {
             when (config.mode) {
@@ -311,6 +383,7 @@ class LlmClient(
         history: List<StepHistoryItem>,
         currentStep: Int,
         maxSteps: Int,
+        visionPayload: VisionCapturePayload? = null,
     ): LlmPlanResponse {
         val normalizedUrl = validateProxyUrl(config.proxyUrl)
         val payload = ProxyPlanRequest(
@@ -319,6 +392,8 @@ class LlmClient(
             history = history.takeLast(PromptBuilder.MAX_HISTORY_STEPS),
             currentStep = currentStep,
             maxSteps = maxSteps,
+            visionImageBase64 = visionPayload?.imageBase64?.takeIf { it.isNotBlank() },
+            visionMimeType = visionPayload?.mimeType?.takeIf { visionPayload.imageBase64.isNotBlank() },
         )
         val bodyJson = json.encodeToString(payload)
         val requestBuilder = Request.Builder()
@@ -362,6 +437,7 @@ class LlmClient(
         config: LlmProviderConfig,
         systemPrompt: String,
         userPrompt: String,
+        visionPayload: VisionCapturePayload? = null,
     ): LlmPlanResponse {
         val apiKey = config.apiKey.trim()
         if (apiKey.isBlank()) {
@@ -392,6 +468,19 @@ class LlmClient(
                                 "parts",
                                 buildJsonArray {
                                     add(buildJsonObject { put("text", userPrompt) })
+                                    if (visionPayload != null && visionPayload.imageBase64.isNotBlank()) {
+                                        add(
+                                            buildJsonObject {
+                                                put(
+                                                    "inline_data",
+                                                    buildJsonObject {
+                                                        put("mime_type", visionPayload.mimeType)
+                                                        put("data", visionPayload.imageBase64)
+                                                    },
+                                                )
+                                            },
+                                        )
+                                    }
                                 },
                             )
                         },
@@ -435,6 +524,7 @@ class LlmClient(
         config: LlmProviderConfig,
         systemPrompt: String,
         userPrompt: String,
+        visionPayload: VisionCapturePayload? = null,
     ): LlmPlanResponse {
         val baseUrl = config.baseUrl.trim().trimEnd('/')
         if (!isValidHttpUrl(baseUrl)) {
@@ -459,6 +549,7 @@ class LlmClient(
             userPrompt = userPrompt,
             includeResponseFormat = includeResponseFormat,
             useMaxCompletionTokens = useMaxCompletionTokens,
+            visionPayload = visionPayload,
         )
 
         var adjustments = 0
@@ -481,6 +572,7 @@ class LlmClient(
                 userPrompt = userPrompt,
                 includeResponseFormat = includeResponseFormat,
                 useMaxCompletionTokens = useMaxCompletionTokens,
+                visionPayload = visionPayload,
             )
         }
 
@@ -508,6 +600,7 @@ class LlmClient(
         userPrompt: String,
         includeResponseFormat: Boolean,
         useMaxCompletionTokens: Boolean = false,
+        visionPayload: VisionCapturePayload? = null,
     ): HttpCallResult {
         val payload = buildJsonObject {
             put("model", model)
@@ -537,7 +630,33 @@ class LlmClient(
                     add(
                         buildJsonObject {
                             put("role", "user")
-                            put("content", userPrompt)
+                            if (visionPayload != null && visionPayload.imageBase64.isNotBlank()) {
+                                put(
+                                    "content",
+                                    buildJsonArray {
+                                        add(
+                                            buildJsonObject {
+                                                put("type", "text")
+                                                put("text", userPrompt)
+                                            },
+                                        )
+                                        add(
+                                            buildJsonObject {
+                                                put("type", "image_url")
+                                                put(
+                                                    "image_url",
+                                                    buildJsonObject {
+                                                        put("url", "data:${visionPayload.mimeType};base64,${visionPayload.imageBase64}")
+                                                        put("detail", "low")
+                                                    },
+                                                )
+                                            },
+                                        )
+                                    },
+                                )
+                            } else {
+                                put("content", userPrompt)
+                            }
                         },
                     )
                 },
@@ -899,6 +1018,8 @@ class LlmClient(
         val history: List<StepHistoryItem>,
         val currentStep: Int,
         val maxSteps: Int,
+        val visionImageBase64: String? = null,
+        val visionMimeType: String? = null,
     )
 
     private data class HttpCallResult(

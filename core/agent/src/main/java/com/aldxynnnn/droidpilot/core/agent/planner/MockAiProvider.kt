@@ -10,6 +10,7 @@ import com.aldxynnnn.droidpilot.core.model.LlmProviderConfig
 import com.aldxynnnn.droidpilot.core.model.ResearchComparisonReport
 import com.aldxynnnn.droidpilot.core.model.ResearchFinding
 import com.aldxynnnn.droidpilot.core.model.UiNode
+import com.aldxynnnn.droidpilot.core.model.VisionCapturePayload
 import kotlinx.coroutines.delay
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -207,6 +208,83 @@ class MockAiProvider(
                 thought = "[MockAI Research] Berhasil membandingkan 3 kandidat lintas aplikasi untuk '$query'. Top Pick: ${report.topPickTitle}.",
                 action = AgentActionType.DONE,
                 text = payloadJson,
+            ),
+            latencyMs = simulatedLatencyMs,
+        )
+    }
+
+    /**
+     * Simulasi Vision Fallback Set-of-Mark (v2.0) untuk pengujian offline saat `BuildConfig.DEBUG`:
+     * Memilih penanda `[1]..[N]` yang paling relevan pada gambar beranotasi dan mengisi koordinat
+     * pusat `(tapX, tapY)` agar eksekusi pada WebView/Canvas dapat diverifikasi tanpa kuota LLM.
+     */
+    override suspend fun planNextActionWithVision(
+        config: LlmProviderConfig,
+        goal: String,
+        screen: CompressedScreen,
+        visionPayload: VisionCapturePayload,
+        history: List<StepHistoryItem>,
+        currentStep: Int,
+        maxSteps: Int,
+        failureContext: String?,
+    ): LlmPlanResponse {
+        if (simulatedLatencyMs > 0L) {
+            delay(simulatedLatencyMs)
+        }
+
+        val marks = visionPayload.marks
+        if (marks.isEmpty()) {
+            return LlmPlanResponse(
+                action = AgentAction(
+                    thought = "[MockAI Vision SoM] Tidak ada penanda visual tersedia; menyelesaikan simulasi pada ${screen.packageName}.",
+                    action = AgentActionType.DONE,
+                    text = "[MockAI Vision SoM] Layar ${screen.packageName} selesai dianalisis tanpa penanda aktif.",
+                ),
+                latencyMs = simulatedLatencyMs,
+            )
+        }
+
+        val attemptedIds = history
+            .filter { it.screenHash == screen.screenHash }
+            .mapNotNull { it.targetNodeId }
+            .toSet()
+
+        val expectsType = failureContext?.contains("expectedAction=TYPE", ignoreCase = true) == true
+        val requiredInput = failureContext?.let { REQUIRED_INPUT_REGEX.find(it)?.groupValues?.getOrNull(1) }
+
+        val keywords = goal.lowercase()
+            .split(TOKEN_SPLIT_REGEX)
+            .map { it.trim() }
+            .filter { it.length >= 3 && it !in QUERY_STOP_WORDS }
+            .toSet()
+
+        val labeledMatch = marks
+            .filter { it.markId !in attemptedIds && (it.sourceNodeId == null || it.sourceNodeId !in attemptedIds) }
+            .firstOrNull { mark ->
+                val lbl = mark.label?.lowercase().orEmpty()
+                keywords.any { kw -> lbl.contains(kw) }
+            }
+
+        val chosenMark = labeledMatch
+            ?: marks.firstOrNull { !it.isSyntheticGrid && it.markId !in attemptedIds }
+            ?: marks.getOrNull(marks.size / 2)
+            ?: marks.first()
+
+        val actionType = if (expectsType && !requiredInput.isNullOrBlank()) {
+            AgentActionType.TYPE
+        } else {
+            AgentActionType.CLICK
+        }
+        val labelDesc = chosenMark.label?.takeIf { it.isNotBlank() } ?: "Region [${chosenMark.markId}]"
+
+        return LlmPlanResponse(
+            action = AgentAction(
+                thought = "[MockAI Vision SoM] Memilih penanda [${chosenMark.markId}] ('$labelDesc') di (${chosenMark.centerX},${chosenMark.centerY}) dari ${marks.size} marker.",
+                action = actionType,
+                targetNodeId = chosenMark.markId,
+                text = if (actionType == AgentActionType.TYPE) requiredInput else null,
+                tapX = chosenMark.centerX,
+                tapY = chosenMark.centerY,
             ),
             latencyMs = simulatedLatencyMs,
         )

@@ -22,9 +22,13 @@ local.properties
 **/build/
 proxy/node_modules/
 proxy/.wrangler/
+mission-control/node_modules/
+mission-control/dist/
+mission-control/.vercel/
 
 .idea/
 .kotlin/
 *.log
 *.tmp
 *.hprof
+*.apk

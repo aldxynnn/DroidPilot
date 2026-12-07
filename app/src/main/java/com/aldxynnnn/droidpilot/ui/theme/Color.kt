@@ -2,12 +2,12 @@ package com.aldxynnnn.droidpilot.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Dark-First AI Copilot Palette
-val DarkBackground = Color(0xFF0B0F19)
-val DarkCardSurface = Color(0xFF131A2A)
-val DarkElevatedSurface = Color(0xFF182236)
-val DarkDeepSurface = Color(0xFF070A12)
-val DarkCardBorder = Color(0xFF1F2A40)
+// Dark-First Tactile Flagship Obsidian Palette (aligned with Floating HUD & Web Mission Control)
+val DarkBackground = Color(0xFF0B0E14)
+val DarkCardSurface = Color(0xFF111318)
+val DarkElevatedSurface = Color(0xFF171B24)
+val DarkDeepSurface = Color(0xFF080A0F)
+val DarkCardBorder = Color(0xFF1F2633)
 val DarkTextPrimary = Color(0xFFF1F5F9)
 val DarkTextSecondary = Color(0xFF94A3B8)
 

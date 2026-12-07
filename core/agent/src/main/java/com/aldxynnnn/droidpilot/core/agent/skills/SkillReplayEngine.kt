@@ -3,6 +3,7 @@ package com.aldxynnnn.droidpilot.core.agent.skills
 import com.aldxynnnn.droidpilot.core.accessibility.ScreenObserver
 import com.aldxynnnn.droidpilot.core.accessibility.UiActionExecutor
 import com.aldxynnnn.droidpilot.core.accessibility.skills.SemanticMatcher
+import com.aldxynnnn.droidpilot.core.accessibility.vision.VisionScreenCapturer
 import com.aldxynnnn.droidpilot.core.agent.AgentPersistence
 import com.aldxynnnn.droidpilot.core.agent.AgentPlanner
 import com.aldxynnnn.droidpilot.core.agent.AgentRunUiState
@@ -15,6 +16,7 @@ import com.aldxynnnn.droidpilot.core.agent.recovery.PopupInterceptResult
 import com.aldxynnnn.droidpilot.core.agent.recovery.RecoveryPlan
 import com.aldxynnnn.droidpilot.core.agent.recovery.StartNormalizationDecision
 import com.aldxynnnn.droidpilot.core.agent.recovery.StartStateNormalizer
+import com.aldxynnnn.droidpilot.core.agent.vision.VisionFallbackPolicy
 import com.aldxynnnn.droidpilot.core.data.local.dao.SkillDao
 import com.aldxynnnn.droidpilot.core.data.local.dao.SkillWithSteps
 import com.aldxynnnn.droidpilot.core.data.local.entity.ActionStepEntity
@@ -26,11 +28,16 @@ import com.aldxynnnn.droidpilot.core.model.AgentActionType
 import com.aldxynnnn.droidpilot.core.model.AgentPhase
 import com.aldxynnnn.droidpilot.core.model.AgentRunMode
 import com.aldxynnnn.droidpilot.core.model.AgentState
+import com.aldxynnnn.droidpilot.core.model.BrainGraphNode
 import com.aldxynnnn.droidpilot.core.model.CompressedScreen
+import com.aldxynnnn.droidpilot.core.model.MissionControlEvent
+import com.aldxynnnn.droidpilot.core.model.MissionControlEventType
+import com.aldxynnnn.droidpilot.core.model.MissionControlMetrics
 import com.aldxynnnn.droidpilot.core.model.SafetyVerdict
 import com.aldxynnnn.droidpilot.core.model.SemanticSelector
 import com.aldxynnnn.droidpilot.core.model.SkillParameterUtils
 import com.aldxynnnn.droidpilot.core.model.SkillReplayResult
+import com.aldxynnnn.droidpilot.core.model.StepTelemetrySource
 import com.aldxynnnn.droidpilot.core.model.TaskStatus
 import com.aldxynnnn.droidpilot.core.safety.SafetyEvaluator
 import com.aldxynnnn.droidpilot.core.safety.SafetyGuard
@@ -107,6 +114,8 @@ class SkillReplayEngine(
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val observeRetryDelayMs: Long = DEFAULT_OBSERVE_RETRY_DELAY_MS,
     private val loadingToleranceDelayMs: Long = if (observeRetryDelayMs == 0L) 0L else ActionVerificationEngine.DEFAULT_LOADING_TOLERANCE_MS,
+    private val visionCapturer: VisionScreenCapturer? = null,
+    private val visionFallbackPolicy: VisionFallbackPolicy = VisionFallbackPolicy(),
 ) {
 
     suspend fun replay(
@@ -120,6 +129,7 @@ class SkillReplayEngine(
             matchedKeyword: String?,
             targetLabel: String?,
         ) -> Boolean = { _, _, _, _ -> false },
+        onTelemetryEvent: (MissionControlEvent) -> Unit = {},
     ): SkillReplayResult {
         settingsProvider.ensureInitialized()
         val initialSettings = settingsProvider.getSettings()
@@ -211,6 +221,8 @@ class SkillReplayEngine(
 
         var zeroTokenSteps = 0
         var healedByAiSteps = 0
+        var visionFallbackSteps = 0
+        var consecutiveTextSelfHealFailures = 0
         var completedSteps = 0
         val healedStepIds = mutableListOf<Long>()
         val history = mutableListOf<StepHistoryItem>()
@@ -229,6 +241,7 @@ class SkillReplayEngine(
             stepStartMs: Long,
         ) {
             recordedLogStepNumber++
+            val durationMs = (clock() - stepStartMs).coerceAtLeast(0L)
             if (persistence != null && taskRunId > 0L) {
                 persistence.insertActionStep(
                     ActionStepEntity(
@@ -245,7 +258,7 @@ class SkillReplayEngine(
                         safetyStatus = safetyStatus,
                         succeeded = succeeded,
                         errorMessage = errorMessage,
-                        durationMs = (clock() - stepStartMs).coerceAtLeast(0L),
+                        durationMs = durationMs,
                         createdAt = clock(),
                     ),
                 )
@@ -262,6 +275,43 @@ class SkillReplayEngine(
                 text = action.text,
                 succeeded = succeeded,
                 errorMessage = errorMessage,
+            )
+            val telemetrySource = when {
+                safetyStatus.contains("VISION") -> StepTelemetrySource.VISION_SOM
+                safetyStatus.contains("SELF_HEAL") -> StepTelemetrySource.AI_HEALED
+                safetyStatus.startsWith("CONFIRMED") -> StepTelemetrySource.SAFETY
+                else -> StepTelemetrySource.ZERO_TOKEN
+            }
+            val graphNode = when {
+                safetyStatus.contains("NORMALIZER") -> BrainGraphNode.START_NORMALIZER
+                safetyStatus.contains("POPUP") -> BrainGraphNode.POPUP_GUARD
+                safetyStatus.contains("VISION") -> BrainGraphNode.VISION_FALLBACK
+                safetyStatus.contains("SELF_HEAL") -> BrainGraphNode.AI_PLAN
+                else -> BrainGraphNode.FAST_REPLAY
+            }
+            onTelemetryEvent(
+                MissionControlEvent(
+                    type = MissionControlEventType.STEP_LOG,
+                    timestamp = clock(),
+                    taskRunId = taskRunId.takeIf { it > 0L },
+                    goal = taskGoalLabel,
+                    runMode = AgentRunMode.AUTO_ACT,
+                    activeNode = graphNode,
+                    targetLabel = targetLabel,
+                    thought = action.thought,
+                    actionType = action.action,
+                    stepSource = telemetrySource,
+                    stepNumber = recordedLogStepNumber,
+                    durationMs = durationMs,
+                    succeeded = succeeded,
+                    metrics = MissionControlMetrics(
+                        currentStep = completedSteps,
+                        maxSteps = totalSteps,
+                        zeroTokenSteps = zeroTokenSteps,
+                        healedSteps = healedByAiSteps,
+                        visionSteps = visionFallbackSteps,
+                    ),
+                ),
             )
         }
 
@@ -295,6 +345,7 @@ class SkillReplayEngine(
                     currentStep = completedSteps,
                     zeroTokenSteps = zeroTokenSteps,
                     healedSteps = healedByAiSteps,
+                    visionSteps = visionFallbackSteps,
                     errorMessage = reason,
                     pendingConfirmation = null,
                     activeGuidance = null,
@@ -308,6 +359,7 @@ class SkillReplayEngine(
                 completedSteps = completedSteps,
                 zeroTokenSteps = zeroTokenSteps,
                 healedByAiSteps = healedByAiSteps,
+                visionFallbackSteps = visionFallbackSteps,
                 healedStepIds = healedStepIds.toList(),
                 durationMs = durationMs,
                 errorMessage = reason,
@@ -498,17 +550,9 @@ class SkillReplayEngine(
                     }
 
                     is FastStepOutcome.NeedsSelfHealing -> {
-                        // 6. PERSISTENT AI SELF-HEALING (FASE RECOVERING -> RoutingAgentPlanner -> AUTO-UPDATE ROOM DB)
+                        // 6. PERSISTENT AI SELF-HEALING + VISION SET-OF-MARK FALLBACK (v2.0)
                         val healScreen = fastPathOutcome.latestScreen
                         val healReason = fastPathOutcome.reason
-
-                        onUiStateUpdate {
-                            it.copy(
-                                phase = AgentPhase.RECOVERING,
-                                lastThought = "Self-Healing AI: $healReason",
-                                lastActionSummary = "Recovering • AI mencari '${selector.humanLabel()}'",
-                            )
-                        }
 
                         val healingContext = buildSelfHealingContext(
                             skillName = skill.name,
@@ -526,147 +570,275 @@ class SkillReplayEngine(
                             resolvedText = resolvedText,
                         )
 
-                        val planResponse = try {
-                            planner.planNextActionWithContext(
-                                config = liveSettings.llmConfig,
-                                goal = healingGoal,
+                        var stepHealed = false
+                        var usedVisionForStep = false
+                        var lastHealFailureReason = healReason
+                        val maxAttemptsForStep = if (visionCapturer != null) 3 else 1
+
+                        var attempt = 0
+                        while (attempt < maxAttemptsForStep && !stepHealed) {
+                            attempt++
+                            val visionDecision = visionFallbackPolicy.evaluate(
                                 screen = healScreen,
-                                history = history,
-                                currentStep = stepPosition,
-                                maxSteps = totalSteps,
-                                failureContext = healingContext,
+                                consecutiveTextFailures = consecutiveTextSelfHealFailures,
                             )
-                        } catch (quotaError: LlmClientException.QuotaExceededException) {
-                            settingsProvider.updateRemainingDailyQuota(0)
-                            onUiStateUpdate { it.copy(remainingDailyQuota = 0) }
-                            return abortWithFailure(reason = quotaError.message)
-                        } catch (llmError: LlmClientException) {
-                            return abortWithFailure(reason = "Self-Healing gagal: ${llmError.message}")
-                        }
+                            val shouldUseVision = visionDecision.shouldTrigger && visionCapturer != null
 
-                        if (planResponse.remainingDailyQuota != null) {
-                            settingsProvider.updateRemainingDailyQuota(planResponse.remainingDailyQuota)
-                        }
+                            val (planResponse, resolvedHealedAction, isVisionAttempt) = if (shouldUseVision) {
+                                onUiStateUpdate {
+                                    it.copy(
+                                        phase = AgentPhase.VISION_FALLBACK,
+                                        lastThought = "Vision SoM: ${visionDecision.reason}",
+                                        lastActionSummary = "Vision • Set-of-Mark '${selector.humanLabel()}'",
+                                    )
+                                }
+                                val visionPayload = visionCapturer?.captureAnnotatedScreen(
+                                    screen = healScreen,
+                                    reason = visionDecision.reason,
+                                )
+                                if (visionPayload != null) {
+                                    val resp = try {
+                                        planner.planNextActionWithVision(
+                                            config = liveSettings.llmConfig,
+                                            goal = healingGoal,
+                                            screen = healScreen,
+                                            visionPayload = visionPayload,
+                                            history = history,
+                                            currentStep = stepPosition,
+                                            maxSteps = totalSteps,
+                                            failureContext = healingContext,
+                                        )
+                                    } catch (quotaError: LlmClientException.QuotaExceededException) {
+                                        settingsProvider.updateRemainingDailyQuota(0)
+                                        onUiStateUpdate { it.copy(remainingDailyQuota = 0) }
+                                        return abortWithFailure(reason = quotaError.message)
+                                    } catch (llmError: LlmClientException) {
+                                        return abortWithFailure(reason = "Vision Self-Healing gagal: ${llmError.message}")
+                                    }
+                                    val resolved = visionFallbackPolicy.resolveActionFromMarks(
+                                        action = resp.action,
+                                        screen = healScreen,
+                                        visionPayload = visionPayload,
+                                    )
+                                    Triple(resp, resolved, true)
+                                } else {
+                                    onUiStateUpdate {
+                                        it.copy(
+                                            phase = AgentPhase.RECOVERING,
+                                            lastThought = "Self-Healing AI: $healReason",
+                                            lastActionSummary = "Recovering • AI mencari '${selector.humanLabel()}'",
+                                        )
+                                    }
+                                    val resp = try {
+                                        planner.planNextActionWithContext(
+                                            config = liveSettings.llmConfig,
+                                            goal = healingGoal,
+                                            screen = healScreen,
+                                            history = history,
+                                            currentStep = stepPosition,
+                                            maxSteps = totalSteps,
+                                            failureContext = healingContext,
+                                        )
+                                    } catch (quotaError: LlmClientException.QuotaExceededException) {
+                                        settingsProvider.updateRemainingDailyQuota(0)
+                                        onUiStateUpdate { it.copy(remainingDailyQuota = 0) }
+                                        return abortWithFailure(reason = quotaError.message)
+                                    } catch (llmError: LlmClientException) {
+                                        return abortWithFailure(reason = "Self-Healing gagal: ${llmError.message}")
+                                    }
+                                    Triple(resp, resp.action, false)
+                                }
+                            } else {
+                                onUiStateUpdate {
+                                    it.copy(
+                                        phase = AgentPhase.RECOVERING,
+                                        lastThought = "Self-Healing AI: $healReason",
+                                        lastActionSummary = "Recovering • AI mencari '${selector.humanLabel()}'",
+                                    )
+                                }
+                                val resp = try {
+                                    planner.planNextActionWithContext(
+                                        config = liveSettings.llmConfig,
+                                        goal = healingGoal,
+                                        screen = healScreen,
+                                        history = history,
+                                        currentStep = stepPosition,
+                                        maxSteps = totalSteps,
+                                        failureContext = if (attempt > 1) {
+                                            "$healingContext (Retry #$attempt after text self-heal failure: $lastHealFailureReason)"
+                                        } else {
+                                            healingContext
+                                        },
+                                    )
+                                } catch (quotaError: LlmClientException.QuotaExceededException) {
+                                    settingsProvider.updateRemainingDailyQuota(0)
+                                    onUiStateUpdate { it.copy(remainingDailyQuota = 0) }
+                                    return abortWithFailure(reason = quotaError.message)
+                                } catch (llmError: LlmClientException) {
+                                    return abortWithFailure(reason = "Self-Healing gagal: ${llmError.message}")
+                                }
+                                Triple(resp, resp.action, false)
+                            }
 
-                        val rawHealedAction = planResponse.action
-                        val healedAction = if (
-                            step.actionType == AgentActionType.TYPE &&
-                            rawHealedAction.action == AgentActionType.TYPE &&
-                            !resolvedText.isNullOrBlank()
-                        ) {
-                            rawHealedAction.copy(
-                                text = resolvedText,
-                                requiresConfirmation = rawHealedAction.requiresConfirmation || step.isSensitive,
+                            if (planResponse.remainingDailyQuota != null) {
+                                settingsProvider.updateRemainingDailyQuota(planResponse.remainingDailyQuota)
+                            }
+
+                            val healedAction = if (
+                                step.actionType == AgentActionType.TYPE &&
+                                resolvedHealedAction.action == AgentActionType.TYPE &&
+                                !resolvedText.isNullOrBlank()
+                            ) {
+                                resolvedHealedAction.copy(
+                                    text = resolvedText,
+                                    requiresConfirmation = resolvedHealedAction.requiresConfirmation || step.isSensitive,
+                                )
+                            } else {
+                                resolvedHealedAction.copy(
+                                    requiresConfirmation = resolvedHealedAction.requiresConfirmation || step.isSensitive,
+                                )
+                            }
+
+                            if (healedAction.action == AgentActionType.FAIL) {
+                                val failReason = healedAction.text?.takeIf { it.isNotBlank() } ?: healedAction.thought
+                                lastHealFailureReason = failReason
+                                if (!isVisionAttempt) {
+                                    consecutiveTextSelfHealFailures++
+                                    if (attempt < maxAttemptsForStep) {
+                                        continue
+                                    }
+                                }
+                                return abortWithFailure(reason = "Self-Healing AI tidak menemukan pengganti: $failReason")
+                            }
+
+                            if (healedAction.action == AgentActionType.DONE) {
+                                consecutiveTextSelfHealFailures = 0
+                                if (isVisionAttempt) {
+                                    visionFallbackSteps++
+                                    usedVisionForStep = true
+                                }
+                                healedByAiSteps++
+                                completedSteps++
+                                logStep(
+                                    screen = healScreen,
+                                    action = healedAction,
+                                    targetLabel = null,
+                                    safetyStatus = if (isVisionAttempt) "SKILL_VISION_FALLBACK" else "SKILL_SELF_HEALED",
+                                    succeeded = true,
+                                    errorMessage = null,
+                                    stepStartMs = stepStartMs,
+                                )
+                                onUiStateUpdate {
+                                    it.copy(
+                                        zeroTokenSteps = zeroTokenSteps,
+                                        healedSteps = healedByAiSteps,
+                                        visionSteps = visionFallbackSteps,
+                                        remainingDailyQuota = planResponse.remainingDailyQuota ?: it.remainingDailyQuota,
+                                    )
+                                }
+                                stepHealed = true
+                                break
+                            }
+
+                            // Validasi aksi Self-Healing / Vision melalui SafetyGuard (tidak boleh di-bypass)
+                            val safetyCheck = evaluateActionWithSafetyGate(
+                                action = healedAction,
+                                screen = healScreen,
+                                blockedPackages = liveSettings.blockedPackages,
+                                awaitUserConfirmation = awaitUserConfirmation,
                             )
-                        } else {
-                            rawHealedAction.copy(
-                                requiresConfirmation = rawHealedAction.requiresConfirmation || step.isSensitive,
-                            )
-                        }
+                            when (safetyCheck) {
+                                is ActionSafetyOutcome.Blocked -> {
+                                    return abortWithFailure(
+                                        reason = safetyCheck.reason,
+                                        finalStatus = AgentState.BLOCKED_BY_SAFETY,
+                                        taskStatus = TaskStatus.BLOCKED_BY_SAFETY,
+                                    )
+                                }
+                                is ActionSafetyOutcome.Denied -> {
+                                    return abortWithFailure(
+                                        reason = safetyCheck.reason,
+                                        finalStatus = AgentState.CANCELLED,
+                                        taskStatus = TaskStatus.CANCELLED,
+                                        phase = AgentPhase.IDLE,
+                                    )
+                                }
+                                is ActionSafetyOutcome.Approved -> Unit
+                            }
 
-                        if (healedAction.action == AgentActionType.FAIL) {
-                            val failReason = healedAction.text?.takeIf { it.isNotBlank() } ?: healedAction.thought
-                            return abortWithFailure(reason = "Self-Healing AI tidak menemukan pengganti: $failReason")
-                        }
+                            val healedTargetLabel = resolveTargetLabel(healScreen, healedAction.targetNodeId)
+                                ?: healedAction.targetNodeId?.let { "Marker [$it]" }
+                            onUiStateUpdate {
+                                it.copy(
+                                    phase = if (isVisionAttempt) AgentPhase.VISION_FALLBACK else AgentPhase.RECOVERING,
+                                    lastThought = healedAction.thought,
+                                    lastActionSummary = if (isVisionAttempt) {
+                                        "Vision SoM • ${healedAction.action.name} ${healedTargetLabel ?: ""}".trim()
+                                    } else {
+                                        "Self-Healed • ${healedAction.action.name} ${healedTargetLabel ?: ""}".trim()
+                                    },
+                                    remainingDailyQuota = planResponse.remainingDailyQuota ?: it.remainingDailyQuota,
+                                )
+                            }
 
-                        if (healedAction.action == AgentActionType.DONE) {
-                            healedByAiSteps++
-                            completedSteps++
+                            val healExecResult = actionExecutor.execute(healedAction)
                             logStep(
                                 screen = healScreen,
                                 action = healedAction,
-                                targetLabel = null,
-                                safetyStatus = "SKILL_SELF_HEALED",
-                                succeeded = true,
-                                errorMessage = null,
+                                targetLabel = healedTargetLabel,
+                                safetyStatus = if (isVisionAttempt) "SKILL_VISION_FALLBACK" else "SKILL_SELF_HEALED",
+                                succeeded = healExecResult.isSuccess,
+                                errorMessage = healExecResult.exceptionOrNull()?.message,
                                 stepStartMs = stepStartMs,
                             )
+
+                            if (healExecResult.isFailure) {
+                                val err = healExecResult.exceptionOrNull()?.message ?: "eksekusi self-healing gagal"
+                                lastHealFailureReason = err
+                                if (!isVisionAttempt) {
+                                    consecutiveTextSelfHealFailures++
+                                    if (attempt < maxAttemptsForStep) {
+                                        continue
+                                    }
+                                }
+                                return abortWithFailure(reason = "Langkah $stepPosition gagal dieksekusi setelah Self-Healing: $err")
+                            }
+
+                            // PERBARUI SELECTOR DI ROOM DB SECARA OTOMATIS AGAR RUN BERIKUTNYA KEMBALI 0 TOKEN
+                            val healedNode = healedAction.targetNodeId?.let { id ->
+                                healScreen.nodes.firstOrNull { it.id == id }
+                            }
+                            if (healedNode != null) {
+                                val updatedSelector = SemanticMatcher.buildSelector(
+                                    node = healedNode,
+                                    packageName = healScreen.packageName,
+                                )
+                                val updatedJson = SkillJsonCodec.encodeSelector(updatedSelector)
+                                skillStore.updateStepSelector(step.id, updatedJson)
+                                healedStepIds += step.id
+                            }
+
+                            consecutiveTextSelfHealFailures = 0
+                            if (isVisionAttempt) {
+                                visionFallbackSteps++
+                                usedVisionForStep = true
+                            }
+                            healedByAiSteps++
+                            completedSteps++
+                            stepHealed = true
+                            if (liveSettings.stepDelayMs > 0L) delay(liveSettings.stepDelayMs)
+                            cachedNextScreen = screenObserver.captureScreen()
+
                             onUiStateUpdate {
                                 it.copy(
                                     zeroTokenSteps = zeroTokenSteps,
                                     healedSteps = healedByAiSteps,
-                                    remainingDailyQuota = planResponse.remainingDailyQuota ?: it.remainingDailyQuota,
+                                    visionSteps = visionFallbackSteps,
                                 )
                             }
-                            continue
                         }
-
-                        // Validasi aksi Self-Healing melalui SafetyGuard
-                        val safetyCheck = evaluateActionWithSafetyGate(
-                            action = healedAction,
-                            screen = healScreen,
-                            blockedPackages = liveSettings.blockedPackages,
-                            awaitUserConfirmation = awaitUserConfirmation,
-                        )
-                        when (safetyCheck) {
-                            is ActionSafetyOutcome.Blocked -> {
-                                return abortWithFailure(
-                                    reason = safetyCheck.reason,
-                                    finalStatus = AgentState.BLOCKED_BY_SAFETY,
-                                    taskStatus = TaskStatus.BLOCKED_BY_SAFETY,
-                                )
-                            }
-                            is ActionSafetyOutcome.Denied -> {
-                                return abortWithFailure(
-                                    reason = safetyCheck.reason,
-                                    finalStatus = AgentState.CANCELLED,
-                                    taskStatus = TaskStatus.CANCELLED,
-                                    phase = AgentPhase.IDLE,
-                                )
-                            }
-                            is ActionSafetyOutcome.Approved -> Unit
-                        }
-
-                        val healedTargetLabel = resolveTargetLabel(healScreen, healedAction.targetNodeId)
-                        onUiStateUpdate {
-                            it.copy(
-                                phase = AgentPhase.RECOVERING,
-                                lastThought = healedAction.thought,
-                                lastActionSummary = "Self-Healed • ${healedAction.action.name} ${healedTargetLabel ?: ""}".trim(),
-                                remainingDailyQuota = planResponse.remainingDailyQuota ?: it.remainingDailyQuota,
-                            )
-                        }
-
-                        val healExecResult = actionExecutor.execute(healedAction)
-                        logStep(
-                            screen = healScreen,
-                            action = healedAction,
-                            targetLabel = healedTargetLabel,
-                            safetyStatus = "SKILL_SELF_HEALED",
-                            succeeded = healExecResult.isSuccess,
-                            errorMessage = healExecResult.exceptionOrNull()?.message,
-                            stepStartMs = stepStartMs,
-                        )
-
-                        if (healExecResult.isFailure) {
-                            val err = healExecResult.exceptionOrNull()?.message ?: "eksekusi self-healing gagal"
-                            return abortWithFailure(reason = "Langkah $stepPosition gagal dieksekusi setelah Self-Healing: $err")
-                        }
-
-                        // PERBARUI SELECTOR DI ROOM DB SECARA OTOMATIS AGAR RUN BERIKUTNYA KEMBALI 0 TOKEN
-                        val healedNode = healedAction.targetNodeId?.let { id ->
-                            healScreen.nodes.firstOrNull { it.id == id }
-                        }
-                        if (healedNode != null) {
-                            val updatedSelector = SemanticMatcher.buildSelector(
-                                node = healedNode,
-                                packageName = healScreen.packageName,
-                            )
-                            val updatedJson = SkillJsonCodec.encodeSelector(updatedSelector)
-                            skillStore.updateStepSelector(step.id, updatedJson)
-                            healedStepIds += step.id
-                        }
-
-                        healedByAiSteps++
-                        completedSteps++
-                        if (liveSettings.stepDelayMs > 0L) delay(liveSettings.stepDelayMs)
-                        cachedNextScreen = screenObserver.captureScreen()
-
-                        onUiStateUpdate {
-                            it.copy(
-                                zeroTokenSteps = zeroTokenSteps,
-                                healedSteps = healedByAiSteps,
-                            )
+                        if (!stepHealed && !usedVisionForStep) {
+                            return abortWithFailure(reason = "Self-Healing gagal pada langkah $stepPosition: $lastHealFailureReason")
                         }
                     }
                 }
@@ -685,7 +857,10 @@ class SkillReplayEngine(
                 append("Skill '${skill.name}' selesai (${completedSteps}/${totalSteps} langkah): ")
                 append("$zeroTokenSteps langkah 0-Token")
                 if (healedByAiSteps > 0) {
-                    append(", $healedByAiSteps langkah Self-Healed AI (selector Room DB diperbarui)")
+                    append(", $healedByAiSteps langkah Self-Healed AI")
+                }
+                if (visionFallbackSteps > 0) {
+                    append(", $visionFallbackSteps Vision SoM")
                 }
                 append(" dalam ${durationMs}ms.")
             }
@@ -708,6 +883,7 @@ class SkillReplayEngine(
                     currentStep = completedSteps,
                     zeroTokenSteps = zeroTokenSteps,
                     healedSteps = healedByAiSteps,
+                    visionSteps = visionFallbackSteps,
                     finalSummary = summary,
                     pendingConfirmation = null,
                     activeGuidance = null,
@@ -722,6 +898,7 @@ class SkillReplayEngine(
                 completedSteps = completedSteps,
                 zeroTokenSteps = zeroTokenSteps,
                 healedByAiSteps = healedByAiSteps,
+                visionFallbackSteps = visionFallbackSteps,
                 healedStepIds = healedStepIds.toList(),
                 durationMs = durationMs,
                 summary = summary,
