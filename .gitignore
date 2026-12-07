@@ -15,6 +15,7 @@
 local.properties
 
 .env
+.env.local
 .dev.vars
 *.jks
 *.keystore
@@ -25,6 +26,7 @@ proxy/.wrangler/
 mission-control/node_modules/
 mission-control/dist/
 mission-control/.vercel/
+.vercel/
 
 .idea/
 .kotlin/

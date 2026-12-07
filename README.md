@@ -4,6 +4,7 @@
 
 [![CI](https://github.com/aldxynnn/DroidPilot/actions/workflows/ci.yml/badge.svg)](https://github.com/aldxynnn/DroidPilot/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/badge/Release-v2.0.0-38BDF8)](https://github.com/aldxynnn/DroidPilot/releases/tag/v2.0.0)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Web%20Mission%20Control-000000?logo=vercel&logoColor=white)](https://droidpilot-mission-control.vercel.app)
 [![Unit Tests](https://img.shields.io/badge/Unit%20Tests-100%20Passing-10B981)](https://github.com/aldxynnn/DroidPilot/actions/workflows/ci.yml)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
@@ -13,7 +14,8 @@
 
 DroidPilot is a modular, security-hardened Android AI execution agent built on `AccessibilityService`, deterministic local reliability engines, **Set-of-Mark (SoM) multimodal Vision Fallback**, and a real-time **Web Mission Control** ("Devin for Android"). It resolves start-state mismatches and benign pop-ups at **0 tokens**, replays recorded **Teach-by-Showing Semantic Skills** with **Persistent Room DB Self-Healing**, rescues opaque WebView/Canvas screens via annotated visual markers `[1]..[N]`, compares multi-app options with a Tactile Flagship **Floating Comparison Card**, and enforces a non-bypassable deterministic three-layer **SafetyGuard**.
 
-> **Get DroidPilot v2.0.0:** [**Download DroidPilot-v2.0.0.apk**](https://github.com/aldxynnn/DroidPilot/releases/tag/v2.0.0) or run the **Web Mission Control** locally with built-in **Interactive Live Simulation** (zero hardware required).
+> **Live Web Mission Control Demo:** [**Launch on Vercel (droidpilot-mission-control.vercel.app)**](https://droidpilot-mission-control.vercel.app) — click **Run Live Simulation** in any browser (zero hardware required).  
+> **Get Android APK (v2.0.0):** [**Download DroidPilot-v2.0.0.apk**](https://github.com/aldxynnn/DroidPilot/releases/tag/v2.0.0) for Android 10+ (API 29+).
 
 ---
 
@@ -175,6 +177,8 @@ Open **DroidPilot → Hub** and enable **Accessibility Service** and **Display O
 - **Local Emulator Ollama:** In **Settings → AI Connection (BYOK → OpenAI-Compatible)**, tap the **Emulator Ollama (`10.0.2.2:11434`)** preset (no API key required for loopback/emulator endpoints).
 
 ### 3. Launch Web Mission Control (`mission-control/`)
+- **Live Hosted Demo (Zero Setup):** Open [**https://droidpilot-mission-control.vercel.app**](https://droidpilot-mission-control.vercel.app) and click **Run Live Simulation**.
+- **Run Locally:**
 ```bash
 cd mission-control
 npm install
