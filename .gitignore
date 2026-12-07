@@ -24,3 +24,7 @@ proxy/node_modules/
 proxy/.wrangler/
 
 .idea/
+.kotlin/
+*.log
+*.tmp
+*.hprof

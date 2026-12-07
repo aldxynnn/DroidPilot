@@ -27,6 +27,22 @@ data class LlmProviderConfig(
         const val DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
         const val DEFAULT_OPENAI_MODEL = "openai/gpt-oss-20b"
         const val DEFAULT_OPENAI_BASE_URL = "https://api.groq.com/openai/v1"
+        const val EMULATOR_OLLAMA_BASE_URL = "http://10.0.2.2:11434/v1"
+        const val EMULATOR_OLLAMA_MODEL = "qwen2.5:7b"
+
+        /**
+         * Mengembalikan true jika URL mengarah ke host lokal/Android Emulator (mis. 10.0.2.2 / localhost)
+         * sehingga API key bersifat opsional untuk server lokal seperti Ollama / LM Studio.
+         */
+        fun isLocalEmulatorEndpoint(rawUrl: String): Boolean {
+            val normalized = rawUrl.trim().lowercase()
+            return normalized.startsWith("http://10.0.2.2") ||
+                normalized.startsWith("https://10.0.2.2") ||
+                normalized.startsWith("http://localhost") ||
+                normalized.startsWith("https://localhost") ||
+                normalized.startsWith("http://127.0.0.1") ||
+                normalized.startsWith("https://127.0.0.1")
+        }
     }
 }
 
@@ -40,6 +56,7 @@ data class AppSettings(
     val blockedPackages: Set<String> = DefaultSafetyConfig.DEFAULT_BLOCKED_PACKAGES,
     val remainingDailyQuota: Int? = null,
     val voiceSummaryEnabled: Boolean = true,
+    val useMockAiInDebug: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_MAX_STEPS = 15

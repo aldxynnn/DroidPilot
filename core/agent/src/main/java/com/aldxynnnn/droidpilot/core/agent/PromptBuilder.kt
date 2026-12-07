@@ -1,5 +1,6 @@
 package com.aldxynnnn.droidpilot.core.agent
 
+import com.aldxynnnn.droidpilot.core.accessibility.observer.CompactScreenSerializer
 import com.aldxynnnn.droidpilot.core.model.AgentActionType
 import com.aldxynnnn.droidpilot.core.model.CompressedScreen
 import kotlinx.serialization.ExperimentalSerializationApi
@@ -25,7 +26,8 @@ data class StepHistoryItem(
 
 /**
  * Menyusun System Prompt dari SPEC.md serta User Prompt yang memuat tujuan pengguna,
- * riwayat 3 langkah terakhir, peringatan loop-recovery, dan CompressedScreen JSON.
+ * riwayat 3 langkah terakhir, konteks recovery kegagalan spesifik, peringatan loop-recovery,
+ * dan CompressedScreen JSON, serta prompt khusus mode Co-Pilot Guide.
  */
 object PromptBuilder {
 
@@ -43,6 +45,17 @@ RULES:
 5. LOOP RECOVERY: If the previous 2 steps did not change the screenHash, do NOT repeat the exact same action. Try scrolling, going BACK, or return "FAIL" with a clear reason.
 6. When the goal is achieved, return action "DONE" with a clear, concise summary of the gathered information or completed task in "text" (in the same language as the user's goal)."""
 
+    const val COPILOT_SYSTEM_PROMPT = """You are DroidPilot Co-Pilot Guide, a live Android on-screen visual assistant.
+You DO NOT click buttons automatically. Instead, you read the current Android screen's compressed UI tree, answer the user's question concisely, and point out the exact UI element to tap using an AR focus highlight.
+
+RULES:
+1. Output ONLY valid raw JSON matching this schema:
+   {"thought": string, "action": "CLICK"|"DONE"|"WAIT", "targetNodeId": int|null, "text": string, "requiresConfirmation": false}
+2. Put a short AR tooltip label (max 45 chars, e.g. "Ketuk Storage di sini") in "thought".
+3. Put a clear, concise answer/instruction for the user (same language as the user's question) in "text".
+4. If a specific UI element should be highlighted with an AR box, set "targetNodeId" to its exact id from "nodes" and action to "CLICK". If no single element needs highlighting (e.g. purely answering a question), set "targetNodeId" to null and action to "DONE".
+5. Never wrap JSON in markdown code fences or add extra commentary."""
+
     @OptIn(ExperimentalSerializationApi::class)
     private val compactJson = Json {
         encodeDefaults = false
@@ -56,6 +69,7 @@ RULES:
         history: List<StepHistoryItem>,
         currentStep: Int,
         maxSteps: Int,
+        failureContext: String? = null,
     ): String {
         val recentHistory = history.takeLast(MAX_HISTORY_STEPS)
         val historySection = if (recentHistory.isEmpty()) {
@@ -89,19 +103,38 @@ RULES:
             ""
         }
 
-        val screenJson = compactJson.encodeToString(screen)
+        val recoverySection = failureContext?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            "\n\nRECOVERY CONTEXT:\n$it"
+        }.orEmpty()
+
+        val screenJson = CompactScreenSerializer.toCompactJson(screen)
 
         return buildString {
             appendLine("USER GOAL: ${goal.trim()}")
             appendLine()
             appendLine("CURRENT PROGRESS: Step $currentStep of $maxSteps")
             appendLine()
-            appendLine(historySection + stuckWarning)
+            appendLine(historySection + stuckWarning + recoverySection)
             appendLine()
             appendLine("CURRENT SCREEN JSON:")
             appendLine(screenJson)
             appendLine()
             append("Return EXACTLY ONE valid JSON AgentAction object.")
+        }
+    }
+
+    fun buildCopilotUserPrompt(
+        question: String,
+        screen: CompressedScreen,
+    ): String {
+        val screenJson = CompactScreenSerializer.toCompactJson(screen)
+        return buildString {
+            appendLine("USER QUESTION / GUIDANCE REQUEST: ${question.trim()}")
+            appendLine()
+            appendLine("CURRENT SCREEN JSON:")
+            appendLine(screenJson)
+            appendLine()
+            append("Answer concisely in \"text\", provide a short AR tooltip in \"thought\", and set \"targetNodeId\" to the best matching element (or null if none). Return ONLY raw JSON.")
         }
     }
 }

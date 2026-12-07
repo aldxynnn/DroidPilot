@@ -682,4 +682,58 @@ class LlmClientTest {
         assertTrue(caughtTimeout!!.message.contains("timeout"))
         assertFalse(caughtTimeout.message.contains("60000ms"))
     }
+
+    @Test
+    fun `byok openai compatible accepts local emulator endpoint 10_0_2_2_11434 without api key`() = runBlocking {
+        var capturedUrl: String? = null
+        var capturedAuthHeader: String? = "unset"
+
+        val client = buildClient { request, _ ->
+            capturedUrl = request.url.toString()
+            capturedAuthHeader = request.header("Authorization")
+            if (request.url.encodedPath.endsWith("/models")) {
+                jsonResponse(request, 200, """{"data":[{"id":"qwen2.5:7b"}]}""")
+            } else {
+                jsonResponse(
+                    request,
+                    200,
+                    """
+                        {
+                          "choices": [
+                            {
+                              "message": {
+                                "content": "{\"thought\":\"Lokal OK\",\"action\":\"DONE\",\"targetNodeId\":null,\"text\":\"Terhubung Ollama lokal\",\"requiresConfirmation\":false}"
+                              }
+                            }
+                          ]
+                        }
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        val localConfig = LlmProviderConfig(
+            mode = LlmMode.BYOK_OPENAI_COMPATIBLE,
+            apiKey = "",
+            baseUrl = "http://10.0.2.2:11434/v1",
+            modelName = "qwen2.5:7b",
+        )
+
+        val ping = client.testConnection(localConfig)
+        assertTrue(ping is ConnectionTestResult.Success)
+        assertEquals("http://10.0.2.2:11434/v1/models", capturedUrl)
+        assertNull(capturedAuthHeader)
+
+        val plan = client.planNextAction(
+            config = localConfig,
+            goal = "Tes lokal",
+            screen = sampleScreen,
+            history = emptyList(),
+            currentStep = 1,
+            maxSteps = 10,
+        )
+        assertEquals("http://10.0.2.2:11434/v1/chat/completions", capturedUrl)
+        assertNull(capturedAuthHeader)
+        assertEquals(AgentActionType.DONE, plan.action.action)
+    }
 }

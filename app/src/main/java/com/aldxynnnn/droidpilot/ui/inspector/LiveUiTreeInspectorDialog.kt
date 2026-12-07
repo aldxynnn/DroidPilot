@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -49,18 +50,14 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.aldxynnnn.droidpilot.BuildConfig
 import com.aldxynnnn.droidpilot.core.accessibility.AgentAccessibilityService
+import com.aldxynnnn.droidpilot.core.accessibility.observer.CompactScreenSerializer
 import com.aldxynnnn.droidpilot.core.model.CompressedScreen
 import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
+import com.aldxynnnn.droidpilot.util.UiSnapshotExporter
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
-
-private val inspectorJson = Json {
-    prettyPrint = true
-    encodeDefaults = true
-}
 
 @Composable
 fun LiveUiTreeInspectorDialog(
@@ -89,7 +86,7 @@ fun LiveUiTreeInspectorDialog(
             return
         }
         capturedScreen = screen
-        formattedJson = inspectorJson.encodeToString(screen)
+        formattedJson = CompactScreenSerializer.toPrettySnapshotJson(screen)
         statusMessage = "Berhasil menangkap ${screen.nodes.size} node dari ${screen.packageName}."
     }
 
@@ -268,8 +265,32 @@ fun LiveUiTreeInspectorDialog(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (BuildConfig.DEBUG) {
+                        OutlinedButton(
+                            onClick = {
+                                val screen = capturedScreen ?: return@OutlinedButton
+                                UiSnapshotExporter.saveSnapshot(context, screen)
+                                    .onSuccess { file ->
+                                        statusMessage = "UI Snapshot tersimpan: ${file.absolutePath}"
+                                    }
+                                    .onFailure { err ->
+                                        statusMessage = "Gagal menyimpan snapshot: ${err.message}"
+                                    }
+                            },
+                            enabled = capturedScreen != null,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SaveAlt,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Save UI Snapshot (JSON)", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                     OutlinedButton(
                         onClick = {
                             val jsonText = formattedJson ?: return@OutlinedButton
@@ -282,12 +303,11 @@ fun LiveUiTreeInspectorDialog(
                         Icon(
                             imageVector = Icons.Rounded.ContentCopy,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Salin JSON")
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Salin", style = MaterialTheme.typography.labelMedium)
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
                     Button(onClick = onDismiss) {
                         Text("Tutup")
                     }

@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.accessibility.AccessibilityNodeInfo
+import com.aldxynnnn.droidpilot.core.accessibility.executor.SmartClickResolver
 import com.aldxynnnn.droidpilot.core.model.AgentAction
 import com.aldxynnnn.droidpilot.core.model.AgentActionType
 import kotlinx.coroutines.Dispatchers
@@ -128,17 +129,14 @@ class ActionExecutor(
 
         val clickedByNode = withContext(Dispatchers.Main) {
             performActionOnTarget(target) { node ->
-                performClickOrClickableAncestor(node)
+                SmartClickResolver.performClickOnClickableOrAncestor(node)
             }
         }
         if (clickedByNode) return
 
-        val x = target.centerX.toFloat()
-        val y = target.centerY.toFloat()
-        require(x > 0f && y > 0f) {
-            "Bounds target node id $nodeId tidak valid untuk tap gesture: ${target.bounds}"
-        }
-        val gestured = dispatchTapGesture(x, y)
+        val fallbackPoint = SmartClickResolver.resolveGestureFallbackPoint(target)
+            ?: error("Bounds target node id $nodeId tidak valid untuk tap gesture: ${target.bounds}")
+        val gestured = dispatchTapGesture(fallbackPoint.first, fallbackPoint.second)
         check(gestured) { "Gagal mengeksekusi CLICK pada node id $nodeId (gesture fallback gagal)." }
     }
 
@@ -306,27 +304,6 @@ class ActionExecutor(
             rect.top == targetBounds[1] &&
             rect.right == targetBounds[2] &&
             rect.bottom == targetBounds[3]
-    }
-
-    private fun performClickOrClickableAncestor(node: AccessibilityNodeInfo): Boolean {
-        if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-            return true
-        }
-        var current = node.parent
-        var steps = 0
-        while (current != null && steps < MAX_ANCESTOR_WALK) {
-            val parent = current.parent
-            val clicked = current.isClickable && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            UiTreeCompressor.recycleSafely(current)
-            if (clicked) {
-                UiTreeCompressor.recycleSafely(parent)
-                return true
-            }
-            current = parent
-            steps++
-        }
-        UiTreeCompressor.recycleSafely(current)
-        return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
     }
 
     private fun performScrollOrScrollableAncestor(

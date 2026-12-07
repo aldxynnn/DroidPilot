@@ -2,6 +2,12 @@ package com.aldxynnnn.droidpilot.core.agent
 
 import com.aldxynnnn.droidpilot.core.accessibility.ScreenObserver
 import com.aldxynnnn.droidpilot.core.accessibility.UiActionExecutor
+import com.aldxynnnn.droidpilot.core.agent.recovery.ActionVerificationEngine
+import com.aldxynnnn.droidpilot.core.agent.recovery.LocalPopupInterceptor
+import com.aldxynnnn.droidpilot.core.agent.recovery.PopupInterceptResult
+import com.aldxynnnn.droidpilot.core.agent.recovery.RecoveryPlan
+import com.aldxynnnn.droidpilot.core.agent.recovery.StartNormalizationDecision
+import com.aldxynnnn.droidpilot.core.agent.recovery.StartStateNormalizer
 import com.aldxynnnn.droidpilot.core.data.local.dao.ActionStepDao
 import com.aldxynnnn.droidpilot.core.data.local.dao.TaskRunDao
 import com.aldxynnnn.droidpilot.core.data.local.entity.ActionStepEntity
@@ -9,9 +15,12 @@ import com.aldxynnnn.droidpilot.core.data.local.entity.TaskRunEntity
 import com.aldxynnnn.droidpilot.core.data.settings.SettingsRepository
 import com.aldxynnnn.droidpilot.core.model.AgentAction
 import com.aldxynnnn.droidpilot.core.model.AgentActionType
+import com.aldxynnnn.droidpilot.core.model.AgentPhase
+import com.aldxynnnn.droidpilot.core.model.AgentRunMode
 import com.aldxynnnn.droidpilot.core.model.AgentState
 import com.aldxynnnn.droidpilot.core.model.AppSettings
 import com.aldxynnnn.droidpilot.core.model.CompressedScreen
+import com.aldxynnnn.droidpilot.core.model.GuidanceHighlight
 import com.aldxynnnn.droidpilot.core.model.SafetyVerdict
 import com.aldxynnnn.droidpilot.core.model.TaskStatus
 import com.aldxynnnn.droidpilot.core.safety.SafetyEvaluator
@@ -82,11 +91,15 @@ class RepositoryAgentSettingsProvider(
 }
 
 /**
- * Orkestrator loop otonom DroidPilot:
- * Observe -> Safety Check -> Plan -> Action Safety Gate -> Act -> Verify.
+ * Orkestrator DroidPilot v1.0 (Reliability Engine + Live Screen Co-Pilot):
  *
- * Mengekspos [uiState] secara reaktif, mendukung Pause, Resume, Confirm/Deny konfirmasi,
- * Cancel instan via Coroutine [Job], dan mencatat setiap langkah ke Room secara real-time.
+ * Mode [AgentRunMode.AUTO_ACT]:
+ * Observe -> Start-State Normalizer (0-token) -> Safety Check -> Local Pop-up Interceptor (0-token)
+ * -> AI Plan -> Action Safety Gate -> Smart Act -> Verification Diff & Selective Recovery.
+ *
+ * Mode [AgentRunMode.COPILOT_GUIDE]:
+ * Observe -> Safety Blocklist Check -> AI Guidance Plan -> Live AR Guidance Overlay (non-touchable)
+ * -> Re-scan on demand atau selesai.
  */
 class AgentOrchestrator(
     private val screenObserver: ScreenObserver,
@@ -99,6 +112,10 @@ class AgentOrchestrator(
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val observeRetryDelayMs: Long = DEFAULT_OBSERVE_RETRY_DELAY_MS,
+    private val startStateNormalizer: StartStateNormalizer = StartStateNormalizer(),
+    private val popupInterceptor: LocalPopupInterceptor = LocalPopupInterceptor(),
+    private val actionVerificationEngine: ActionVerificationEngine = ActionVerificationEngine(popupInterceptor),
+    private val loadingToleranceDelayMs: Long = if (observeRetryDelayMs == 0L) 0L else ActionVerificationEngine.DEFAULT_LOADING_TOLERANCE_MS,
 ) {
     constructor(
         screenObserver: ScreenObserver,
@@ -133,7 +150,10 @@ class AgentOrchestrator(
     @Volatile
     private var pendingConfirmationDeferred: CompletableDeferred<Boolean>? = null
 
-    fun startTask(goal: String): Job {
+    @Volatile
+    private var copilotNextSignal: CompletableDeferred<Boolean>? = null
+
+    fun startTask(goal: String, mode: AgentRunMode = AgentRunMode.AUTO_ACT): Job {
         val trimmedGoal = goal.trim()
         require(trimmedGoal.isNotEmpty()) { "Tujuan tugas tidak boleh kosong." }
 
@@ -141,16 +161,31 @@ class AgentOrchestrator(
         previousJob?.cancel()
         pendingConfirmationDeferred?.cancel()
         pendingConfirmationDeferred = null
+        copilotNextSignal?.cancel()
+        copilotNextSignal = null
         isPaused.value = false
 
         val job = scope.launch(dispatcher) {
             runStartMutex.withLock {
                 previousJob?.join()
-                executeTaskLoop(trimmedGoal)
+                when (mode) {
+                    AgentRunMode.AUTO_ACT -> executeTaskLoop(trimmedGoal)
+                    AgentRunMode.COPILOT_GUIDE -> executeCopilotGuideLoop(trimmedGoal)
+                }
             }
         }
         activeJob = job
         return job
+    }
+
+    fun startCopilotGuide(question: String): Job = startTask(question, AgentRunMode.COPILOT_GUIDE)
+
+    fun requestCopilotRescan() {
+        copilotNextSignal?.complete(true)
+    }
+
+    fun finishCopilotGuide() {
+        copilotNextSignal?.complete(false)
     }
 
     fun pause() {
@@ -158,7 +193,7 @@ class AgentOrchestrator(
         isPaused.value = true
         _uiState.update { state ->
             if (state.status == AgentState.RUNNING) {
-                state.copy(status = AgentState.PAUSED)
+                state.copy(status = AgentState.PAUSED, phase = AgentPhase.PAUSED)
             } else {
                 state
             }
@@ -170,7 +205,7 @@ class AgentOrchestrator(
         isPaused.value = false
         _uiState.update { state ->
             if (state.status == AgentState.PAUSED) {
-                state.copy(status = AgentState.RUNNING)
+                state.copy(status = AgentState.RUNNING, phase = AgentPhase.OBSERVING)
             } else {
                 state
             }
@@ -189,6 +224,8 @@ class AgentOrchestrator(
         isPaused.value = false
         pendingConfirmationDeferred?.cancel()
         pendingConfirmationDeferred = null
+        copilotNextSignal?.cancel()
+        copilotNextSignal = null
         activeJob?.cancel()
     }
 
@@ -219,7 +256,9 @@ class AgentOrchestrator(
         _uiState.value = AgentRunUiState(
             taskRunId = taskRunId,
             goal = goal,
+            runMode = AgentRunMode.AUTO_ACT,
             status = AgentState.RUNNING,
+            phase = AgentPhase.OBSERVING,
             currentStep = 0,
             maxSteps = maxSteps,
             remainingDailyQuota = initialSettings.remainingDailyQuota,
@@ -227,7 +266,12 @@ class AgentOrchestrator(
 
         val history = mutableListOf<StepHistoryItem>()
         val recentScreenHashes = mutableListOf<String>()
+        val dismissedPopupKeys = mutableSetOf<String>()
+        val scrollRecoveredHashes = mutableSetOf<String>()
         var currentStep = 0
+        var startNormalized = false
+        var cachedNextScreen: CompressedScreen? = null
+        var pendingFailureContext: String? = null
 
         try {
             while (true) {
@@ -238,7 +282,9 @@ class AgentOrchestrator(
                 val liveSettings = settingsProvider.getSettings()
 
                 // 1. OBSERVE
-                val screen = observeScreenWithRetry()
+                updatePhase(AgentPhase.OBSERVING)
+                val screen = cachedNextScreen?.also { cachedNextScreen = null }
+                    ?: observeScreenWithRetry()
                 if (screen == null) {
                     val errorMsg = "Tidak dapat membaca layar aktif. Pastikan AccessibilityService DroidPilot aktif."
                     finishTaskWithFailure(
@@ -259,56 +305,15 @@ class AgentOrchestrator(
                 )
 
                 if (screenVerdict is SafetyVerdict.Block) {
-                    val isBlocklistHit = screenVerdict.blockedPackage != null
-                    val finalTaskStatus = if (isBlocklistHit) {
-                        TaskStatus.BLOCKED_BY_SAFETY
-                    } else {
-                        TaskStatus.FAILED
-                    }
-                    val finalAgentState = if (isBlocklistHit) {
-                        AgentState.BLOCKED_BY_SAFETY
-                    } else {
-                        AgentState.FAILED
-                    }
-
-                    if (currentStep <= maxSteps) {
-                        val safetyLabel = if (isBlocklistHit) "BLOCKED_APP" else "BLOCKED_STUCK"
-                        persistence.insertActionStep(
-                            ActionStepEntity(
-                                taskRunId = taskRunId,
-                                stepNumber = currentStep,
-                                packageName = screen.packageName,
-                                screenHash = screen.screenHash,
-                                thought = screenVerdict.reason,
-                                actionType = AgentActionType.FAIL,
-                                safetyStatus = safetyLabel,
-                                succeeded = false,
-                                errorMessage = screenVerdict.reason,
-                                durationMs = (clock() - stepStartMs).coerceAtLeast(0L),
-                                createdAt = clock(),
-                            ),
-                        )
-                    }
-
-                    val recordedStepCount = if (currentStep <= maxSteps) currentStep else maxSteps
-                    persistence.updateTaskRun(
-                        currentTaskRun.copy(
-                            status = finalTaskStatus,
-                            errorMessage = screenVerdict.reason,
-                            stepCount = recordedStepCount,
-                            finishedAt = clock(),
-                        ),
+                    handleScreenSafetyBlock(
+                        screen = screen,
+                        screenVerdict = screenVerdict,
+                        currentTaskRun = currentTaskRun,
+                        taskRunId = taskRunId,
+                        currentStep = currentStep,
+                        maxSteps = maxSteps,
+                        stepStartMs = stepStartMs,
                     )
-                    _uiState.update {
-                        it.copy(
-                            status = finalAgentState,
-                            currentStep = recordedStepCount,
-                            lastThought = screenVerdict.reason,
-                            lastActionSummary = if (isBlocklistHit) "Diblokir SafetyGuard" else "Dihentikan SafetyGuard",
-                            errorMessage = screenVerdict.reason,
-                            pendingConfirmation = null,
-                        )
-                    }
                     return
                 }
 
@@ -319,17 +324,156 @@ class AgentOrchestrator(
                     )
                 }
 
+                // 2A. ZERO-TOKEN START-STATE NORMALIZER (hanya sebelum langkah LLM pertama)
+                if (!startNormalized) {
+                    startNormalized = true
+                    val normalization = startStateNormalizer.evaluate(
+                        goal = goal,
+                        currentScreen = screen,
+                        blockedPackages = liveSettings.blockedPackages,
+                    )
+                    val localStartAction = when (normalization) {
+                        is StartNormalizationDecision.LaunchTargetApp -> normalization.action
+                        is StartNormalizationDecision.ReturnHome -> normalization.action
+                        StartNormalizationDecision.AlreadyNormalized -> null
+                    }
+                    if (localStartAction != null) {
+                        val summary = formatActionSummary(localStartAction, null)
+                        _uiState.update {
+                            it.copy(
+                                phase = AgentPhase.FAST_LOCAL,
+                                lastThought = localStartAction.thought,
+                                lastActionSummary = "Fast Local • $summary",
+                            )
+                        }
+                        val execResult = actionExecutor.execute(localStartAction)
+                        val durationMs = (clock() - stepStartMs).coerceAtLeast(0L)
+                        persistence.insertActionStep(
+                            ActionStepEntity(
+                                taskRunId = taskRunId,
+                                stepNumber = currentStep,
+                                packageName = screen.packageName,
+                                screenHash = screen.screenHash,
+                                thought = localStartAction.thought,
+                                actionType = localStartAction.action,
+                                inputText = localStartAction.text,
+                                safetyStatus = "FAST_LOCAL_NORMALIZER",
+                                succeeded = execResult.isSuccess,
+                                errorMessage = execResult.exceptionOrNull()?.message,
+                                durationMs = durationMs,
+                                createdAt = clock(),
+                            ),
+                        )
+                        currentTaskRun = currentTaskRun.copy(stepCount = currentStep)
+                        persistence.updateTaskRun(currentTaskRun)
+                        history += StepHistoryItem(
+                            stepNumber = currentStep,
+                            screenHash = screen.screenHash,
+                            packageName = screen.packageName,
+                            thought = localStartAction.thought,
+                            action = localStartAction.action,
+                            text = localStartAction.text,
+                            succeeded = execResult.isSuccess,
+                            errorMessage = execResult.exceptionOrNull()?.message,
+                        )
+                        if (liveSettings.stepDelayMs > 0L) {
+                            delay(liveSettings.stepDelayMs)
+                        }
+                        continue
+                    }
+                }
+
+                // 2B. ZERO-TOKEN LOCAL POP-UP & DIALOG INTERCEPTOR
+                when (val popupResult = popupInterceptor.inspect(screen, dismissedPopupKeys)) {
+                    is PopupInterceptResult.DismissLocally -> {
+                        dismissedPopupKeys += "${screen.screenHash}:${popupResult.targetNodeId}"
+                        val popupAction = popupResult.action
+                        _uiState.update {
+                            it.copy(
+                                phase = AgentPhase.FAST_LOCAL,
+                                lastThought = popupAction.thought,
+                                lastActionSummary = "Fast Local • Tutup '${popupResult.matchedLabel}'",
+                            )
+                        }
+                        val execResult = actionExecutor.execute(popupAction)
+                        val durationMs = (clock() - stepStartMs).coerceAtLeast(0L)
+                        persistence.insertActionStep(
+                            ActionStepEntity(
+                                taskRunId = taskRunId,
+                                stepNumber = currentStep,
+                                packageName = screen.packageName,
+                                screenHash = screen.screenHash,
+                                thought = popupAction.thought,
+                                actionType = popupAction.action,
+                                targetNodeId = popupResult.targetNodeId,
+                                targetLabel = popupResult.matchedLabel,
+                                safetyStatus = "FAST_LOCAL_POPUP",
+                                succeeded = execResult.isSuccess,
+                                errorMessage = execResult.exceptionOrNull()?.message,
+                                durationMs = durationMs,
+                                createdAt = clock(),
+                            ),
+                        )
+                        currentTaskRun = currentTaskRun.copy(stepCount = currentStep)
+                        persistence.updateTaskRun(currentTaskRun)
+                        history += StepHistoryItem(
+                            stepNumber = currentStep,
+                            screenHash = screen.screenHash,
+                            packageName = screen.packageName,
+                            thought = popupAction.thought,
+                            action = popupAction.action,
+                            targetNodeId = popupResult.targetNodeId,
+                            succeeded = execResult.isSuccess,
+                            errorMessage = execResult.exceptionOrNull()?.message,
+                        )
+                        if (liveSettings.stepDelayMs > 0L) {
+                            delay(liveSettings.stepDelayMs)
+                        }
+                        continue
+                    }
+
+                    is PopupInterceptResult.RequireSafetyPause -> {
+                        val approved = awaitUserConfirmation(
+                            action = popupResult.action,
+                            reason = popupResult.reason,
+                            matchedKeyword = popupResult.matchedKeyword,
+                            targetLabel = popupResult.targetLabel,
+                        )
+                        if (!approved) {
+                            handleConfirmationDenied(
+                                action = popupResult.action,
+                                screen = screen,
+                                targetLabel = popupResult.targetLabel,
+                                currentTaskRun = currentTaskRun,
+                                taskRunId = taskRunId,
+                                currentStep = currentStep,
+                                stepStartMs = stepStartMs,
+                            )
+                            return
+                        }
+                        // Pengguna menyetujui untuk melanjutkan setelah dialog sensitif; jangan ulang pause pada hash sama.
+                        screen.nodes.forEach { dismissedPopupKeys += "${screen.screenHash}:${it.id}" }
+                    }
+
+                    PopupInterceptResult.None -> Unit
+                }
+
                 awaitIfPaused()
 
-                // 3. PLAN
+                // 3. AI PLANNING
+                updatePhase(AgentPhase.AI_PLANNING)
+                val failureContextForStep = pendingFailureContext
+                pendingFailureContext = null
+
                 val planResponse = try {
-                    planner.planNextAction(
+                    planner.planNextActionWithContext(
                         config = liveSettings.llmConfig,
                         goal = goal,
                         screen = screen,
                         history = history,
                         currentStep = currentStep,
                         maxSteps = maxSteps,
+                        failureContext = failureContextForStep,
                     )
                 } catch (quotaError: LlmClientException.QuotaExceededException) {
                     settingsProvider.updateRemainingDailyQuota(0)
@@ -396,9 +540,11 @@ class AgentOrchestrator(
                     _uiState.update {
                         it.copy(
                             status = AgentState.COMPLETED,
+                            phase = AgentPhase.COMPLETED,
                             currentStep = currentStep,
                             finalSummary = summary,
                             pendingConfirmation = null,
+                            activeGuidance = null,
                         )
                     }
                     return
@@ -478,9 +624,11 @@ class AgentOrchestrator(
                         _uiState.update {
                             it.copy(
                                 status = AgentState.BLOCKED_BY_SAFETY,
+                                phase = AgentPhase.SAFETY_PAUSE,
                                 currentStep = currentStep,
                                 errorMessage = actionVerdict.reason,
                                 pendingConfirmation = null,
+                                activeGuidance = null,
                             )
                         }
                         return
@@ -494,43 +642,15 @@ class AgentOrchestrator(
                             targetLabel = targetLabel,
                         )
                         if (!approved) {
-                            val cancelReason = "Aksi dibatalkan oleh pengguna pada dialog konfirmasi."
-                            val durationMs = (clock() - stepStartMs).coerceAtLeast(0L)
-                            persistence.insertActionStep(
-                                ActionStepEntity(
-                                    taskRunId = taskRunId,
-                                    stepNumber = currentStep,
-                                    packageName = screen.packageName,
-                                    screenHash = screen.screenHash,
-                                    thought = action.thought,
-                                    actionType = action.action,
-                                    targetNodeId = action.targetNodeId,
-                                    targetLabel = targetLabel,
-                                    inputText = action.text,
-                                    requiresConfirmation = true,
-                                    safetyStatus = "DENIED_BY_USER",
-                                    succeeded = false,
-                                    errorMessage = cancelReason,
-                                    durationMs = durationMs,
-                                    createdAt = clock(),
-                                ),
+                            handleConfirmationDenied(
+                                action = action,
+                                screen = screen,
+                                targetLabel = targetLabel,
+                                currentTaskRun = currentTaskRun,
+                                taskRunId = taskRunId,
+                                currentStep = currentStep,
+                                stepStartMs = stepStartMs,
                             )
-                            persistence.updateTaskRun(
-                                currentTaskRun.copy(
-                                    status = TaskStatus.CANCELLED,
-                                    errorMessage = cancelReason,
-                                    stepCount = currentStep,
-                                    finishedAt = clock(),
-                                ),
-                            )
-                            _uiState.update {
-                                it.copy(
-                                    status = AgentState.CANCELLED,
-                                    currentStep = currentStep,
-                                    errorMessage = cancelReason,
-                                    pendingConfirmation = null,
-                                )
-                            }
                             return
                         }
                         safetyStatus = if (actionVerdict.matchedKeyword != null) {
@@ -552,7 +672,7 @@ class AgentOrchestrator(
                     actionExecutor.execute(action)
                 }
 
-                // 6. VERIFY & PERSIST REAL-TIME
+                // 6. VERIFY & SELECTIVE FAILURE RECOVERY + PERSIST REAL-TIME
                 val succeeded = executionResult.isSuccess
                 val errorMessage = executionResult.exceptionOrNull()?.message
                 val durationMs = (clock() - stepStartMs).coerceAtLeast(0L)
@@ -593,32 +713,108 @@ class AgentOrchestrator(
                 )
 
                 if (action.action != AgentActionType.WAIT && action.action != AgentActionType.ASK_CONFIRMATION) {
-                    delay(liveSettings.stepDelayMs)
+                    if (liveSettings.stepDelayMs > 0L) {
+                        delay(liveSettings.stepDelayMs)
+                    }
+
+                    if (succeeded && actionVerificationEngine.requiresScreenMutation(action.action)) {
+                        var postScreen = screenObserver.captureScreen()
+                        if (postScreen != null) {
+                            var diff = actionVerificationEngine.diff(screen, postScreen)
+                            if (!diff.changed && loadingToleranceDelayMs > 0L) {
+                                updatePhase(AgentPhase.RECOVERING)
+                                delay(loadingToleranceDelayMs)
+                                postScreen = screenObserver.captureScreen() ?: postScreen
+                                diff = actionVerificationEngine.diff(screen, postScreen)
+                            }
+
+                            if (diff.changed) {
+                                cachedNextScreen = postScreen
+                            } else {
+                                updatePhase(AgentPhase.RECOVERING)
+                                val recoveryPlan = actionVerificationEngine.evaluatePostAction(
+                                    action = action,
+                                    beforeScreen = screen,
+                                    afterScreen = postScreen,
+                                    dismissedPopupKeys = dismissedPopupKeys,
+                                    scrollRecoveredHashes = scrollRecoveredHashes,
+                                )
+                                when (recoveryPlan) {
+                                    is RecoveryPlan.VerifiedChanged -> {
+                                        cachedNextScreen = postScreen
+                                    }
+                                    is RecoveryPlan.DismissBlockingPopup -> {
+                                        dismissedPopupKeys += "${postScreen.screenHash}:${recoveryPlan.targetNodeId}"
+                                        _uiState.update {
+                                            it.copy(
+                                                phase = AgentPhase.RECOVERING,
+                                                lastThought = recoveryPlan.action.thought,
+                                                lastActionSummary = "Recovering • Tutup '${recoveryPlan.matchedLabel}'",
+                                            )
+                                        }
+                                        actionExecutor.execute(recoveryPlan.action)
+                                        if (liveSettings.stepDelayMs > 0L) {
+                                            delay(liveSettings.stepDelayMs)
+                                        }
+                                        cachedNextScreen = screenObserver.captureScreen()
+                                    }
+                                    is RecoveryPlan.PauseForSensitivePopup -> {
+                                        val approved = awaitUserConfirmation(
+                                            action = recoveryPlan.pause.action,
+                                            reason = recoveryPlan.pause.reason,
+                                            matchedKeyword = recoveryPlan.pause.matchedKeyword,
+                                            targetLabel = recoveryPlan.pause.targetLabel,
+                                        )
+                                        if (!approved) {
+                                            handleConfirmationDenied(
+                                                action = recoveryPlan.pause.action,
+                                                screen = postScreen,
+                                                targetLabel = recoveryPlan.pause.targetLabel,
+                                                currentTaskRun = currentTaskRun,
+                                                taskRunId = taskRunId,
+                                                currentStep = currentStep,
+                                                stepStartMs = stepStartMs,
+                                            )
+                                            return
+                                        }
+                                        postScreen.nodes.forEach { dismissedPopupKeys += "${postScreen.screenHash}:${it.id}" }
+                                        cachedNextScreen = postScreen
+                                    }
+                                    is RecoveryPlan.TrySelectiveScroll -> {
+                                        scrollRecoveredHashes += postScreen.screenHash
+                                        _uiState.update {
+                                            it.copy(
+                                                phase = AgentPhase.RECOVERING,
+                                                lastThought = recoveryPlan.action.thought,
+                                                lastActionSummary = "Recovering • Scroll selektif",
+                                            )
+                                        }
+                                        actionExecutor.execute(recoveryPlan.action)
+                                        if (liveSettings.stepDelayMs > 0L) {
+                                            delay(liveSettings.stepDelayMs)
+                                        }
+                                        cachedNextScreen = screenObserver.captureScreen()
+                                    }
+                                    is RecoveryPlan.ReplanWithFailureContext -> {
+                                        pendingFailureContext = recoveryPlan.failureContext
+                                        _uiState.update {
+                                            it.copy(
+                                                phase = AgentPhase.RECOVERING,
+                                                lastActionSummary = "Recovering • Re-plan AI",
+                                            )
+                                        }
+                                        cachedNextScreen = postScreen
+                                    }
+                                }
+                            }
+                        }
+                    } else if (!succeeded) {
+                        pendingFailureContext = "PREVIOUS ACTION EXECUTION FAILED: ${action.action.name} failed with error '${errorMessage ?: "unknown"}'. Choose a different approach."
+                    }
                 }
             }
         } catch (cancelled: CancellationException) {
-            withContext(NonCancellable) {
-                pendingConfirmationDeferred?.cancel()
-                pendingConfirmationDeferred = null
-                isPaused.value = false
-
-                val cancelMsg = "Tugas dihentikan oleh pengguna."
-                persistence.updateTaskRun(
-                    currentTaskRun.copy(
-                        status = TaskStatus.CANCELLED,
-                        errorMessage = cancelMsg,
-                        stepCount = currentTaskRun.stepCount,
-                        finishedAt = clock(),
-                    ),
-                )
-                _uiState.update {
-                    it.copy(
-                        status = AgentState.CANCELLED,
-                        pendingConfirmation = null,
-                        errorMessage = cancelMsg,
-                    )
-                }
-            }
+            handleCancellation(currentTaskRun)
             throw cancelled
         } catch (unexpected: Throwable) {
             finishTaskWithFailure(
@@ -626,6 +822,341 @@ class AgentOrchestrator(
                 stepCount = currentTaskRun.stepCount,
                 errorMessage = unexpected.message ?: unexpected.javaClass.simpleName,
             )
+        }
+    }
+
+    private suspend fun executeCopilotGuideLoop(question: String) {
+        settingsProvider.ensureInitialized()
+        val initialSettings = settingsProvider.getSettings()
+        val maxSteps = initialSettings.maxSteps
+        val startedAt = clock()
+
+        var currentTaskRun = TaskRunEntity(
+            goal = "[Co-Pilot] $question",
+            status = TaskStatus.RUNNING,
+            stepCount = 0,
+            maxSteps = maxSteps,
+            modeUsed = initialSettings.llmConfig.mode,
+            startedAt = startedAt,
+        )
+        val taskRunId = persistence.insertTaskRun(currentTaskRun)
+        currentTaskRun = currentTaskRun.copy(id = taskRunId)
+
+        _uiState.value = AgentRunUiState(
+            taskRunId = taskRunId,
+            goal = question,
+            runMode = AgentRunMode.COPILOT_GUIDE,
+            status = AgentState.RUNNING,
+            phase = AgentPhase.OBSERVING,
+            currentStep = 0,
+            maxSteps = maxSteps,
+            remainingDailyQuota = initialSettings.remainingDailyQuota,
+        )
+
+        var stepNumber = 0
+        var lastSummary = ""
+
+        try {
+            while (true) {
+                stepNumber += 1
+                val stepStartMs = clock()
+                val liveSettings = settingsProvider.getSettings()
+
+                updatePhase(AgentPhase.OBSERVING)
+                val screen = observeScreenWithRetry()
+                if (screen == null) {
+                    finishTaskWithFailure(
+                        taskRun = currentTaskRun,
+                        stepCount = stepNumber - 1,
+                        errorMessage = "Tidak dapat membaca layar aktif untuk Co-Pilot Guide.",
+                    )
+                    return
+                }
+
+                // Safety blocklist tetap berlaku untuk mode Co-Pilot Guide.
+                val screenVerdict = safetyEvaluator.evaluateScreen(
+                    screen = screen,
+                    blockedPackages = liveSettings.blockedPackages,
+                    currentStep = stepNumber,
+                    maxSteps = maxSteps,
+                    recentScreenHashes = emptyList(),
+                )
+                if (screenVerdict is SafetyVerdict.Block) {
+                    handleScreenSafetyBlock(
+                        screen = screen,
+                        screenVerdict = screenVerdict,
+                        currentTaskRun = currentTaskRun,
+                        taskRunId = taskRunId,
+                        currentStep = stepNumber,
+                        maxSteps = maxSteps,
+                        stepStartMs = stepStartMs,
+                    )
+                    return
+                }
+
+                updatePhase(AgentPhase.AI_PLANNING)
+                val planResponse = try {
+                    planner.planGuidance(
+                        config = liveSettings.llmConfig,
+                        question = question,
+                        screen = screen,
+                    )
+                } catch (quotaError: LlmClientException.QuotaExceededException) {
+                    settingsProvider.updateRemainingDailyQuota(0)
+                    _uiState.update { it.copy(remainingDailyQuota = 0) }
+                    finishTaskWithFailure(
+                        taskRun = currentTaskRun,
+                        stepCount = stepNumber - 1,
+                        errorMessage = quotaError.message,
+                    )
+                    return
+                } catch (llmError: LlmClientException) {
+                    finishTaskWithFailure(
+                        taskRun = currentTaskRun,
+                        stepCount = stepNumber - 1,
+                        errorMessage = llmError.message,
+                    )
+                    return
+                }
+
+                if (planResponse.remainingDailyQuota != null) {
+                    settingsProvider.updateRemainingDailyQuota(planResponse.remainingDailyQuota)
+                }
+
+                val action = planResponse.action
+                val targetNode = action.targetNodeId?.let { id ->
+                    screen.nodes.firstOrNull { it.id == id }
+                }
+                val targetLabel = resolveTargetLabel(screen, targetNode?.id)
+                val answerText = action.text?.trim()?.takeIf { it.isNotEmpty() } ?: action.thought
+                val tooltipLabel = action.thought.trim().ifEmpty {
+                    targetLabel?.let { "Ketuk $it" } ?: "Panduan Layar"
+                }.take(52)
+
+                val guidance = GuidanceHighlight(
+                    targetNodeId = targetNode?.id,
+                    bounds = targetNode?.bounds.orEmpty(),
+                    label = tooltipLabel,
+                    answer = answerText,
+                    packageName = screen.packageName,
+                )
+                lastSummary = answerText
+
+                persistence.insertActionStep(
+                    ActionStepEntity(
+                        taskRunId = taskRunId,
+                        stepNumber = stepNumber,
+                        packageName = screen.packageName,
+                        screenHash = screen.screenHash,
+                        thought = tooltipLabel,
+                        actionType = action.action,
+                        targetNodeId = targetNode?.id,
+                        targetLabel = targetLabel,
+                        inputText = answerText,
+                        safetyStatus = "COPILOT_GUIDE",
+                        succeeded = true,
+                        durationMs = (clock() - stepStartMs).coerceAtLeast(0L),
+                        createdAt = clock(),
+                    ),
+                )
+                currentTaskRun = currentTaskRun.copy(stepCount = stepNumber, summary = answerText)
+                persistence.updateTaskRun(currentTaskRun)
+
+                val signal = CompletableDeferred<Boolean>()
+                copilotNextSignal = signal
+                _uiState.update {
+                    it.copy(
+                        status = AgentState.GUIDING,
+                        phase = AgentPhase.GUIDING,
+                        currentStep = stepNumber,
+                        lastThought = tooltipLabel,
+                        lastActionSummary = answerText,
+                        activeGuidance = guidance,
+                        remainingDailyQuota = planResponse.remainingDailyQuota ?: it.remainingDailyQuota,
+                    )
+                }
+
+                val shouldRescan = try {
+                    signal.await()
+                } finally {
+                    if (copilotNextSignal === signal) {
+                        copilotNextSignal = null
+                    }
+                }
+
+                if (!shouldRescan) {
+                    persistence.updateTaskRun(
+                        currentTaskRun.copy(
+                            status = TaskStatus.DONE,
+                            summary = lastSummary,
+                            stepCount = stepNumber,
+                            finishedAt = clock(),
+                        ),
+                    )
+                    _uiState.update {
+                        it.copy(
+                            status = AgentState.COMPLETED,
+                            phase = AgentPhase.COMPLETED,
+                            finalSummary = lastSummary,
+                            activeGuidance = null,
+                        )
+                    }
+                    return
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            handleCancellation(currentTaskRun)
+            throw cancelled
+        } catch (unexpected: Throwable) {
+            finishTaskWithFailure(
+                taskRun = currentTaskRun,
+                stepCount = currentTaskRun.stepCount,
+                errorMessage = unexpected.message ?: unexpected.javaClass.simpleName,
+            )
+        }
+    }
+
+    private suspend fun handleScreenSafetyBlock(
+        screen: CompressedScreen,
+        screenVerdict: SafetyVerdict.Block,
+        currentTaskRun: TaskRunEntity,
+        taskRunId: Long,
+        currentStep: Int,
+        maxSteps: Int,
+        stepStartMs: Long,
+    ) {
+        val isBlocklistHit = screenVerdict.blockedPackage != null
+        val finalTaskStatus = if (isBlocklistHit) TaskStatus.BLOCKED_BY_SAFETY else TaskStatus.FAILED
+        val finalAgentState = if (isBlocklistHit) AgentState.BLOCKED_BY_SAFETY else AgentState.FAILED
+
+        if (currentStep <= maxSteps) {
+            val safetyLabel = if (isBlocklistHit) "BLOCKED_APP" else "BLOCKED_STUCK"
+            persistence.insertActionStep(
+                ActionStepEntity(
+                    taskRunId = taskRunId,
+                    stepNumber = currentStep,
+                    packageName = screen.packageName,
+                    screenHash = screen.screenHash,
+                    thought = screenVerdict.reason,
+                    actionType = AgentActionType.FAIL,
+                    safetyStatus = safetyLabel,
+                    succeeded = false,
+                    errorMessage = screenVerdict.reason,
+                    durationMs = (clock() - stepStartMs).coerceAtLeast(0L),
+                    createdAt = clock(),
+                ),
+            )
+        }
+
+        val recordedStepCount = if (currentStep <= maxSteps) currentStep else maxSteps
+        persistence.updateTaskRun(
+            currentTaskRun.copy(
+                status = finalTaskStatus,
+                errorMessage = screenVerdict.reason,
+                stepCount = recordedStepCount,
+                finishedAt = clock(),
+            ),
+        )
+        _uiState.update {
+            it.copy(
+                status = finalAgentState,
+                phase = if (isBlocklistHit) AgentPhase.SAFETY_PAUSE else AgentPhase.FAILED,
+                currentStep = recordedStepCount,
+                lastThought = screenVerdict.reason,
+                lastActionSummary = if (isBlocklistHit) "Diblokir SafetyGuard" else "Dihentikan SafetyGuard",
+                errorMessage = screenVerdict.reason,
+                pendingConfirmation = null,
+                activeGuidance = null,
+            )
+        }
+    }
+
+    private suspend fun handleConfirmationDenied(
+        action: AgentAction,
+        screen: CompressedScreen,
+        targetLabel: String?,
+        currentTaskRun: TaskRunEntity,
+        taskRunId: Long,
+        currentStep: Int,
+        stepStartMs: Long,
+    ) {
+        val cancelReason = "Aksi dibatalkan oleh pengguna pada dialog konfirmasi."
+        val durationMs = (clock() - stepStartMs).coerceAtLeast(0L)
+        persistence.insertActionStep(
+            ActionStepEntity(
+                taskRunId = taskRunId,
+                stepNumber = currentStep,
+                packageName = screen.packageName,
+                screenHash = screen.screenHash,
+                thought = action.thought,
+                actionType = action.action,
+                targetNodeId = action.targetNodeId,
+                targetLabel = targetLabel,
+                inputText = action.text,
+                requiresConfirmation = true,
+                safetyStatus = "DENIED_BY_USER",
+                succeeded = false,
+                errorMessage = cancelReason,
+                durationMs = durationMs,
+                createdAt = clock(),
+            ),
+        )
+        persistence.updateTaskRun(
+            currentTaskRun.copy(
+                status = TaskStatus.CANCELLED,
+                errorMessage = cancelReason,
+                stepCount = currentStep,
+                finishedAt = clock(),
+            ),
+        )
+        _uiState.update {
+            it.copy(
+                status = AgentState.CANCELLED,
+                phase = AgentPhase.IDLE,
+                currentStep = currentStep,
+                errorMessage = cancelReason,
+                pendingConfirmation = null,
+                activeGuidance = null,
+            )
+        }
+    }
+
+    private suspend fun handleCancellation(currentTaskRun: TaskRunEntity) {
+        withContext(NonCancellable) {
+            pendingConfirmationDeferred?.cancel()
+            pendingConfirmationDeferred = null
+            copilotNextSignal?.cancel()
+            copilotNextSignal = null
+            isPaused.value = false
+
+            val cancelMsg = "Tugas dihentikan oleh pengguna."
+            persistence.updateTaskRun(
+                currentTaskRun.copy(
+                    status = TaskStatus.CANCELLED,
+                    errorMessage = cancelMsg,
+                    stepCount = currentTaskRun.stepCount,
+                    finishedAt = clock(),
+                ),
+            )
+            _uiState.update {
+                it.copy(
+                    status = AgentState.CANCELLED,
+                    phase = AgentPhase.IDLE,
+                    pendingConfirmation = null,
+                    activeGuidance = null,
+                    errorMessage = cancelMsg,
+                )
+            }
+        }
+    }
+
+    private fun updatePhase(phase: AgentPhase) {
+        _uiState.update { state ->
+            if (state.status == AgentState.RUNNING || state.status == AgentState.GUIDING) {
+                state.copy(phase = phase)
+            } else {
+                state
+            }
         }
     }
 
@@ -656,6 +1187,7 @@ class AgentOrchestrator(
         _uiState.update {
             it.copy(
                 status = AgentState.WAITING_CONFIRMATION,
+                phase = AgentPhase.SAFETY_PAUSE,
                 pendingConfirmation = PendingConfirmation(
                     action = action,
                     reason = reason,
@@ -671,6 +1203,7 @@ class AgentOrchestrator(
             _uiState.update {
                 it.copy(
                     status = if (approved) AgentState.RUNNING else it.status,
+                    phase = if (approved) AgentPhase.OBSERVING else it.phase,
                     pendingConfirmation = null,
                 )
             }
@@ -698,9 +1231,11 @@ class AgentOrchestrator(
         _uiState.update {
             it.copy(
                 status = AgentState.FAILED,
+                phase = AgentPhase.FAILED,
                 currentStep = stepCount,
                 errorMessage = errorMessage,
                 pendingConfirmation = null,
+                activeGuidance = null,
             )
         }
     }

@@ -72,6 +72,36 @@ interface AgentPlanner {
         currentStep: Int,
         maxSteps: Int,
     ): LlmPlanResponse
+
+    suspend fun planNextActionWithContext(
+        config: LlmProviderConfig,
+        goal: String,
+        screen: CompressedScreen,
+        history: List<StepHistoryItem>,
+        currentStep: Int,
+        maxSteps: Int,
+        failureContext: String? = null,
+    ): LlmPlanResponse = planNextAction(
+        config = config,
+        goal = goal,
+        screen = screen,
+        history = history,
+        currentStep = currentStep,
+        maxSteps = maxSteps,
+    )
+
+    suspend fun planGuidance(
+        config: LlmProviderConfig,
+        question: String,
+        screen: CompressedScreen,
+    ): LlmPlanResponse = planNextAction(
+        config = config,
+        goal = "[CO-PILOT GUIDE] $question",
+        screen = screen,
+        history = emptyList(),
+        currentStep = 1,
+        maxSteps = 1,
+    )
 }
 
 /**
@@ -97,11 +127,29 @@ class LlmClient(
         history: List<StepHistoryItem>,
         currentStep: Int,
         maxSteps: Int,
+    ): LlmPlanResponse = planNextActionWithContext(
+        config = config,
+        goal = goal,
+        screen = screen,
+        history = history,
+        currentStep = currentStep,
+        maxSteps = maxSteps,
+        failureContext = null,
+    )
+
+    override suspend fun planNextActionWithContext(
+        config: LlmProviderConfig,
+        goal: String,
+        screen: CompressedScreen,
+        history: List<StepHistoryItem>,
+        currentStep: Int,
+        maxSteps: Int,
+        failureContext: String?,
     ): LlmPlanResponse = withContext(Dispatchers.IO) {
         when (config.mode) {
             LlmMode.MANAGED_PROXY -> planViaManagedProxy(
                 config = config,
-                goal = goal,
+                goal = if (failureContext.isNullOrBlank()) goal else "$goal\n\n[$failureContext]",
                 screen = screen,
                 history = history,
                 currentStep = currentStep,
@@ -109,19 +157,59 @@ class LlmClient(
             )
             LlmMode.BYOK_GEMINI -> planViaGemini(
                 config = config,
-                goal = goal,
-                screen = screen,
-                history = history,
-                currentStep = currentStep,
-                maxSteps = maxSteps,
+                systemPrompt = PromptBuilder.SYSTEM_PROMPT,
+                userPrompt = PromptBuilder.buildUserPrompt(
+                    goal = goal,
+                    screen = screen,
+                    history = history,
+                    currentStep = currentStep,
+                    maxSteps = maxSteps,
+                    failureContext = failureContext,
+                ),
             )
             LlmMode.BYOK_OPENAI_COMPATIBLE -> planViaOpenAiCompatible(
                 config = config,
-                goal = goal,
-                screen = screen,
-                history = history,
-                currentStep = currentStep,
-                maxSteps = maxSteps,
+                systemPrompt = PromptBuilder.SYSTEM_PROMPT,
+                userPrompt = PromptBuilder.buildUserPrompt(
+                    goal = goal,
+                    screen = screen,
+                    history = history,
+                    currentStep = currentStep,
+                    maxSteps = maxSteps,
+                    failureContext = failureContext,
+                ),
+            )
+        }
+    }
+
+    override suspend fun planGuidance(
+        config: LlmProviderConfig,
+        question: String,
+        screen: CompressedScreen,
+    ): LlmPlanResponse = withContext(Dispatchers.IO) {
+        when (config.mode) {
+            LlmMode.MANAGED_PROXY -> {
+                val guideGoal = "[CO-PILOT GUIDE MODE - DO NOT AUTO-ACT] " +
+                    "Answer the user's question concisely in 'text', put a short AR tooltip label in 'thought', " +
+                    "and set 'targetNodeId' to the UI node to highlight (or null if none). Question: ${question.trim()}"
+                planViaManagedProxy(
+                    config = config,
+                    goal = guideGoal.take(1_800),
+                    screen = screen,
+                    history = emptyList(),
+                    currentStep = 1,
+                    maxSteps = 1,
+                )
+            }
+            LlmMode.BYOK_GEMINI -> planViaGemini(
+                config = config,
+                systemPrompt = PromptBuilder.COPILOT_SYSTEM_PROMPT,
+                userPrompt = PromptBuilder.buildCopilotUserPrompt(question, screen),
+            )
+            LlmMode.BYOK_OPENAI_COMPATIBLE -> planViaOpenAiCompatible(
+                config = config,
+                systemPrompt = PromptBuilder.COPILOT_SYSTEM_PROMPT,
+                userPrompt = PromptBuilder.buildCopilotUserPrompt(question, screen),
             )
         }
     }
@@ -191,11 +279,8 @@ class LlmClient(
 
     private suspend fun planViaGemini(
         config: LlmProviderConfig,
-        goal: String,
-        screen: CompressedScreen,
-        history: List<StepHistoryItem>,
-        currentStep: Int,
-        maxSteps: Int,
+        systemPrompt: String,
+        userPrompt: String,
     ): LlmPlanResponse {
         val apiKey = config.apiKey.trim()
         if (apiKey.isBlank()) {
@@ -203,13 +288,6 @@ class LlmClient(
         }
         val model = config.modelName.trim().ifBlank { LlmProviderConfig.DEFAULT_GEMINI_MODEL }
         val encodedModel = URLEncoder.encode(model, StandardCharsets.UTF_8.name())
-        val userPrompt = PromptBuilder.buildUserPrompt(
-            goal = goal,
-            screen = screen,
-            history = history,
-            currentStep = currentStep,
-            maxSteps = maxSteps,
-        )
 
         val requestPayload = buildJsonObject {
             put(
@@ -218,7 +296,7 @@ class LlmClient(
                     put(
                         "parts",
                         buildJsonArray {
-                            add(buildJsonObject { put("text", PromptBuilder.SYSTEM_PROMPT) })
+                            add(buildJsonObject { put("text", systemPrompt) })
                         },
                     )
                 },
@@ -274,28 +352,21 @@ class LlmClient(
 
     private suspend fun planViaOpenAiCompatible(
         config: LlmProviderConfig,
-        goal: String,
-        screen: CompressedScreen,
-        history: List<StepHistoryItem>,
-        currentStep: Int,
-        maxSteps: Int,
+        systemPrompt: String,
+        userPrompt: String,
     ): LlmPlanResponse {
-        val apiKey = config.apiKey.trim()
-        if (apiKey.isBlank()) {
-            throw LlmClientException.ConfigurationException("API Key provider OpenAI-Compatible belum diisi.")
-        }
         val baseUrl = config.baseUrl.trim().trimEnd('/')
         if (!isValidHttpUrl(baseUrl)) {
             throw LlmClientException.ConfigurationException("Base URL harus diawali http:// atau https://.")
         }
-        val model = config.modelName.trim().ifBlank { LlmProviderConfig.DEFAULT_OPENAI_MODEL }
-        val userPrompt = PromptBuilder.buildUserPrompt(
-            goal = goal,
-            screen = screen,
-            history = history,
-            currentStep = currentStep,
-            maxSteps = maxSteps,
-        )
+        val apiKey = config.apiKey.trim()
+        val isLocalEndpoint = LlmProviderConfig.isLocalEmulatorEndpoint(baseUrl)
+        if (apiKey.isBlank() && !isLocalEndpoint) {
+            throw LlmClientException.ConfigurationException("API Key provider OpenAI-Compatible belum diisi.")
+        }
+        val model = config.modelName.trim().ifBlank {
+            if (isLocalEndpoint) LlmProviderConfig.EMULATOR_OLLAMA_MODEL else LlmProviderConfig.DEFAULT_OPENAI_MODEL
+        }
 
         var includeResponseFormat = true
         var useMaxCompletionTokens = false
@@ -303,6 +374,7 @@ class LlmClient(
             baseUrl = baseUrl,
             apiKey = apiKey,
             model = model,
+            systemPrompt = systemPrompt,
             userPrompt = userPrompt,
             includeResponseFormat = includeResponseFormat,
             useMaxCompletionTokens = useMaxCompletionTokens,
@@ -324,6 +396,7 @@ class LlmClient(
                 baseUrl = baseUrl,
                 apiKey = apiKey,
                 model = model,
+                systemPrompt = systemPrompt,
                 userPrompt = userPrompt,
                 includeResponseFormat = includeResponseFormat,
                 useMaxCompletionTokens = useMaxCompletionTokens,
@@ -350,6 +423,7 @@ class LlmClient(
         baseUrl: String,
         apiKey: String,
         model: String,
+        systemPrompt: String,
         userPrompt: String,
         includeResponseFormat: Boolean,
         useMaxCompletionTokens: Boolean = false,
@@ -376,7 +450,7 @@ class LlmClient(
                     add(
                         buildJsonObject {
                             put("role", "system")
-                            put("content", PromptBuilder.SYSTEM_PROMPT)
+                            put("content", systemPrompt)
                         },
                     )
                     add(
@@ -389,13 +463,14 @@ class LlmClient(
             )
         }
 
-        val request = Request.Builder()
+        val requestBuilder = Request.Builder()
             .url("$baseUrl/chat/completions")
-            .header("Authorization", "Bearer $apiKey")
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-            .build()
+        if (apiKey.isNotBlank()) {
+            requestBuilder.header("Authorization", "Bearer $apiKey")
+        }
 
-        return executeHttpWithRetry(request)
+        return executeHttpWithRetry(requestBuilder.build())
     }
 
     private fun testManagedProxy(config: LlmProviderConfig): ConnectionTestResult {
@@ -460,27 +535,36 @@ class LlmClient(
     }
 
     private fun testOpenAiCompatible(config: LlmProviderConfig): ConnectionTestResult {
-        val apiKey = config.apiKey.trim()
-        if (apiKey.isBlank()) {
-            return ConnectionTestResult.Failure("API Key provider belum diisi")
-        }
         val baseUrl = config.baseUrl.trim().trimEnd('/')
         if (!isValidHttpUrl(baseUrl)) {
             return ConnectionTestResult.Failure("Base URL harus diawali http:// atau https://")
         }
+        val apiKey = config.apiKey.trim()
+        val isLocalEndpoint = LlmProviderConfig.isLocalEmulatorEndpoint(baseUrl)
+        if (apiKey.isBlank() && !isLocalEndpoint) {
+            return ConnectionTestResult.Failure("API Key provider belum diisi")
+        }
 
-        val request = Request.Builder()
+        val requestBuilder = Request.Builder()
             .url("$baseUrl/models")
-            .header("Authorization", "Bearer $apiKey")
             .get()
-            .build()
+        if (apiKey.isNotBlank()) {
+            requestBuilder.header("Authorization", "Bearer $apiKey")
+        }
 
-        return executePing(request) { code, latencyMs, _, _ ->
+        return executePing(requestBuilder.build()) { code, latencyMs, _, _ ->
             when {
                 code in 200..299 -> {
-                    val model = config.modelName.trim().ifBlank { LlmProviderConfig.DEFAULT_OPENAI_MODEL }
+                    val model = config.modelName.trim().ifBlank {
+                        if (isLocalEndpoint) LlmProviderConfig.EMULATOR_OLLAMA_MODEL else LlmProviderConfig.DEFAULT_OPENAI_MODEL
+                    }
+                    val label = if (isLocalEndpoint) {
+                        "Endpoint Lokal Emulator terhubung ($model)"
+                    } else {
+                        "Endpoint OpenAI-Compatible terhubung ($model)"
+                    }
                     ConnectionTestResult.Success(
-                        message = "Endpoint OpenAI-Compatible terhubung ($model)",
+                        message = label,
                         latencyMs = latencyMs,
                     )
                 }

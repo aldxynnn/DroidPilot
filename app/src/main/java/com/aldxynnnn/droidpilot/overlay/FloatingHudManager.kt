@@ -26,12 +26,18 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.aldxynnnn.droidpilot.core.agent.AgentRunUiState
 import com.aldxynnnn.droidpilot.core.agent.PendingConfirmation
+import com.aldxynnnn.droidpilot.core.model.AgentPhase
+import com.aldxynnnn.droidpilot.core.model.AgentRunMode
 import com.aldxynnnn.droidpilot.core.model.AgentState
 import kotlin.math.roundToInt
 
 /**
- * Mengelola overlay Floating Live HUD bergaya Dynamic Island menggunakan [WindowManager] (`TYPE_APPLICATION_OVERLAY`).
- * Menampilkan dark glass capsule pill selama agen aktif dan kartu konfirmasi saat `WAITING_CONFIRMATION`.
+ * Mengelola **Floating Dynamic Pill HUD** menggunakan [WindowManager] (`TYPE_APPLICATION_OVERLAY`).
+ *
+ * Desain *color-disciplined* (palet netral modern + satu warna aksen tegas `#38BDF8`):
+ * - Menampilkan fase real-time: `Observing`, `Fast Local`, `AI Planning`, `Guiding`, `Recovering`, `Safety Pause`
+ * - Menampilkan kartu panduan Co-Pilot saat `AgentState.GUIDING` (dengan tombol Pindai Ulang & Selesai)
+ * - Menampilkan kartu Safety Gate saat `AgentState.WAITING_CONFIRMATION`.
  */
 class FloatingHudManager(
     context: Context,
@@ -39,6 +45,8 @@ class FloatingHudManager(
     private val onStop: () -> Unit,
     private val onConfirm: () -> Unit,
     private val onDeny: () -> Unit,
+    private val onCopilotRescan: () -> Unit = {},
+    private val onCopilotDone: () -> Unit = onStop,
 ) {
     private val appContext = context.applicationContext
     private val windowManager = appContext.getSystemService(WindowManager::class.java)
@@ -52,11 +60,19 @@ class FloatingHudManager(
     private lateinit var pulseOrbContainer: FrameLayout
     private lateinit var pulseHaloView: View
     private lateinit var pulseDotView: View
+    private lateinit var phaseBadgeText: TextView
     private lateinit var stepBadgeText: TextView
     private lateinit var statusText: TextView
     private lateinit var pauseResumeButton: Button
     private lateinit var stopButton: Button
     private var pulseAnimator: ObjectAnimator? = null
+
+    private lateinit var guidanceCard: LinearLayout
+    private lateinit var guidanceHeaderText: TextView
+    private lateinit var guidanceAnswerText: TextView
+    private lateinit var guidanceTargetHintText: TextView
+    private lateinit var guidanceRescanButton: Button
+    private lateinit var guidanceDoneButton: Button
 
     private lateinit var confirmationCard: LinearLayout
     private lateinit var confirmationBadgeText: TextView
@@ -69,6 +85,7 @@ class FloatingHudManager(
     fun render(state: AgentRunUiState) {
         runOnMain {
             val shouldShow = state.status == AgentState.RUNNING ||
+                state.status == AgentState.GUIDING ||
                 state.status == AgentState.PAUSED ||
                 state.status == AgentState.WAITING_CONFIRMATION
 
@@ -81,6 +98,7 @@ class FloatingHudManager(
             if (!isAttached) return@runOnMain
 
             bindPill(state)
+            bindGuidanceCard(state)
             bindConfirmation(state)
             updateLayoutSafely()
         }
@@ -113,7 +131,7 @@ class FloatingHudManager(
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             x = 0
-            y = dp(36)
+            y = dp(32)
         }
 
         val added = runCatching {
@@ -152,54 +170,168 @@ class FloatingHudManager(
     }
 
     private fun bindPill(state: AgentRunUiState) {
-        stepBadgeText.text = if (state.currentStep <= 0) {
-            "INIT"
-        } else {
-            "${state.currentStep}/${state.maxSteps}"
+        val phase = resolveDisplayPhase(state)
+        val phaseStyle = resolvePhaseVisual(phase)
+
+        phaseBadgeText.text = phase.hudLabel
+        phaseBadgeText.setTextColor(phaseStyle.textColor)
+        phaseBadgeText.background = roundedRect(
+            fillColor = phaseStyle.chipBgColor,
+            strokeColor = phaseStyle.chipBorderColor,
+            strokeWidthPx = dp(1),
+            radiusPx = dp(999).toFloat(),
+        )
+
+        stepBadgeText.text = when {
+            state.runMode == AgentRunMode.COPILOT_GUIDE -> "AR"
+            state.currentStep <= 0 -> "0/${state.maxSteps}"
+            else -> "${state.currentStep}/${state.maxSteps}"
         }
 
         statusText.text = when (state.status) {
             AgentState.PAUSED -> "Dijeda"
-            AgentState.WAITING_CONFIRMATION -> "Butuh Konfirmasi"
+            AgentState.WAITING_CONFIRMATION -> "Menunggu persetujuan"
+            AgentState.GUIDING -> state.activeGuidance?.label
+                ?.takeIf { it.isNotBlank() }
+                ?: "Sorotan AR aktif"
             else -> state.lastActionSummary
                 .ifBlank { state.lastThought }
-                .ifBlank { "Mengamati layar..." }
+                .ifBlank { "Membaca UI tree..." }
         }
 
-        val dotColor = when (state.status) {
-            AgentState.RUNNING -> COLOR_STATUS_ACTIVE
-            else -> COLOR_WARNING_BORDER
-        }
-        pulseDotView.background = circleDrawable(dotColor)
-        pulseHaloView.background = circleDrawable(dotColor)
+        pulseDotView.background = circleDrawable(phaseStyle.dotColor)
+        pulseHaloView.background = circleDrawable(phaseStyle.dotColor)
 
-        if (state.status == AgentState.RUNNING) {
+        val shouldPulse = state.status == AgentState.RUNNING || state.status == AgentState.GUIDING
+        if (shouldPulse) {
             startPulseAnimation()
         } else {
             stopPulseAnimation()
         }
 
-        if (state.status == AgentState.WAITING_CONFIRMATION) {
-            pauseResumeButton.visibility = View.GONE
-        } else {
-            pauseResumeButton.visibility = View.VISIBLE
-            pauseResumeButton.text = if (state.status == AgentState.PAUSED) "Lanjut" else "Jeda"
+        when (state.status) {
+            AgentState.WAITING_CONFIRMATION -> {
+                pauseResumeButton.visibility = View.GONE
+                stopButton.text = "STOP"
+            }
+            AgentState.GUIDING -> {
+                pauseResumeButton.visibility = View.GONE
+                stopButton.text = "Tutup"
+            }
+            else -> {
+                pauseResumeButton.visibility = View.VISIBLE
+                pauseResumeButton.text = if (state.status == AgentState.PAUSED) "Lanjut" else "Jeda"
+                stopButton.text = "STOP"
+            }
         }
+    }
+
+    private fun bindGuidanceCard(state: AgentRunUiState) {
+        val guidance = state.activeGuidance
+        if (state.status != AgentState.GUIDING || guidance == null) {
+            guidanceCard.visibility = View.GONE
+            return
+        }
+
+        val wasHidden = guidanceCard.visibility != View.VISIBLE
+        guidanceCard.visibility = View.VISIBLE
+        if (wasHidden) {
+            guidanceCard.alpha = 0f
+            guidanceCard.translationY = -dp(6).toFloat()
+            guidanceCard.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(180L)
+                .start()
+        }
+
+        guidanceHeaderText.text = if (guidance.hasValidBounds) {
+            "CO-PILOT GUIDE • AR FOCUS AKTIF"
+        } else {
+            "CO-PILOT GUIDE • RINGKASAN LAYAR"
+        }
+        guidanceAnswerText.text = guidance.answer
+
+        if (guidance.hasValidBounds) {
+            guidanceTargetHintText.visibility = View.VISIBLE
+            guidanceTargetHintText.text = "Sorotan AR: ${guidance.label} — sentuh langsung elemen di layar"
+        } else {
+            guidanceTargetHintText.visibility = View.GONE
+        }
+    }
+
+    private fun resolveDisplayPhase(state: AgentRunUiState): AgentPhase {
+        return when (state.status) {
+            AgentState.WAITING_CONFIRMATION -> AgentPhase.SAFETY_PAUSE
+            AgentState.PAUSED -> AgentPhase.PAUSED
+            AgentState.GUIDING -> AgentPhase.GUIDING
+            else -> if (state.phase == AgentPhase.IDLE) AgentPhase.OBSERVING else state.phase
+        }
+    }
+
+    private data class PhaseVisual(
+        val dotColor: Int,
+        val textColor: Int,
+        val chipBgColor: Int,
+        val chipBorderColor: Int,
+    )
+
+    private fun resolvePhaseVisual(phase: AgentPhase): PhaseVisual = when (phase) {
+        AgentPhase.OBSERVING -> PhaseVisual(
+            dotColor = COLOR_TEXT_SECONDARY,
+            textColor = COLOR_TEXT_PRIMARY,
+            chipBgColor = COLOR_SURFACE_ELEVATED,
+            chipBorderColor = COLOR_BORDER_SUBTLE,
+        )
+        AgentPhase.FAST_LOCAL -> PhaseVisual(
+            dotColor = COLOR_SEMANTIC_FAST,
+            textColor = COLOR_SEMANTIC_FAST_TEXT,
+            chipBgColor = COLOR_SEMANTIC_FAST_BG,
+            chipBorderColor = COLOR_SEMANTIC_FAST_BORDER,
+        )
+        AgentPhase.AI_PLANNING,
+        AgentPhase.GUIDING,
+        -> PhaseVisual(
+            dotColor = COLOR_ACCENT,
+            textColor = COLOR_ACCENT_TEXT,
+            chipBgColor = COLOR_ACCENT_BG,
+            chipBorderColor = COLOR_ACCENT_BORDER,
+        )
+        AgentPhase.RECOVERING -> PhaseVisual(
+            dotColor = COLOR_SEMANTIC_WARN,
+            textColor = COLOR_SEMANTIC_WARN_TEXT,
+            chipBgColor = COLOR_SEMANTIC_WARN_BG,
+            chipBorderColor = COLOR_SEMANTIC_WARN_BORDER,
+        )
+        AgentPhase.SAFETY_PAUSE,
+        AgentPhase.PAUSED,
+        -> PhaseVisual(
+            dotColor = COLOR_SEMANTIC_WARN,
+            textColor = COLOR_SEMANTIC_WARN_TEXT,
+            chipBgColor = COLOR_SEMANTIC_WARN_BG,
+            chipBorderColor = COLOR_SEMANTIC_WARN_BORDER,
+        )
+        else -> PhaseVisual(
+            dotColor = COLOR_ACCENT,
+            textColor = COLOR_TEXT_PRIMARY,
+            chipBgColor = COLOR_SURFACE_ELEVATED,
+            chipBorderColor = COLOR_BORDER_SUBTLE,
+        )
     }
 
     private fun startPulseAnimation() {
         if (pulseAnimator?.isRunning == true) return
         pulseAnimator?.cancel()
-        pulseHaloView.alpha = 0.6f
+        pulseHaloView.alpha = 0.55f
         pulseHaloView.scaleX = 1f
         pulseHaloView.scaleY = 1f
         pulseAnimator = ObjectAnimator.ofPropertyValuesHolder(
             pulseHaloView,
             PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.85f),
             PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.85f),
-            PropertyValuesHolder.ofFloat(View.ALPHA, 0.6f, 0f),
+            PropertyValuesHolder.ofFloat(View.ALPHA, 0.55f, 0f),
         ).apply {
-            duration = 1_050L
+            duration = 1_100L
             repeatMode = ValueAnimator.RESTART
             repeatCount = ValueAnimator.INFINITE
             start()
@@ -209,9 +341,9 @@ class FloatingHudManager(
     private fun stopPulseAnimation() {
         pulseAnimator?.cancel()
         pulseAnimator = null
-        pulseHaloView.scaleX = 1.35f
-        pulseHaloView.scaleY = 1.35f
-        pulseHaloView.alpha = 0.25f
+        pulseHaloView.scaleX = 1.3f
+        pulseHaloView.scaleY = 1.3f
+        pulseHaloView.alpha = 0.22f
     }
 
     private fun bindConfirmation(state: AgentRunUiState) {
@@ -234,9 +366,9 @@ class FloatingHudManager(
         }
         confirmationBadgeText.text = if (pending.isFromSafetyGate) {
             val kw = pending.matchedKeyword?.uppercase()?.let { " • $it" }.orEmpty()
-            "SAFETY GATE$kw"
+            "SAFETY PAUSE$kw"
         } else {
-            "KONFIRMASI AGEN"
+            "SAFETY PAUSE • KONFIRMASI"
         }
         confirmationTitleText.text = if (pending.isFromSafetyGate) {
             "Aksi Sensitif Terdeteksi"
@@ -267,11 +399,11 @@ class FloatingHudManager(
             gravity = Gravity.CENTER_VERTICAL
             background = roundedRect(
                 fillColor = COLOR_PILL_BG,
-                strokeColor = COLOR_PILL_BORDER,
+                strokeColor = COLOR_BORDER_SUBTLE,
                 strokeWidthPx = dp(1),
                 radiusPx = dp(999).toFloat(),
             )
-            setPadding(dp(12), dp(8), dp(10), dp(8))
+            setPadding(dp(10), dp(7), dp(8), dp(7))
             elevation = dp(12).toFloat()
         }
 
@@ -280,46 +412,55 @@ class FloatingHudManager(
             clipToPadding = false
         }
         pulseHaloView = View(appContext).apply {
-            background = circleDrawable(COLOR_STATUS_ACTIVE)
-            alpha = 0.55f
+            background = circleDrawable(COLOR_ACCENT)
+            alpha = 0.5f
         }
         pulseDotView = View(appContext).apply {
-            background = circleDrawable(COLOR_STATUS_ACTIVE)
+            background = circleDrawable(COLOR_ACCENT)
         }
         pulseOrbContainer.addView(
             pulseHaloView,
-            FrameLayout.LayoutParams(dp(9), dp(9), Gravity.CENTER),
+            FrameLayout.LayoutParams(dp(8), dp(8), Gravity.CENTER),
         )
         pulseOrbContainer.addView(
             pulseDotView,
-            FrameLayout.LayoutParams(dp(9), dp(9), Gravity.CENTER),
+            FrameLayout.LayoutParams(dp(8), dp(8), Gravity.CENTER),
         )
 
-        stepBadgeText = TextView(appContext).apply {
-            setTextColor(COLOR_CYAN_TEXT)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        phaseBadgeText = TextView(appContext).apply {
+            setTextColor(COLOR_ACCENT_TEXT)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             typeface = Typeface.DEFAULT_BOLD
+            isSingleLine = true
             background = roundedRect(
-                fillColor = COLOR_STEP_BADGE_BG,
-                strokeColor = COLOR_STEP_BADGE_BORDER,
+                fillColor = COLOR_ACCENT_BG,
+                strokeColor = COLOR_ACCENT_BORDER,
                 strokeWidthPx = dp(1),
                 radiusPx = dp(999).toFloat(),
             )
             setPadding(dp(8), dp(3), dp(8), dp(3))
         }
 
+        stepBadgeText = TextView(appContext).apply {
+            setTextColor(COLOR_TEXT_SECONDARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            typeface = Typeface.MONOSPACE
+            isSingleLine = true
+            setPadding(dp(6), 0, dp(2), 0)
+        }
+
         statusText = TextView(appContext).apply {
             setTextColor(COLOR_TEXT_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(dp(8), 0, dp(8), 0)
+            setPadding(dp(6), 0, dp(6), 0)
         }
 
         pauseResumeButton = createPillButton(
             label = "Jeda",
-            bgColor = COLOR_NEUTRAL_BTN,
-            strokeColor = COLOR_NEUTRAL_BTN_BORDER,
+            bgColor = COLOR_SURFACE_ELEVATED,
+            strokeColor = COLOR_BORDER_SUBTLE,
             hapticKind = HapticKind.TAP,
             onClick = onPauseResume,
         )
@@ -334,8 +475,9 @@ class FloatingHudManager(
 
         pillRow.addView(
             pulseOrbContainer,
-            LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(4) },
+            LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(4) },
         )
+        pillRow.addView(phaseBadgeText)
         pillRow.addView(stepBadgeText)
         pillRow.addView(
             statusText,
@@ -346,7 +488,7 @@ class FloatingHudManager(
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { marginEnd = dp(6) },
+            ).apply { marginEnd = dp(5) },
         )
         pillRow.addView(
             stopButton,
@@ -357,33 +499,141 @@ class FloatingHudManager(
         )
 
         attachDragListener(pillRow)
-        val maxPillWidth = (appContext.resources.displayMetrics.widthPixels * 0.92f).roundToInt()
+        val maxPillWidth = (appContext.resources.displayMetrics.widthPixels * 0.94f).roundToInt()
         root.addView(
             pillRow,
             LinearLayout.LayoutParams(maxPillWidth, LinearLayout.LayoutParams.WRAP_CONTENT),
         )
 
-        confirmationCard = LinearLayout(appContext).apply {
+        // Kartu Co-Pilot AR Guidance
+        guidanceCard = buildGuidanceCard()
+        root.addView(
+            guidanceCard,
+            LinearLayout.LayoutParams(
+                (appContext.resources.displayMetrics.widthPixels * 0.90f).roundToInt().coerceAtMost(dp(340)),
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) },
+        )
+
+        // Kartu Konfirmasi Safety Gate
+        confirmationCard = buildConfirmationCard()
+        root.addView(
+            confirmationCard,
+            LinearLayout.LayoutParams(
+                (appContext.resources.displayMetrics.widthPixels * 0.90f).roundToInt().coerceAtMost(dp(340)),
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) },
+        )
+
+        return root
+    }
+
+    private fun buildGuidanceCard(): LinearLayout {
+        val card = LinearLayout(appContext).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
             background = roundedRect(
                 fillColor = COLOR_CARD_BG,
-                strokeColor = COLOR_WARNING_BORDER,
+                strokeColor = COLOR_ACCENT_BORDER,
                 strokeWidthPx = dp(1),
-                radiusPx = dp(20).toFloat(),
+                radiusPx = dp(18).toFloat(),
+            )
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            elevation = dp(14).toFloat()
+        }
+
+        guidanceHeaderText = TextView(appContext).apply {
+            setTextColor(COLOR_ACCENT_TEXT)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.06f
+        }
+
+        guidanceAnswerText = TextView(appContext).apply {
+            setTextColor(COLOR_TEXT_PRIMARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setLineSpacing(dp(2).toFloat(), 1f)
+            setPadding(0, dp(6), 0, dp(6))
+        }
+
+        guidanceTargetHintText = TextView(appContext).apply {
+            setTextColor(COLOR_TEXT_SECONDARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            background = roundedRect(
+                fillColor = COLOR_DEEP_SURFACE,
+                strokeColor = COLOR_BORDER_SUBTLE,
+                strokeWidthPx = dp(1),
+                radiusPx = dp(10).toFloat(),
+            )
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+        }
+
+        val actionRow = LinearLayout(appContext).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, dp(10), 0, 0)
+        }
+
+        guidanceRescanButton = createPillButton(
+            label = "Pindai Ulang",
+            bgColor = COLOR_ACCENT_SOLID_BTN,
+            strokeColor = COLOR_ACCENT_BORDER,
+            hapticKind = HapticKind.TAP,
+            onClick = onCopilotRescan,
+        )
+
+        guidanceDoneButton = createPillButton(
+            label = "Selesai",
+            bgColor = COLOR_SURFACE_ELEVATED,
+            strokeColor = COLOR_BORDER_SUBTLE,
+            hapticKind = HapticKind.CONFIRM,
+            onClick = onCopilotDone,
+        )
+
+        actionRow.addView(
+            guidanceRescanButton,
+            LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginEnd = dp(8) },
+        )
+        actionRow.addView(
+            guidanceDoneButton,
+            LinearLayout.LayoutParams(0, dp(36), 1f),
+        )
+
+        card.addView(guidanceHeaderText)
+        card.addView(guidanceAnswerText)
+        card.addView(
+            guidanceTargetHintText,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        card.addView(actionRow)
+        return card
+    }
+
+    private fun buildConfirmationCard(): LinearLayout {
+        val card = LinearLayout(appContext).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            background = roundedRect(
+                fillColor = COLOR_CARD_BG,
+                strokeColor = COLOR_SEMANTIC_WARN_BORDER,
+                strokeWidthPx = dp(1),
+                radiusPx = dp(18).toFloat(),
             )
             setPadding(dp(16), dp(14), dp(16), dp(14))
             elevation = dp(14).toFloat()
         }
 
         confirmationBadgeText = TextView(appContext).apply {
-            setTextColor(COLOR_WARNING_TEXT)
+            setTextColor(COLOR_SEMANTIC_WARN_TEXT)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
             typeface = Typeface.DEFAULT_BOLD
             letterSpacing = 0.06f
             background = roundedRect(
-                fillColor = COLOR_WARNING_BADGE_BG,
-                strokeColor = COLOR_WARNING_BORDER,
+                fillColor = COLOR_SEMANTIC_WARN_BG,
+                strokeColor = COLOR_SEMANTIC_WARN_BORDER,
                 strokeWidthPx = dp(1),
                 radiusPx = dp(999).toFloat(),
             )
@@ -405,12 +655,12 @@ class FloatingHudManager(
         }
 
         confirmationTargetText = TextView(appContext).apply {
-            setTextColor(COLOR_CYAN_TEXT)
+            setTextColor(COLOR_ACCENT_TEXT)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.MONOSPACE
             background = roundedRect(
-                fillColor = COLOR_TARGET_BOX_BG,
-                strokeColor = COLOR_PILL_BORDER,
+                fillColor = COLOR_DEEP_SURFACE,
+                strokeColor = COLOR_BORDER_SUBTLE,
                 strokeWidthPx = dp(1),
                 radiusPx = dp(10).toFloat(),
             )
@@ -425,8 +675,8 @@ class FloatingHudManager(
 
         confirmCancelButton = createPillButton(
             label = "Batalkan",
-            bgColor = COLOR_NEUTRAL_BTN,
-            strokeColor = COLOR_NEUTRAL_BTN_BORDER,
+            bgColor = COLOR_SURFACE_ELEVATED,
+            strokeColor = COLOR_BORDER_SUBTLE,
             hapticKind = HapticKind.TAP,
             onClick = onDeny,
         )
@@ -441,48 +691,31 @@ class FloatingHudManager(
 
         buttonRow.addView(
             confirmCancelButton,
-            LinearLayout.LayoutParams(
-                0,
-                dp(40),
-                1f,
-            ).apply { marginEnd = dp(8) },
+            LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(8) },
         )
         buttonRow.addView(
             confirmContinueButton,
-            LinearLayout.LayoutParams(
-                0,
-                dp(40),
-                1f,
-            ),
+            LinearLayout.LayoutParams(0, dp(40), 1f),
         )
 
-        confirmationCard.addView(
+        card.addView(
             confirmationBadgeText,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ),
         )
-        confirmationCard.addView(confirmationTitleText)
-        confirmationCard.addView(confirmationMessageText)
-        confirmationCard.addView(
+        card.addView(confirmationTitleText)
+        card.addView(confirmationMessageText)
+        card.addView(
             confirmationTargetText,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ),
         )
-        confirmationCard.addView(buttonRow)
-
-        root.addView(
-            confirmationCard,
-            LinearLayout.LayoutParams(
-                dp(320),
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(10) },
-        )
-
-        return root
+        card.addView(buttonRow)
+        return card
     }
 
     private enum class HapticKind {
@@ -506,7 +739,7 @@ class FloatingHudManager(
             gravity = Gravity.CENTER
             includeFontPadding = false
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             typeface = Typeface.DEFAULT_BOLD
             minWidth = 0
             minimumWidth = 0
@@ -601,24 +834,37 @@ class FloatingHudManager(
     }
 
     companion object {
-        private val COLOR_PILL_BG = Color.parseColor("#EB0B0F19")
-        private val COLOR_PILL_BORDER = Color.parseColor("#3338BDF8")
-        private val COLOR_STATUS_ACTIVE = Color.parseColor("#10B981")
-        private val COLOR_STEP_BADGE_BG = Color.parseColor("#1E293B")
-        private val COLOR_STEP_BADGE_BORDER = Color.parseColor("#4D38BDF8")
-        private val COLOR_CYAN_TEXT = Color.parseColor("#38BDF8")
-        private val COLOR_TEXT_PRIMARY = Color.parseColor("#F1F5F9")
-        private val COLOR_TEXT_SECONDARY = Color.parseColor("#CBD5E1")
-        private val COLOR_NEUTRAL_BTN = Color.parseColor("#1E293B")
-        private val COLOR_NEUTRAL_BTN_BORDER = Color.parseColor("#334155")
-        private val COLOR_DANGER_BTN = Color.parseColor("#E11D48")
-        private val COLOR_DANGER_BTN_BORDER = Color.parseColor("#FB7185")
+        // Color-disciplined neutral obsidian surface + single bold sky-blue accent (#38BDF8)
+        private val COLOR_PILL_BG = Color.parseColor("#F2111318")
+        private val COLOR_CARD_BG = Color.parseColor("#F7151820")
+        private val COLOR_SURFACE_ELEVATED = Color.parseColor("#1D222D")
+        private val COLOR_DEEP_SURFACE = Color.parseColor("#0D1016")
+        private val COLOR_BORDER_SUBTLE = Color.parseColor("#2B3240")
+
+        private val COLOR_TEXT_PRIMARY = Color.parseColor("#F8FAFC")
+        private val COLOR_TEXT_SECONDARY = Color.parseColor("#94A3B8")
+
+        // Single primary accent (AI Planning / Guiding)
+        private val COLOR_ACCENT = Color.parseColor("#38BDF8")
+        private val COLOR_ACCENT_TEXT = Color.parseColor("#7DD3FC")
+        private val COLOR_ACCENT_BG = Color.parseColor("#14283A")
+        private val COLOR_ACCENT_BORDER = Color.parseColor("#4D38BDF8")
+        private val COLOR_ACCENT_SOLID_BTN = Color.parseColor("#0284C7")
+
+        // Restrained semantic indicators (Fast Local / Recovering & Safety Pause / Stop)
+        private val COLOR_SEMANTIC_FAST = Color.parseColor("#10B981")
+        private val COLOR_SEMANTIC_FAST_TEXT = Color.parseColor("#6EE7B7")
+        private val COLOR_SEMANTIC_FAST_BG = Color.parseColor("#0D261F")
+        private val COLOR_SEMANTIC_FAST_BORDER = Color.parseColor("#4010B981")
+
+        private val COLOR_SEMANTIC_WARN = Color.parseColor("#F59E0B")
+        private val COLOR_SEMANTIC_WARN_TEXT = Color.parseColor("#FCD34D")
+        private val COLOR_SEMANTIC_WARN_BG = Color.parseColor("#2A1D0A")
+        private val COLOR_SEMANTIC_WARN_BORDER = Color.parseColor("#66F59E0B")
+
+        private val COLOR_DANGER_BTN = Color.parseColor("#DC2626")
+        private val COLOR_DANGER_BTN_BORDER = Color.parseColor("#F87171")
         private val COLOR_CONFIRM_BTN = Color.parseColor("#059669")
         private val COLOR_CONFIRM_BTN_BORDER = Color.parseColor("#34D399")
-        private val COLOR_CARD_BG = Color.parseColor("#F50F172A")
-        private val COLOR_TARGET_BOX_BG = Color.parseColor("#FF070A12")
-        private val COLOR_WARNING_BADGE_BG = Color.parseColor("#451A03")
-        private val COLOR_WARNING_BORDER = Color.parseColor("#F59E0B")
-        private val COLOR_WARNING_TEXT = Color.parseColor("#FBBF24")
     }
 }

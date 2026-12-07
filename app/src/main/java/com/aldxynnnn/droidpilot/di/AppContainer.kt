@@ -5,9 +5,13 @@ import com.aldxynnnn.droidpilot.BuildConfig
 import com.aldxynnnn.droidpilot.core.accessibility.AccessibilityBridge
 import com.aldxynnnn.droidpilot.core.accessibility.ScreenObserver
 import com.aldxynnnn.droidpilot.core.accessibility.UiActionExecutor
+import com.aldxynnnn.droidpilot.core.accessibility.observer.UiTreeObserver
 import com.aldxynnnn.droidpilot.core.agent.AgentOrchestrator
+import com.aldxynnnn.droidpilot.core.agent.AgentPlanner
 import com.aldxynnnn.droidpilot.core.agent.LlmClient
 import com.aldxynnnn.droidpilot.core.agent.LlmConnectionTester
+import com.aldxynnnn.droidpilot.core.agent.planner.MockAiProvider
+import com.aldxynnnn.droidpilot.core.agent.planner.RoutingAgentPlanner
 import com.aldxynnnn.droidpilot.core.data.local.DroidPilotDatabase
 import com.aldxynnnn.droidpilot.core.data.settings.SettingsRepository
 import com.aldxynnnn.droidpilot.core.safety.SafetyGuard
@@ -15,6 +19,8 @@ import com.aldxynnnn.droidpilot.voice.VoiceSummarySpeaker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Container dependensi manual untuk seluruh aplikasi.
@@ -22,6 +28,7 @@ import kotlinx.coroutines.SupervisorJob
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val useMockAiFlag = AtomicBoolean(false)
 
     val database: DroidPilotDatabase by lazy {
         DroidPilotDatabase.getInstance(appContext)
@@ -31,7 +38,15 @@ class AppContainer(context: Context) {
         SettingsRepository(
             context = appContext,
             defaultProxyUrl = BuildConfig.DEFAULT_PROXY_URL,
-        )
+        ).also { repo ->
+            if (BuildConfig.DEBUG) {
+                applicationScope.launch {
+                    repo.settingsFlow.collect { settings ->
+                        useMockAiFlag.set(settings.useMockAiInDebug)
+                    }
+                }
+            }
+        }
     }
 
     val safetyGuard: SafetyGuard by lazy {
@@ -42,6 +57,15 @@ class AppContainer(context: Context) {
         LlmClient()
     }
 
+    val agentPlanner: AgentPlanner by lazy {
+        RoutingAgentPlanner(
+            realPlanner = llmClient,
+            mockPlanner = MockAiProvider(),
+            isDebugBuild = BuildConfig.DEBUG,
+            isMockEnabled = { useMockAiFlag.get() },
+        )
+    }
+
     val connectionTester: LlmConnectionTester by lazy {
         LlmConnectionTester(llmClient)
     }
@@ -50,8 +74,9 @@ class AppContainer(context: Context) {
         VoiceSummarySpeaker(appContext)
     }
 
-    val screenObserver: ScreenObserver
-        get() = AccessibilityBridge
+    val screenObserver: ScreenObserver by lazy {
+        UiTreeObserver(AccessibilityBridge)
+    }
 
     val actionExecutor: UiActionExecutor
         get() = AccessibilityBridge
@@ -60,7 +85,7 @@ class AppContainer(context: Context) {
         AgentOrchestrator(
             screenObserver = screenObserver,
             actionExecutor = actionExecutor,
-            planner = llmClient,
+            planner = agentPlanner,
             safetyGuard = safetyGuard,
             settingsRepository = settingsRepository,
             taskRunDao = database.taskRunDao(),

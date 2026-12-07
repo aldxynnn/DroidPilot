@@ -36,6 +36,7 @@ data class SettingsUiState(
     val blockedPackages: Set<String> = DefaultSafetyConfig.DEFAULT_BLOCKED_PACKAGES,
     val remainingDailyQuota: Int? = null,
     val voiceSummaryEnabled: Boolean = true,
+    val useMockAiInDebug: Boolean = false,
     val newPackageInput: String = "",
     val connectionTestState: ConnectionTestUiState = ConnectionTestUiState.Idle,
 )
@@ -67,6 +68,7 @@ class SettingsViewModel(
                             blockedPackages = settings.blockedPackages,
                             remainingDailyQuota = settings.remainingDailyQuota,
                             voiceSummaryEnabled = settings.voiceSummaryEnabled,
+                            useMockAiInDebug = settings.useMockAiInDebug,
                         )
                     } else {
                         current.copy(
@@ -77,6 +79,7 @@ class SettingsViewModel(
                             blockedPackages = settings.blockedPackages,
                             remainingDailyQuota = settings.remainingDailyQuota,
                             voiceSummaryEnabled = settings.voiceSummaryEnabled,
+                            useMockAiInDebug = settings.useMockAiInDebug,
                         )
                     }
                 }
@@ -185,6 +188,29 @@ class SettingsViewModel(
         _uiState.update { it.copy(voiceSummaryEnabled = enabled) }
         viewModelScope.launch {
             settingsRepository.updateVoiceSummaryEnabled(enabled)
+        }
+    }
+
+    fun onUseMockAiInDebugChanged(enabled: Boolean) {
+        _uiState.update { it.copy(useMockAiInDebug = enabled) }
+        viewModelScope.launch {
+            settingsRepository.updateUseMockAiInDebug(enabled)
+        }
+    }
+
+    fun applyEmulatorOllamaPreset() {
+        _uiState.update {
+            it.copy(
+                mode = LlmMode.BYOK_OPENAI_COMPATIBLE,
+                baseUrl = LlmProviderConfig.EMULATOR_OLLAMA_BASE_URL,
+                modelName = LlmProviderConfig.EMULATOR_OLLAMA_MODEL,
+                connectionTestState = ConnectionTestUiState.Idle,
+            )
+        }
+        viewModelScope.launch {
+            settingsRepository.updateLlmMode(LlmMode.BYOK_OPENAI_COMPATIBLE)
+            settingsRepository.updateByokBaseUrl(LlmProviderConfig.EMULATOR_OLLAMA_BASE_URL)
+            settingsRepository.updateModelName(LlmProviderConfig.EMULATOR_OLLAMA_MODEL)
         }
     }
 

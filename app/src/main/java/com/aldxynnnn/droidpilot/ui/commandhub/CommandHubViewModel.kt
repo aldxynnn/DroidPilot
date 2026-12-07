@@ -11,6 +11,7 @@ import com.aldxynnnn.droidpilot.core.data.local.dao.TaskRunDao
 import com.aldxynnnn.droidpilot.core.data.local.entity.RoutineEntity
 import com.aldxynnnn.droidpilot.core.data.local.entity.TaskRunEntity
 import com.aldxynnnn.droidpilot.core.data.settings.SettingsRepository
+import com.aldxynnnn.droidpilot.core.model.AgentRunMode
 import com.aldxynnnn.droidpilot.core.model.AppSettings
 import com.aldxynnnn.droidpilot.service.AgentForegroundService
 import com.aldxynnnn.droidpilot.util.DevicePermissionsState
@@ -25,6 +26,7 @@ import kotlinx.coroutines.launch
 
 data class CommandHubUiState(
     val commandText: String = "",
+    val selectedRunMode: AgentRunMode = AgentRunMode.AUTO_ACT,
     val permissions: DevicePermissionsState = DevicePermissionsState(),
     val settings: AppSettings = AppSettings(),
     val routines: List<RoutineEntity> = emptyList(),
@@ -44,6 +46,7 @@ class CommandHubViewModel(
 ) : ViewModel() {
 
     private val commandTextFlow = MutableStateFlow("")
+    private val selectedRunModeFlow = MutableStateFlow(AgentRunMode.AUTO_ACT)
     private val permissionsFlow = MutableStateFlow(PermissionChecker.readState(appContext))
 
     private val baseStateFlow = combine(
@@ -64,9 +67,13 @@ class CommandHubViewModel(
 
     val uiState: StateFlow<CommandHubUiState> = combine(
         baseStateFlow,
+        selectedRunModeFlow,
         agentOrchestrator.uiState,
-    ) { baseState, agentRunState ->
-        baseState.copy(agentRunState = agentRunState)
+    ) { baseState, runMode, agentRunState ->
+        baseState.copy(
+            selectedRunMode = runMode,
+            agentRunState = agentRunState,
+        )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
@@ -79,6 +86,10 @@ class CommandHubViewModel(
 
     fun onCommandTextChanged(newText: String) {
         commandTextFlow.value = newText
+    }
+
+    fun onRunModeSelected(mode: AgentRunMode) {
+        selectedRunModeFlow.value = mode
     }
 
     fun applyRoutine(routine: RoutineEntity) {

@@ -18,7 +18,9 @@ import com.aldxynnnn.droidpilot.MainActivity
 import com.aldxynnnn.droidpilot.core.agent.AgentOrchestrator
 import com.aldxynnnn.droidpilot.core.agent.AgentRunUiState
 import com.aldxynnnn.droidpilot.core.data.settings.SettingsRepository
+import com.aldxynnnn.droidpilot.core.model.AgentRunMode
 import com.aldxynnnn.droidpilot.core.model.AgentState
+import com.aldxynnnn.droidpilot.overlay.ArGuidanceOverlayManager
 import com.aldxynnnn.droidpilot.overlay.FloatingHudManager
 import com.aldxynnnn.droidpilot.voice.VoiceSummarySpeaker
 import kotlinx.coroutines.CoroutineScope
@@ -41,6 +43,7 @@ class AgentForegroundService : Service() {
     private lateinit var voiceSummarySpeaker: VoiceSummarySpeaker
     private lateinit var notificationManager: NotificationManager
     private lateinit var floatingHudManager: FloatingHudManager
+    private lateinit var arGuidanceOverlayManager: ArGuidanceOverlayManager
 
     private var stateObserverJob: Job? = null
     private var hasSeenActiveState = false
@@ -54,6 +57,7 @@ class AgentForegroundService : Service() {
         notificationManager = getSystemService(NotificationManager::class.java)
         ensureNotificationChannels()
 
+        arGuidanceOverlayManager = ArGuidanceOverlayManager(this)
         floatingHudManager = FloatingHudManager(
             context = this,
             onPauseResume = {
@@ -72,6 +76,12 @@ class AgentForegroundService : Service() {
             onDeny = {
                 orchestrator.denyPendingAction()
             },
+            onCopilotRescan = {
+                orchestrator.requestCopilotRescan()
+            },
+            onCopilotDone = {
+                orchestrator.finishCopilotGuide()
+            },
         )
     }
 
@@ -83,11 +93,14 @@ class AgentForegroundService : Service() {
                     stopSelf()
                     return START_NOT_STICKY
                 }
+                val rawMode = intent.getStringExtra(EXTRA_RUN_MODE)
+                val runMode = enumValues<AgentRunMode>().firstOrNull { it.name == rawMode }
+                    ?: AgentRunMode.AUTO_ACT
                 voiceSummarySpeaker.stop()
                 promoteToForeground(orchestrator.uiState.value)
                 hasSeenActiveState = false
                 observeOrchestratorState()
-                orchestrator.startTask(goal)
+                orchestrator.startTask(goal, runMode)
             }
 
             ACTION_STOP_TASK -> {
@@ -113,6 +126,7 @@ class AgentForegroundService : Service() {
 
     override fun onDestroy() {
         stateObserverJob?.cancel()
+        arGuidanceOverlayManager.hide()
         floatingHudManager.hide()
         serviceScope.cancel()
         super.onDestroy()
@@ -124,6 +138,7 @@ class AgentForegroundService : Service() {
             orchestrator.uiState.collect { state ->
                 when (state.status) {
                     AgentState.RUNNING,
+                    AgentState.GUIDING,
                     AgentState.PAUSED,
                     AgentState.WAITING_CONFIRMATION -> {
                         hasSeenActiveState = true
@@ -132,6 +147,11 @@ class AgentForegroundService : Service() {
                             buildActiveNotification(state),
                         )
                         floatingHudManager.render(state)
+                        if (state.status == AgentState.GUIDING) {
+                            arGuidanceOverlayManager.render(state.activeGuidance)
+                        } else {
+                            arGuidanceOverlayManager.hide()
+                        }
                     }
 
                     AgentState.COMPLETED,
@@ -149,6 +169,7 @@ class AgentForegroundService : Service() {
                                     voiceSummarySpeaker.speakSummary(summary)
                                 }
                             }
+                            arGuidanceOverlayManager.hide()
                             floatingHudManager.hide()
                             postCompletionNotification(state)
                             ServiceCompat.stopForeground(this@AgentForegroundService, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -156,7 +177,9 @@ class AgentForegroundService : Service() {
                         }
                     }
 
-                    AgentState.IDLE -> Unit
+                    AgentState.IDLE -> {
+                        arGuidanceOverlayManager.hide()
+                    }
                 }
             }
         }
@@ -166,6 +189,7 @@ class AgentForegroundService : Service() {
         hasSeenActiveState = false
         voiceSummarySpeaker.stop()
         orchestrator.cancelTask()
+        arGuidanceOverlayManager.hide()
         floatingHudManager.hide()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -214,8 +238,9 @@ class AgentForegroundService : Service() {
         }
         val detailText = when (state.status) {
             AgentState.PAUSED -> "$stepText — Dijeda"
-            AgentState.WAITING_CONFIRMATION -> "$stepText — Menunggu konfirmasi Anda"
-            else -> "$stepText — ${state.lastActionSummary.ifBlank { "Mengamati layar..." }}"
+            AgentState.WAITING_CONFIRMATION -> "$stepText — Safety Pause"
+            AgentState.GUIDING -> "Co-Pilot AR — ${state.activeGuidance?.label ?: "Menyorot target"}"
+            else -> "${state.phase.hudLabel} • ${state.lastActionSummary.ifBlank { "Mengamati layar..." }}"
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
@@ -296,18 +321,28 @@ class AgentForegroundService : Service() {
         const val ACTION_STOP_TASK = "com.aldxynnnn.droidpilot.action.STOP_TASK"
         const val ACTION_TOGGLE_PAUSE = "com.aldxynnnn.droidpilot.action.TOGGLE_PAUSE"
         const val EXTRA_GOAL = "extra_goal"
+        const val EXTRA_RUN_MODE = "extra_run_mode"
 
         private const val NOTIFICATION_ID_ACTIVE = 1001
         private const val NOTIFICATION_ID_RESULT = 1002
         private const val REQUEST_OPEN_APP = 100
         private const val REQUEST_STOP_TASK = 101
 
-        fun startTask(context: Context, goal: String) {
+        fun startTask(
+            context: Context,
+            goal: String,
+            mode: AgentRunMode = AgentRunMode.AUTO_ACT,
+        ) {
             val intent = Intent(context, AgentForegroundService::class.java).apply {
                 action = ACTION_START_TASK
                 putExtra(EXTRA_GOAL, goal)
+                putExtra(EXTRA_RUN_MODE, mode.name)
             }
             ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun startCopilotGuide(context: Context, question: String) {
+            startTask(context, question, AgentRunMode.COPILOT_GUIDE)
         }
 
         fun stopTask(context: Context) {

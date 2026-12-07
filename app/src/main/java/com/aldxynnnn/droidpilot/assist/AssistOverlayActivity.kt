@@ -89,9 +89,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.aldxynnnn.droidpilot.BuildConfig
 import com.aldxynnnn.droidpilot.DroidPilotApplication
+import com.aldxynnnn.droidpilot.core.model.AgentRunMode
 import com.aldxynnnn.droidpilot.core.model.AppSettings
 import com.aldxynnnn.droidpilot.core.model.LlmMode
+import com.aldxynnnn.droidpilot.core.model.LlmProviderConfig
 import com.aldxynnnn.droidpilot.service.AgentForegroundService
 import com.aldxynnnn.droidpilot.ui.components.VoiceWaveformVisualizer
 import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
@@ -147,8 +150,8 @@ class AssistOverlayActivity : ComponentActivity() {
                     launchTrigger = launchTrigger,
                     settings = settings,
                     onBeforeListen = { container.voiceSummarySpeaker.stop() },
-                    onSubmitCommand = { goal ->
-                        AgentForegroundService.startTask(this, goal)
+                    onSubmitCommand = { goal, mode ->
+                        AgentForegroundService.startTask(this, goal, mode)
                         finish()
                     },
                     onDismiss = { finish() },
@@ -169,7 +172,7 @@ private fun AssistOverlayContent(
     launchTrigger: Int,
     settings: AppSettings,
     onBeforeListen: () -> Unit,
-    onSubmitCommand: (String) -> Unit,
+    onSubmitCommand: (String, AgentRunMode) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -189,6 +192,7 @@ private fun AssistOverlayContent(
     }
 
     var commandText by rememberSaveable { mutableStateOf("") }
+    var selectedRunMode by rememberSaveable { mutableStateOf(AgentRunMode.AUTO_ACT) }
     var permissions by remember { mutableStateOf(PermissionChecker.readState(context)) }
     var localWarning by remember { mutableStateOf<String?>(null) }
     var requestedAudioThisLaunch by rememberSaveable { mutableStateOf(false) }
@@ -233,6 +237,9 @@ private fun AssistOverlayContent(
         val candidate = commandText.trim().ifEmpty { voiceState.partialText.trim() }
         val freshPerms = PermissionChecker.readState(context)
         permissions = freshPerms
+        val isMockMode = BuildConfig.DEBUG && settings.useMockAiInDebug
+        val isLocalOllama = settings.llmConfig.mode == LlmMode.BYOK_OPENAI_COMPATIBLE &&
+            LlmProviderConfig.isLocalEmulatorEndpoint(settings.llmConfig.baseUrl)
 
         when {
             candidate.isEmpty() -> {
@@ -244,17 +251,21 @@ private fun AssistOverlayContent(
             !freshPerms.overlayGranted -> {
                 localWarning = "Aktifkan izin Overlay (Display Over Other Apps) terlebih dahulu."
             }
-            settings.llmConfig.mode.isByok && settings.llmConfig.apiKey.isBlank() -> {
+            !isMockMode &&
+                settings.llmConfig.mode.isByok &&
+                !isLocalOllama &&
+                settings.llmConfig.apiKey.isBlank() -> {
                 localWarning = "API Key BYOK belum diisi di Settings."
             }
-            settings.llmConfig.mode == LlmMode.MANAGED_PROXY &&
+            !isMockMode &&
+                settings.llmConfig.mode == LlmMode.MANAGED_PROXY &&
                 settings.remainingDailyQuota == 0 -> {
                 localWarning = "Kuota demo harian habis. Beralih ke mode BYOK di Settings."
             }
             else -> {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 voiceController.cancel()
-                onSubmitCommand(candidate)
+                onSubmitCommand(candidate, selectedRunMode)
             }
         }
     }
@@ -423,6 +434,55 @@ private fun AssistOverlayContent(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = "Tutup",
                                 tint = Color(0xFF94A3B8),
+                            )
+                        }
+                    }
+                }
+
+                // Toggle Auto-Act vs Co-Pilot Guide langsung di Assist Overlay (cocok untuk panduan layar langsung!)
+                Surface(
+                    color = Color(0xFF0A101E),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, Color(0xFF24324D)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        val isAuto = selectedRunMode == AgentRunMode.AUTO_ACT
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (isAuto) Color(0xFF172236) else Color.Transparent)
+                                .clickable { selectedRunMode = AgentRunMode.AUTO_ACT }
+                                .padding(vertical = 7.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "Auto-Act",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (isAuto) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isAuto) colors.accentCyan else Color(0xFF94A3B8),
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (!isAuto) Color(0xFF172236) else Color.Transparent)
+                                .clickable { selectedRunMode = AgentRunMode.COPILOT_GUIDE }
+                                .padding(vertical = 7.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "Co-Pilot Guide (AR)",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (!isAuto) FontWeight.Bold else FontWeight.Medium,
+                                color = if (!isAuto) colors.accentCyan else Color(0xFF94A3B8),
                             )
                         }
                     }

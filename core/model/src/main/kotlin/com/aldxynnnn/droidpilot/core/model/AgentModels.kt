@@ -33,11 +33,54 @@ data class AgentAction(
 )
 
 /**
+ * Mode eksekusi DroidPilot:
+ * - [AUTO_ACT]: Agen otonom mengeksekusi aksi di perangkat secara otomatis.
+ * - [COPILOT_GUIDE]: Mode panduan langsung — membaca layar, menjawab pengguna, dan menyorot target via AR Overlay.
+ */
+@Serializable
+enum class AgentRunMode {
+    AUTO_ACT,
+    COPILOT_GUIDE,
+}
+
+/**
+ * Fase runtime granular untuk ditampilkan secara real-time di Floating Dynamic Pill HUD.
+ */
+enum class AgentPhase(val hudLabel: String) {
+    IDLE("Idle"),
+    OBSERVING("Observing"),
+    FAST_LOCAL("Fast Local"),
+    AI_PLANNING("AI Planning"),
+    GUIDING("Guiding"),
+    RECOVERING("Recovering"),
+    SAFETY_PAUSE("Safety Pause"),
+    PAUSED("Paused"),
+    COMPLETED("Done"),
+    FAILED("Failed"),
+}
+
+/**
+ * Target sorotan AR Guidance Overlay untuk mode Co-Pilot Guide.
+ */
+@Serializable
+data class GuidanceHighlight(
+    val targetNodeId: Int? = null,
+    val bounds: List<Int> = emptyList(),
+    val label: String,
+    val answer: String,
+    val packageName: String = "",
+) {
+    val hasValidBounds: Boolean
+        get() = bounds.size == 4 && bounds[2] > bounds[0] && bounds[3] > bounds[1]
+}
+
+/**
  * Status runtime agen saat menjalankan tugas otonom.
  */
 enum class AgentState {
     IDLE,
     RUNNING,
+    GUIDING,
     PAUSED,
     WAITING_CONFIRMATION,
     COMPLETED,

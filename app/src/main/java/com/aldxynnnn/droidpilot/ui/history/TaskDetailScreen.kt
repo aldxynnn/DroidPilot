@@ -487,7 +487,12 @@ private fun formatLlmModeLabel(mode: LlmMode): String = when (mode) {
 
 private fun formatSafetyStatusLabel(status: String): String = when (status) {
     "CONFIRMED_BY_USER" -> "Dikonfirmasi"
-    "BLOCKED" -> "Diblokir"
+    "CONFIRMED_KEYWORD_GATE" -> "Safety Gate OK"
+    "FAST_LOCAL_NORMALIZER" -> "Fast Local • Launch"
+    "FAST_LOCAL_POPUP" -> "Fast Local • Pop-up"
+    "COPILOT_GUIDE" -> "Co-Pilot AR"
+    "BLOCKED", "BLOCKED_APP", "BLOCKED_BY_SAFETY" -> "Diblokir"
+    "BLOCKED_STUCK" -> "Stuck Guard"
     "NEEDS_CONFIRMATION" -> "Perlu Konfirmasi"
     else -> status
 }

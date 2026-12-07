@@ -102,13 +102,16 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.aldxynnnn.droidpilot.BuildConfig
 import com.aldxynnnn.droidpilot.DroidPilotApplication
 import com.aldxynnnn.droidpilot.assist.AssistOverlayActivity
 import com.aldxynnnn.droidpilot.core.agent.AgentRunUiState
 import com.aldxynnnn.droidpilot.core.data.local.entity.RoutineEntity
 import com.aldxynnnn.droidpilot.core.data.local.entity.TaskRunEntity
+import com.aldxynnnn.droidpilot.core.model.AgentRunMode
 import com.aldxynnnn.droidpilot.core.model.AgentState
 import com.aldxynnnn.droidpilot.core.model.LlmMode
+import com.aldxynnnn.droidpilot.core.model.LlmProviderConfig
 import com.aldxynnnn.droidpilot.service.AgentForegroundService
 import com.aldxynnnn.droidpilot.ui.components.DroidPilotCard
 import com.aldxynnnn.droidpilot.ui.components.PulsingStatusOrb
@@ -215,6 +218,7 @@ fun CommandHubScreen(
     }
 
     val isAgentActive = state.agentRunState.status == AgentState.RUNNING ||
+        state.agentRunState.status == AgentState.GUIDING ||
         state.agentRunState.status == AgentState.PAUSED ||
         state.agentRunState.status == AgentState.WAITING_CONFIRMATION
 
@@ -234,6 +238,7 @@ fun CommandHubScreen(
             CommandHubHeader(
                 mode = state.settings.llmConfig.mode,
                 modelName = state.settings.llmConfig.modelName,
+                useMockAiInDebug = BuildConfig.DEBUG && state.settings.useMockAiInDebug,
                 remainingDailyQuota = state.effectiveRemainingQuota,
                 accessibilityEnabled = state.permissions.accessibilityEnabled,
                 overlayGranted = state.permissions.overlayGranted,
@@ -262,9 +267,11 @@ fun CommandHubScreen(
         item {
             CommandComposerCard(
                 commandText = state.commandText,
+                selectedRunMode = state.selectedRunMode,
                 isAgentActive = isAgentActive,
                 voiceState = voiceState,
                 onCommandChanged = viewModel::onCommandTextChanged,
+                onRunModeSelected = viewModel::onRunModeSelected,
                 onToggleVoice = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     if (voiceState.isListening) {
@@ -291,6 +298,9 @@ fun CommandHubScreen(
                         .ifEmpty { voiceState.partialText.trim() }
                     val freshPermissions = PermissionChecker.readState(context)
                     viewModel.refreshPermissions()
+                    val isMockMode = BuildConfig.DEBUG && state.settings.useMockAiInDebug
+                    val isLocalOllama = state.settings.llmConfig.mode == LlmMode.BYOK_OPENAI_COMPATIBLE &&
+                        LlmProviderConfig.isLocalEmulatorEndpoint(state.settings.llmConfig.baseUrl)
 
                     when {
                         trimmedGoal.isEmpty() -> {
@@ -302,11 +312,14 @@ fun CommandHubScreen(
                         !freshPermissions.overlayGranted -> {
                             onShowMessage("Aktifkan izin Display Over Other Apps (Overlay) terlebih dahulu.")
                         }
-                        state.settings.llmConfig.mode.isByok &&
+                        !isMockMode &&
+                            state.settings.llmConfig.mode.isByok &&
+                            !isLocalOllama &&
                             state.settings.llmConfig.apiKey.isBlank() -> {
                             onShowMessage("Mode BYOK aktif tetapi API Key belum diisi di Settings.")
                         }
-                        state.settings.llmConfig.mode == LlmMode.MANAGED_PROXY &&
+                        !isMockMode &&
+                            state.settings.llmConfig.mode == LlmMode.MANAGED_PROXY &&
                             state.effectiveRemainingQuota == 0 -> {
                             onShowMessage(
                                 "Kuota demo harian habis (0/50). Tunggu besok atau beralih ke mode BYOK di Settings.",
@@ -325,7 +338,11 @@ fun CommandHubScreen(
                                 askedNotificationPermission = true
                                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                             }
-                            AgentForegroundService.startTask(context, trimmedGoal)
+                            AgentForegroundService.startTask(
+                                context = context,
+                                goal = trimmedGoal,
+                                mode = state.selectedRunMode,
+                            )
                             minimizeAppToBackground(context)
                         }
                     }
@@ -425,6 +442,7 @@ fun CommandHubScreen(
 private fun CommandHubHeader(
     mode: LlmMode,
     modelName: String,
+    useMockAiInDebug: Boolean,
     remainingDailyQuota: Int?,
     accessibilityEnabled: Boolean,
     overlayGranted: Boolean,
@@ -505,13 +523,14 @@ private fun CommandHubHeader(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            val quotaLabel = when (mode) {
-                LlmMode.MANAGED_PROXY -> {
+            val quotaLabel = when {
+                useMockAiInDebug -> "Mock AI • Offline Debug"
+                mode == LlmMode.MANAGED_PROXY -> {
                     val q = remainingDailyQuota?.let { "$it/${maxOf(50, it)}" } ?: "50/hari"
                     "Gratis • Sisa $q"
                 }
-                LlmMode.BYOK_GEMINI -> "BYOK • $modelName"
-                LlmMode.BYOK_OPENAI_COMPATIBLE -> "BYOK • $modelName"
+                mode == LlmMode.BYOK_GEMINI -> "BYOK • $modelName"
+                else -> "BYOK • $modelName"
             }
 
             Surface(
@@ -961,7 +980,11 @@ private fun ActiveAgentStatusCard(
                         dotSize = 9.dp,
                     )
                     Text(
-                        text = "Agen Aktif • Langkah ${agentState.currentStep}/${agentState.maxSteps}",
+                        text = if (agentState.runMode == AgentRunMode.COPILOT_GUIDE) {
+                            "Co-Pilot AR • ${agentState.phase.hudLabel}"
+                        } else {
+                            "${agentState.phase.hudLabel} • Langkah ${agentState.currentStep}/${agentState.maxSteps}"
+                        },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                     )
@@ -1015,9 +1038,11 @@ private fun ActiveAgentStatusCard(
 @Composable
 private fun CommandComposerCard(
     commandText: String,
+    selectedRunMode: AgentRunMode,
     isAgentActive: Boolean,
     voiceState: VoiceInputState,
     onCommandChanged: (String) -> Unit,
+    onRunModeSelected: (AgentRunMode) -> Unit,
     onToggleVoice: () -> Unit,
     onToggleLanguage: () -> Unit,
     onRunClick: () -> Unit,
@@ -1115,6 +1140,55 @@ private fun CommandComposerCard(
                 }
             }
 
+            // Pemilih Mode Eksekusi: Auto-Act vs Co-Pilot Guide (AR Overlay)
+            Surface(
+                color = colors.deepSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, colors.cardBorder),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    val isAutoAct = selectedRunMode == AgentRunMode.AUTO_ACT
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isAutoAct) colors.elevatedSurface else Color.Transparent)
+                            .clickable(enabled = !isAgentActive) { onRunModeSelected(AgentRunMode.AUTO_ACT) }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "Auto-Act",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (isAutoAct) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isAutoAct) colors.accentCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (!isAutoAct) colors.elevatedSurface else Color.Transparent)
+                            .clickable(enabled = !isAgentActive) { onRunModeSelected(AgentRunMode.COPILOT_GUIDE) }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "Co-Pilot Guide (AR)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (!isAutoAct) FontWeight.Bold else FontWeight.Medium,
+                            color = if (!isAutoAct) colors.accentCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
             OutlinedTextField(
                 value = if (voiceState.isListening && voiceState.partialText.isNotBlank()) {
                     voiceState.partialText
@@ -1136,7 +1210,11 @@ private fun CommandComposerCard(
                 ),
                 placeholder = {
                     Text(
-                        text = "Contoh: Buka Settings, cek sisa penyimpanan internal, lalu laporkan hasilnya.",
+                        text = if (selectedRunMode == AgentRunMode.COPILOT_GUIDE) {
+                            "Contoh: Di mana menu baterai atau penyimpanan di layar ini?"
+                        } else {
+                            "Contoh: Buka Settings, cek sisa penyimpanan internal, lalu laporkan hasilnya."
+                        },
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                     )
                 },
@@ -1203,7 +1281,11 @@ private fun CommandComposerCard(
                             modifier = Modifier.size(20.dp),
                         )
                         Text(
-                            text = if (isAgentActive) "Agen Sedang Berjalan..." else "Jalankan",
+                            text = when {
+                                isAgentActive -> "Agen Sedang Berjalan..."
+                                selectedRunMode == AgentRunMode.COPILOT_GUIDE -> "Pandu Layar (AR)"
+                                else -> "Jalankan"
+                            },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = if (isAgentActive) MaterialTheme.colorScheme.onSurfaceVariant else Color.White,

@@ -164,6 +164,12 @@ class SettingsRepository(
         }
     }
 
+    suspend fun updateUseMockAiInDebug(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_USE_MOCK_AI_IN_DEBUG] = enabled
+        }
+    }
+
     private fun mapPreferencesToSettings(prefs: Preferences): AppSettings {
         val mode = prefs[KEY_LLM_MODE]
             ?.let { raw -> enumValues<LlmMode>().firstOrNull { it.name == raw } }
@@ -208,6 +214,7 @@ class SettingsRepository(
             blockedPackages = blockedPackages.toSortedSet(),
             remainingDailyQuota = prefs[KEY_REMAINING_DAILY_QUOTA],
             voiceSummaryEnabled = prefs[KEY_VOICE_SUMMARY_ENABLED] ?: true,
+            useMockAiInDebug = prefs[KEY_USE_MOCK_AI_IN_DEBUG] ?: false,
         )
     }
 
@@ -224,5 +231,6 @@ class SettingsRepository(
         val KEY_BLOCKLIST_INITIALIZED = booleanPreferencesKey("blocklist_initialized")
         val KEY_REMAINING_DAILY_QUOTA = intPreferencesKey("remaining_daily_quota")
         val KEY_VOICE_SUMMARY_ENABLED = booleanPreferencesKey("voice_summary_enabled")
+        val KEY_USE_MOCK_AI_IN_DEBUG = booleanPreferencesKey("use_mock_ai_in_debug")
     }
 }
