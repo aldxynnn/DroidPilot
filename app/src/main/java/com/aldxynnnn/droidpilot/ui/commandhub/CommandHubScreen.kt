@@ -58,6 +58,7 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -242,7 +243,10 @@ fun CommandHubScreen(
                 remainingDailyQuota = state.effectiveRemainingQuota,
                 accessibilityEnabled = state.permissions.accessibilityEnabled,
                 overlayGranted = state.permissions.overlayGranted,
+                screenGuardianEnabled = state.settings.screenGuardianEnabled,
+                guardianAlertsCount = state.guardianStatus.alertsDetectedCount,
                 onBadgeClick = onNavigateToSettings,
+                onGuardianClick = onNavigateToSettings,
                 onOpenAccessibility = { PermissionChecker.openAccessibilitySettings(context) },
                 onOpenOverlay = { PermissionChecker.openOverlaySettings(context) },
                 onOpenInspector = { showInspectorDialog = true },
@@ -255,6 +259,20 @@ fun CommandHubScreen(
                 voiceState = voiceState,
                 agentState = state.agentRunState,
                 onStopListening = { voiceController.stopListening() },
+                onVoiceInterrupt = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    val mockFallback = if (BuildConfig.DEBUG && state.settings.useMockAiInDebug) {
+                        "Tunggu, jangan yang itu, pilih yang warna hitam"
+                    } else {
+                        null
+                    }
+                    val triggered = viewModel.triggerVoiceBargeInCorrection(mockFallback)
+                    if (triggered) {
+                        onShowMessage("Potong & Koreksi aktif — ucapkan arah baru.")
+                    } else {
+                        onShowMessage("Aktifkan izin mikrofon atau gunakan Dynamic Pill HUD untuk memotong misi.")
+                    }
+                },
                 onStopAgent = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     viewModel.stopActiveTask()
@@ -446,7 +464,10 @@ private fun CommandHubHeader(
     remainingDailyQuota: Int?,
     accessibilityEnabled: Boolean,
     overlayGranted: Boolean,
+    screenGuardianEnabled: Boolean,
+    guardianAlertsCount: Int,
     onBadgeClick: () -> Unit,
+    onGuardianClick: () -> Unit,
     onOpenAccessibility: () -> Unit,
     onOpenOverlay: () -> Unit,
     onOpenInspector: () -> Unit,
@@ -590,6 +611,42 @@ private fun CommandHubHeader(
                     }
                 }
             }
+
+            Surface(
+                onClick = onGuardianClick,
+                shape = CircleShape,
+                color = if (screenGuardianEnabled) colors.successContainer else colors.cardSurface,
+                contentColor = if (screenGuardianEnabled) colors.success else MaterialTheme.colorScheme.onSurfaceVariant,
+                border = BorderStroke(
+                    1.dp,
+                    if (screenGuardianEnabled) colors.success.copy(alpha = 0.35f) else colors.cardBorder,
+                ),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Shield,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = if (screenGuardianEnabled) {
+                            if (guardianAlertsCount > 0) {
+                                "Guardian 0-Token • $guardianAlertsCount blokir"
+                            } else {
+                                "Guardian Aktif • 0-Token"
+                            }
+                        } else {
+                            "Guardian Nonaktif"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
         }
 
         AnimatedVisibility(visible = !allPermissionsReady || expandPermissions) {
@@ -722,6 +779,7 @@ private fun HubDynamicStatusPanel(
     voiceState: VoiceInputState,
     agentState: AgentRunUiState,
     onStopListening: () -> Unit,
+    onVoiceInterrupt: () -> Unit,
     onStopAgent: () -> Unit,
     onDismissDone: () -> Unit,
 ) {
@@ -740,6 +798,7 @@ private fun HubDynamicStatusPanel(
             )
             HubStatusMode.RUNNING -> ActiveAgentStatusCard(
                 agentState = agentState,
+                onVoiceInterrupt = onVoiceInterrupt,
                 onStopClick = onStopAgent,
             )
             HubStatusMode.DONE -> CompletedAgentStatusCard(
@@ -946,6 +1005,7 @@ private fun DefaultAssistantQuickSetupCard(
 @Composable
 private fun ActiveAgentStatusCard(
     agentState: AgentRunUiState,
+    onVoiceInterrupt: () -> Unit,
     onStopClick: () -> Unit,
 ) {
     val colors = DroidPilotTheme.colors
@@ -1032,6 +1092,26 @@ private fun ActiveAgentStatusCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            OutlinedButton(
+                onClick = onVoiceInterrupt,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, colors.accentCyan.copy(alpha = 0.5f)),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Mic,
+                    contentDescription = null,
+                    tint = colors.accentCyan,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Potong & Koreksi Suara (Barge-In)",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.accentCyan,
+                )
+            }
         }
     }
 }

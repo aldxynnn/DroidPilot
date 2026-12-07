@@ -5,6 +5,7 @@ import android.os.Build
 import com.aldxynnnn.droidpilot.BuildConfig
 import com.aldxynnnn.droidpilot.bridge.MissionControlBridge
 import com.aldxynnnn.droidpilot.bridge.MissionControlCommandHandler
+import com.aldxynnnn.droidpilot.bridge.MissionControlProtocol
 import com.aldxynnnn.droidpilot.core.accessibility.AccessibilityBridge
 import com.aldxynnnn.droidpilot.core.accessibility.AgentAccessibilityService
 import com.aldxynnnn.droidpilot.core.accessibility.ScreenObserver
@@ -20,16 +21,22 @@ import com.aldxynnnn.droidpilot.core.agent.LlmClient
 import com.aldxynnnn.droidpilot.core.agent.LlmConnectionTester
 import com.aldxynnnn.droidpilot.core.agent.RepositoryAgentSettingsProvider
 import com.aldxynnnn.droidpilot.core.agent.RoomAgentPersistence
+import com.aldxynnnn.droidpilot.core.agent.guardian.ScreenGuardianEngine
 import com.aldxynnnn.droidpilot.core.agent.planner.MockAiProvider
 import com.aldxynnnn.droidpilot.core.agent.planner.RoutingAgentPlanner
 import com.aldxynnnn.droidpilot.core.agent.skills.RoomSkillStore
 import com.aldxynnnn.droidpilot.core.agent.skills.SkillReplayEngine
+import com.aldxynnnn.droidpilot.core.agent.voice.LiveVoiceSessionController
+import com.aldxynnnn.droidpilot.core.agent.voice.MidFlightInterruptCoordinator
 import com.aldxynnnn.droidpilot.core.data.local.DroidPilotDatabase
 import com.aldxynnnn.droidpilot.core.data.settings.SettingsRepository
 import com.aldxynnnn.droidpilot.core.data.skills.SkillJsonCodec
 import com.aldxynnnn.droidpilot.core.model.AgentRunMode
 import com.aldxynnnn.droidpilot.core.safety.SafetyGuard
+import com.aldxynnnn.droidpilot.guardian.ScreenGuardianMonitor
 import com.aldxynnnn.droidpilot.service.AgentForegroundService
+import com.aldxynnnn.droidpilot.voice.AndroidLiveVoiceInputAdapter
+import com.aldxynnnn.droidpilot.voice.AndroidVoiceAcknowledgmentAdapter
 import com.aldxynnnn.droidpilot.voice.VoiceSummarySpeaker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,7 +47,7 @@ import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Container dependensi manual untuk seluruh aplikasi DroidPilot v2.0.
+ * Container dependensi manual untuk seluruh aplikasi DroidPilot v3.0 ("True Jarvis").
  */
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -73,6 +80,22 @@ class AppContainer(context: Context) {
                         } else {
                             missionControlBridge.stop()
                         }
+                    }
+            }
+            applicationScope.launch {
+                repo.settingsFlow
+                    .map { it.screenGuardianEnabled }
+                    .distinctUntilChanged()
+                    .collect { enabled ->
+                        screenGuardianMonitor.setEnabled(enabled)
+                    }
+            }
+            applicationScope.launch {
+                repo.settingsFlow
+                    .map { it.liveVoiceBargeInEnabled }
+                    .distinctUntilChanged()
+                    .collect { enabled ->
+                        liveVoiceSessionController.setLiveModeEnabled(enabled)
                     }
             }
         }
@@ -136,6 +159,34 @@ class AppContainer(context: Context) {
         )
     }
 
+    val midFlightInterruptCoordinator: MidFlightInterruptCoordinator by lazy {
+        MidFlightInterruptCoordinator()
+    }
+
+    val screenGuardianEngine: ScreenGuardianEngine by lazy {
+        ScreenGuardianEngine(hostPackageName = appContext.packageName)
+    }
+
+    val screenGuardianMonitor: ScreenGuardianMonitor by lazy {
+        ScreenGuardianMonitor(
+            context = appContext,
+            screenObserver = screenObserver,
+            actionExecutor = actionExecutor,
+            engine = screenGuardianEngine,
+            scope = applicationScope,
+            onSpeakSafetyNotice = { text ->
+                applicationScope.launch {
+                    val voiceEnabled = runCatching {
+                        settingsRepository.getSettings().voiceSummaryEnabled
+                    }.getOrDefault(true)
+                    if (voiceEnabled) {
+                        voiceSummarySpeaker.speakAcknowledgment(text)
+                    }
+                }
+            },
+        )
+    }
+
     val agentOrchestrator: AgentOrchestrator by lazy {
         AgentOrchestrator(
             screenObserver = screenObserver,
@@ -148,6 +199,15 @@ class AppContainer(context: Context) {
             scope = applicationScope,
             skillReplayEngine = skillReplayEngine,
             visionCapturer = visionCapturer,
+            midFlightInterruptCoordinator = midFlightInterruptCoordinator,
+        )
+    }
+
+    val liveVoiceSessionController: LiveVoiceSessionController by lazy {
+        LiveVoiceSessionController(
+            voiceInput = AndroidLiveVoiceInputAdapter(appContext),
+            voiceSpeaker = AndroidVoiceAcknowledgmentAdapter(voiceSummarySpeaker),
+            agentPort = agentOrchestrator,
         )
     }
 
@@ -194,9 +254,30 @@ class AppContainer(context: Context) {
                         "Skill '${skill.name}' (${steps.size} langkah) berhasil diimpor ke Android."
                     }
                 }
+
+                override fun submitVoiceInterrupt(correctionText: String): Result<String> = runCatching {
+                    val correction = liveVoiceSessionController.submitSpokenCorrection(correctionText)
+                        ?: throw IllegalStateException("Tidak dapat memotong misi pada status saat ini.")
+                    "Voice Interrupt diterima: ${correction.spokenAcknowledgment}"
+                }
+
+                override fun resolveGuardianAction(action: String): Result<String> = runCatching {
+                    when (action) {
+                        MissionControlProtocol.GUARDIAN_ACTION_SAFE_RETURN -> {
+                            screenGuardianMonitor.triggerSafeReturn()
+                            "Screen Guardian menjalankan Kembali Aman (Home)."
+                        }
+                        MissionControlProtocol.GUARDIAN_ACTION_DISMISS_ONCE -> {
+                            screenGuardianMonitor.dismissActiveAlertOnce()
+                            "Peringatan Screen Guardian diabaikan sekali."
+                        }
+                        else -> throw IllegalArgumentException("Aksi Guardian tidak dikenali: $action")
+                    }
+                }
             },
             deviceModelProvider = { "${Build.MANUFACTURER} ${Build.MODEL}".trim() },
             scope = applicationScope,
+            guardianTelemetryEvents = screenGuardianMonitor.telemetryEvents,
         )
     }
 }

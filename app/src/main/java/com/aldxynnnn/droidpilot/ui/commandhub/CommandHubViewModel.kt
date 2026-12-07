@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.aldxynnnn.droidpilot.core.agent.AgentOrchestrator
 import com.aldxynnnn.droidpilot.core.agent.AgentRunUiState
+import com.aldxynnnn.droidpilot.core.agent.voice.LiveVoiceSessionController
 import com.aldxynnnn.droidpilot.core.data.local.dao.RoutineDao
 import com.aldxynnnn.droidpilot.core.data.local.dao.TaskRunDao
 import com.aldxynnnn.droidpilot.core.data.local.entity.RoutineEntity
@@ -13,6 +14,8 @@ import com.aldxynnnn.droidpilot.core.data.local.entity.TaskRunEntity
 import com.aldxynnnn.droidpilot.core.data.settings.SettingsRepository
 import com.aldxynnnn.droidpilot.core.model.AgentRunMode
 import com.aldxynnnn.droidpilot.core.model.AppSettings
+import com.aldxynnnn.droidpilot.guardian.ScreenGuardianMonitor
+import com.aldxynnnn.droidpilot.guardian.ScreenGuardianStatus
 import com.aldxynnnn.droidpilot.service.AgentForegroundService
 import com.aldxynnnn.droidpilot.util.DevicePermissionsState
 import com.aldxynnnn.droidpilot.util.PermissionChecker
@@ -32,6 +35,7 @@ data class CommandHubUiState(
     val routines: List<RoutineEntity> = emptyList(),
     val latestTaskRun: TaskRunEntity? = null,
     val agentRunState: AgentRunUiState = AgentRunUiState(),
+    val guardianStatus: ScreenGuardianStatus = ScreenGuardianStatus(),
 ) {
     val effectiveRemainingQuota: Int?
         get() = agentRunState.remainingDailyQuota ?: settings.remainingDailyQuota
@@ -43,6 +47,8 @@ class CommandHubViewModel(
     private val routineDao: RoutineDao,
     taskRunDao: TaskRunDao,
     private val agentOrchestrator: AgentOrchestrator,
+    private val screenGuardianMonitor: ScreenGuardianMonitor? = null,
+    private val liveVoiceSessionController: LiveVoiceSessionController? = null,
 ) : ViewModel() {
 
     private val commandTextFlow = MutableStateFlow("")
@@ -69,10 +75,12 @@ class CommandHubViewModel(
         baseStateFlow,
         selectedRunModeFlow,
         agentOrchestrator.uiState,
-    ) { baseState, runMode, agentRunState ->
+        screenGuardianMonitor?.status ?: MutableStateFlow(ScreenGuardianStatus()),
+    ) { baseState, runMode, agentRunState, guardianStatus ->
         baseState.copy(
             selectedRunMode = runMode,
             agentRunState = agentRunState,
+            guardianStatus = guardianStatus.copy(isEnabled = baseState.settings.screenGuardianEnabled),
         )
     }.stateIn(
         scope = viewModelScope,
@@ -131,6 +139,15 @@ class CommandHubViewModel(
         agentOrchestrator.cancelTask()
     }
 
+    fun triggerVoiceBargeInCorrection(fallbackMockCorrection: String? = null): Boolean {
+        val controller = liveVoiceSessionController ?: return false
+        val startedMic = controller.beginBargeInCapture()
+        if (!startedMic && !fallbackMockCorrection.isNullOrBlank()) {
+            return controller.submitSpokenCorrection(fallbackMockCorrection) != null
+        }
+        return startedMic
+    }
+
     fun dismissCompletedBanner() {
         agentOrchestrator.resetToIdle()
     }
@@ -141,6 +158,8 @@ class CommandHubViewModel(
         private val routineDao: RoutineDao,
         private val taskRunDao: TaskRunDao,
         private val agentOrchestrator: AgentOrchestrator,
+        private val screenGuardianMonitor: ScreenGuardianMonitor? = null,
+        private val liveVoiceSessionController: LiveVoiceSessionController? = null,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -150,6 +169,8 @@ class CommandHubViewModel(
                 routineDao = routineDao,
                 taskRunDao = taskRunDao,
                 agentOrchestrator = agentOrchestrator,
+                screenGuardianMonitor = screenGuardianMonitor,
+                liveVoiceSessionController = liveVoiceSessionController,
             ) as T
         }
     }

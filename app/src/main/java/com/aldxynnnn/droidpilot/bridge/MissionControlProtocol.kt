@@ -1,16 +1,21 @@
 package com.aldxynnnn.droidpilot.bridge
 
 import com.aldxynnnn.droidpilot.core.agent.AgentRunUiState
+import com.aldxynnnn.droidpilot.core.agent.guardian.GuardianSanitizer
 import com.aldxynnnn.droidpilot.core.model.AgentPhase
 import com.aldxynnnn.droidpilot.core.model.AgentRunMode
 import com.aldxynnnn.droidpilot.core.model.AgentState
 import com.aldxynnnn.droidpilot.core.model.BrainGraphNode
+import com.aldxynnnn.droidpilot.core.model.GuardianAlert
+import com.aldxynnnn.droidpilot.core.model.LiveCorrectionContext
 import com.aldxynnnn.droidpilot.core.model.MissionControlCommand
 import com.aldxynnnn.droidpilot.core.model.MissionControlCommandType
 import com.aldxynnnn.droidpilot.core.model.MissionControlEvent
 import com.aldxynnnn.droidpilot.core.model.MissionControlEventType
 import com.aldxynnnn.droidpilot.core.model.MissionControlMetrics
 import com.aldxynnnn.droidpilot.core.model.PendingSafetyPayload
+import com.aldxynnnn.droidpilot.core.model.StepTelemetrySource
+import com.aldxynnnn.droidpilot.core.model.VoiceInterruptPayload
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.ByteArrayOutputStream
@@ -39,6 +44,10 @@ interface MissionControlCommandHandler {
     fun stopMission(): Result<String>
     fun resolveSafetyGate(approved: Boolean): Result<String>
     suspend fun importSkillJson(rawJson: String): Result<String>
+    fun submitVoiceInterrupt(correctionText: String): Result<String> =
+        Result.failure(UnsupportedOperationException("Voice interrupt belum dikonfigurasi."))
+    fun resolveGuardianAction(action: String): Result<String> =
+        Result.failure(UnsupportedOperationException("Screen Guardian belum dikonfigurasi."))
 }
 
 /**
@@ -194,6 +203,33 @@ object MissionControlProtocol {
                 }
             }
 
+            MissionControlCommandType.VOICE_INTERRUPT -> {
+                val liveState = handler.currentUiState()
+                val correction = command.correctionText?.trim().orEmpty()
+                when {
+                    correction.isEmpty() ->
+                        Result.failure(IllegalArgumentException("Field 'correctionText' wajib diisi untuk VOICE_INTERRUPT."))
+                    liveState.status == AgentState.BLOCKED_BY_SAFETY ->
+                        Result.failure(SecurityException("App Blocklist SafetyGuard tidak dapat di-bypass melalui VOICE_INTERRUPT."))
+                    liveState.status != AgentState.RUNNING &&
+                        liveState.status != AgentState.PAUSED &&
+                        liveState.status != AgentState.WAITING_CONFIRMATION ->
+                        Result.failure(IllegalStateException("Tidak ada misi aktif untuk dipotong dengan koreksi suara."))
+                    else -> handler.submitVoiceInterrupt(correction)
+                }
+            }
+
+            MissionControlCommandType.GUARDIAN_ACTION -> {
+                val guardianAction = command.guardianAction?.trim()?.uppercase().orEmpty()
+                if (guardianAction != GUARDIAN_ACTION_SAFE_RETURN && guardianAction != GUARDIAN_ACTION_DISMISS_ONCE) {
+                    Result.failure(
+                        IllegalArgumentException("Field 'guardianAction' harus SAFE_RETURN atau DISMISS_ONCE."),
+                    )
+                } else {
+                    handler.resolveGuardianAction(guardianAction)
+                }
+            }
+
             MissionControlCommandType.PING -> Result.success("pong")
         }
 
@@ -275,12 +311,80 @@ object MissionControlProtocol {
             AgentPhase.RESEARCHING,
             -> BrainGraphNode.AI_PLAN
             AgentPhase.VISION_FALLBACK -> BrainGraphNode.VISION_FALLBACK
+            AgentPhase.INTERRUPTED_REPLAN -> BrainGraphNode.VOICE_INTERRUPT
             AgentPhase.RECOVERING,
             AgentPhase.COMPLETED,
             -> BrainGraphNode.VERIFY
             else -> BrainGraphNode.OBSERVE
         }
     }
+
+    /**
+     * Membuat event `VOICE_INTERRUPT` yang aman untuk disiarkan ke Web Mission Control Studio v3.0.
+     */
+    fun createVoiceInterruptEvent(
+        correction: LiveCorrectionContext,
+        deviceModel: String = "Android",
+        timestamp: Long = System.currentTimeMillis(),
+    ): MissionControlEvent {
+        return MissionControlEvent(
+            type = MissionControlEventType.VOICE_INTERRUPT,
+            timestamp = timestamp,
+            deviceModel = deviceModel,
+            goal = correction.originalGoal,
+            status = AgentState.RUNNING.name,
+            phase = AgentPhase.INTERRUPTED_REPLAN.name,
+            activeNode = BrainGraphNode.VOICE_INTERRUPT,
+            targetLabel = correction.targetHint ?: "Live Voice Re-Plan",
+            thought = "Mid-flight voice interrupt: \"${correction.correctionInstruction}\" -> ${correction.spokenAcknowledgment}",
+            actionSummary = "Re-Plan • ${correction.spokenAcknowledgment}",
+            stepSource = StepTelemetrySource.VOICE_INTERRUPT,
+            stepNumber = correction.interruptedStepNumber,
+            succeeded = true,
+            voiceInterrupt = VoiceInterruptPayload(
+                originalGoal = correction.originalGoal,
+                correctionText = correction.correctionInstruction,
+                spokenAcknowledgment = correction.spokenAcknowledgment,
+                interruptedStep = correction.interruptedStepNumber,
+                cancelledQueuedAction = correction.cancelledQueuedAction,
+                isAbortToHome = correction.isAbortToHome,
+            ),
+        )
+    }
+
+    /**
+     * Membuat event `GUARDIAN_ALERT` tersanitasi — menjamin angka OTP/PIN/CVV dan teks mentah
+     * layar TIDAK PERNAH ikut disiarkan ke WebSocket.
+     */
+    fun createGuardianAlertEvent(
+        alert: GuardianAlert,
+        resolvedAction: String? = null,
+        deviceModel: String = "Android",
+        timestamp: Long = System.currentTimeMillis(),
+    ): MissionControlEvent {
+        val safePayload = GuardianSanitizer.toSafeTelemetryPayload(alert, resolvedAction)
+        return MissionControlEvent(
+            type = MissionControlEventType.GUARDIAN_ALERT,
+            timestamp = timestamp,
+            deviceModel = deviceModel,
+            status = if (resolvedAction == null) "GUARDIAN_ALERT" else "GUARDIAN_RESOLVED",
+            phase = "SCREEN_GUARDIAN",
+            activeNode = BrainGraphNode.SCREEN_GUARDIAN,
+            targetLabel = safePayload.packageName,
+            thought = safePayload.reason,
+            actionSummary = if (resolvedAction == null) {
+                "Guardian 0-Token • ${safePayload.title}"
+            } else {
+                "Guardian • $resolvedAction"
+            },
+            stepSource = StepTelemetrySource.GUARDIAN_LOCAL,
+            succeeded = true,
+            guardianAlert = safePayload,
+        )
+    }
+
+    const val GUARDIAN_ACTION_SAFE_RETURN = "SAFE_RETURN"
+    const val GUARDIAN_ACTION_DISMISS_ONCE = "DISMISS_ONCE"
 
     /**
      * Mengenkode payload teks ke frame WebSocket server-to-client (unmasked sesuai RFC 6455).

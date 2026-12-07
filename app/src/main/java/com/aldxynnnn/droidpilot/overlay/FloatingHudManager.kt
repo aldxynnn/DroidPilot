@@ -31,6 +31,8 @@ import com.aldxynnnn.droidpilot.core.agent.PendingConfirmation
 import com.aldxynnnn.droidpilot.core.model.AgentPhase
 import com.aldxynnnn.droidpilot.core.model.AgentRunMode
 import com.aldxynnnn.droidpilot.core.model.AgentState
+import com.aldxynnnn.droidpilot.core.model.GuardianAlert
+import com.aldxynnnn.droidpilot.core.model.GuardianSeverity
 import com.aldxynnnn.droidpilot.core.model.ResearchComparisonReport
 import com.aldxynnnn.droidpilot.core.model.ResearchFinding
 import kotlin.math.roundToInt
@@ -58,6 +60,9 @@ class FloatingHudManager(
     private val onDismissComparison: () -> Unit = onStop,
     private val onFinishRecording: () -> Unit = {},
     private val onCancelRecording: () -> Unit = onStop,
+    private val onVoiceInterrupt: () -> Unit = {},
+    private val onGuardianSafeReturn: () -> Unit = {},
+    private val onGuardianDismissOnce: () -> Unit = {},
 ) {
     private val appContext = context.applicationContext
     private val windowManager = appContext.getSystemService(WindowManager::class.java)
@@ -68,6 +73,10 @@ class FloatingHudManager(
     private var isAttached = false
 
     private var isRecordingMode = false
+    private var isAgentHudVisible = false
+    private var isVoiceBargeInListening = false
+    private var activeVoicePartialText = ""
+    private var activeGuardianAlert: GuardianAlert? = null
     private var activeComparisonReport: ResearchComparisonReport? = null
     private var selectedFindingIndex: Int = 0
 
@@ -78,6 +87,7 @@ class FloatingHudManager(
     private lateinit var phaseBadgeText: TextView
     private lateinit var stepBadgeText: TextView
     private lateinit var statusText: TextView
+    private lateinit var voiceInterruptButton: Button
     private lateinit var pauseResumeButton: Button
     private lateinit var stopButton: Button
     private var pulseAnimator: ObjectAnimator? = null
@@ -105,17 +115,28 @@ class FloatingHudManager(
     private lateinit var comparisonCloseButton: Button
     private lateinit var comparisonOpenSourceButton: Button
 
+    private lateinit var guardianAlertCard: LinearLayout
+    private lateinit var guardianBadgeText: TextView
+    private lateinit var guardianTitleText: TextView
+    private lateinit var guardianDescriptionText: TextView
+    private lateinit var guardianPackageHintText: TextView
+    private lateinit var guardianSafeReturnButton: Button
+    private lateinit var guardianDismissOnceButton: Button
+
     fun render(state: AgentRunUiState) {
         runOnMain {
             isRecordingMode = false
             val hasComparisonCard = state.status == AgentState.COMPLETED && state.researchComparison != null
-            val shouldShow = state.status == AgentState.RUNNING ||
+            val shouldShowAgent = state.status == AgentState.RUNNING ||
                 state.status == AgentState.GUIDING ||
                 state.status == AgentState.PAUSED ||
                 state.status == AgentState.WAITING_CONFIRMATION ||
                 hasComparisonCard
 
-            if (!shouldShow || !Settings.canDrawOverlays(appContext)) {
+            isAgentHudVisible = shouldShowAgent
+
+            val hasGuardian = activeGuardianAlert != null
+            if ((!shouldShowAgent && !hasGuardian) || !Settings.canDrawOverlays(appContext)) {
                 hideInternal()
                 return@runOnMain
             }
@@ -123,10 +144,93 @@ class FloatingHudManager(
             ensureAttached()
             if (!isAttached) return@runOnMain
 
-            bindPill(state, hasComparisonCard)
-            bindGuidanceCard(state)
-            bindConfirmation(state)
-            bindComparisonCard(state.researchComparison.takeIf { hasComparisonCard })
+            pillRow.visibility = if (shouldShowAgent) View.VISIBLE else View.GONE
+            if (shouldShowAgent) {
+                bindPill(state, hasComparisonCard)
+                bindGuidanceCard(state)
+                bindConfirmation(state)
+                bindComparisonCard(state.researchComparison.takeIf { hasComparisonCard })
+            } else {
+                guidanceCard.visibility = View.GONE
+                confirmationCard.visibility = View.GONE
+                comparisonCard.visibility = View.GONE
+            }
+            bindGuardianAlert(activeGuardianAlert)
+            updateLayoutSafely()
+        }
+    }
+
+    /**
+     * Memperbarui indikator status mikrofon saat pengguna menekan **Potong & Koreksi**
+     * (barge-in suara mid-flight).
+     */
+    fun renderVoiceBargeInListening(isListening: Boolean, partialTranscript: String = "") {
+        runOnMain {
+            isVoiceBargeInListening = isListening
+            activeVoicePartialText = partialTranscript.trim()
+            if (!isAttached || !isAgentHudVisible) return@runOnMain
+
+            if (isListening) {
+                val style = resolvePhaseVisual(AgentPhase.INTERRUPTED_REPLAN)
+                phaseBadgeText.text = "Dengar"
+                phaseBadgeText.setTextColor(style.textColor)
+                phaseBadgeText.background = roundedRect(
+                    fillColor = style.chipBgColor,
+                    strokeColor = style.chipBorderColor,
+                    strokeWidthPx = dp(1),
+                    radiusPx = dp(999).toFloat(),
+                )
+                statusText.text = activeVoicePartialText.ifBlank { "Ucapkan koreksi Anda..." }
+                voiceInterruptButton.text = "Kirim"
+                voiceInterruptButton.background = roundedRect(
+                    fillColor = COLOR_ACCENT_SOLID_BTN,
+                    strokeColor = COLOR_ACCENT,
+                    strokeWidthPx = dp(1),
+                    radiusPx = dp(999).toFloat(),
+                )
+            } else {
+                voiceInterruptButton.text = "Potong"
+                voiceInterruptButton.background = roundedRect(
+                    fillColor = COLOR_ACCENT_BG,
+                    strokeColor = COLOR_ACCENT_BORDER,
+                    strokeWidthPx = dp(1),
+                    radiusPx = dp(999).toFloat(),
+                )
+            }
+            updateLayoutSafely()
+        }
+    }
+
+    /**
+     * Menampilkan atau menutup kartu peringatan **Zero-Token Screen Guardian** secara instan
+     * di atas layar aplikasi target (dapat tampil mandiri meskipun tidak ada misi aktif).
+     */
+    fun renderGuardianAlert(alert: GuardianAlert?) {
+        runOnMain {
+            activeGuardianAlert = alert
+            if (alert == null) {
+                if (isAttached) {
+                    guardianAlertCard.visibility = View.GONE
+                    if (!isAgentHudVisible && !isRecordingMode) {
+                        hideInternal()
+                    } else {
+                        updateLayoutSafely()
+                    }
+                }
+                return@runOnMain
+            }
+
+            if (!Settings.canDrawOverlays(appContext)) return@runOnMain
+            ensureAttached()
+            if (!isAttached) return@runOnMain
+
+            if (!isAgentHudVisible && !isRecordingMode) {
+                pillRow.visibility = View.GONE
+                guidanceCard.visibility = View.GONE
+                confirmationCard.visibility = View.GONE
+                comparisonCard.visibility = View.GONE
+            }
+            bindGuardianAlert(alert)
             updateLayoutSafely()
         }
     }
@@ -145,9 +249,12 @@ class FloatingHudManager(
             }
 
             isRecordingMode = true
+            isAgentHudVisible = false
             ensureAttached()
             if (!isAttached) return@runOnMain
 
+            pillRow.visibility = View.VISIBLE
+            voiceInterruptButton.visibility = View.GONE
             guidanceCard.visibility = View.GONE
             confirmationCard.visibility = View.GONE
             comparisonCard.visibility = View.GONE
@@ -194,6 +301,10 @@ class FloatingHudManager(
     fun hide() {
         runOnMain {
             isRecordingMode = false
+            isAgentHudVisible = false
+            isVoiceBargeInListening = false
+            activeVoicePartialText = ""
+            activeGuardianAlert = null
             activeComparisonReport = null
             hideInternal()
         }
@@ -320,6 +431,7 @@ class FloatingHudManager(
 
         when {
             hasComparisonCard -> {
+                voiceInterruptButton.visibility = View.GONE
                 pauseResumeButton.visibility = View.GONE
                 stopButton.text = "Tutup"
                 stopButton.background = roundedRect(
@@ -330,6 +442,8 @@ class FloatingHudManager(
                 )
             }
             state.status == AgentState.WAITING_CONFIRMATION -> {
+                voiceInterruptButton.visibility = View.VISIBLE
+                voiceInterruptButton.text = if (isVoiceBargeInListening) "Dengar" else "Potong"
                 pauseResumeButton.visibility = View.GONE
                 stopButton.text = "STOP"
                 stopButton.background = roundedRect(
@@ -340,6 +454,7 @@ class FloatingHudManager(
                 )
             }
             state.status == AgentState.GUIDING -> {
+                voiceInterruptButton.visibility = View.GONE
                 pauseResumeButton.visibility = View.GONE
                 stopButton.text = "Tutup"
                 stopButton.background = roundedRect(
@@ -350,6 +465,14 @@ class FloatingHudManager(
                 )
             }
             else -> {
+                voiceInterruptButton.visibility = View.VISIBLE
+                voiceInterruptButton.text = if (isVoiceBargeInListening) "Dengar" else "Potong"
+                voiceInterruptButton.background = roundedRect(
+                    fillColor = if (isVoiceBargeInListening) COLOR_ACCENT_SOLID_BTN else COLOR_ACCENT_BG,
+                    strokeColor = if (isVoiceBargeInListening) COLOR_ACCENT else COLOR_ACCENT_BORDER,
+                    strokeWidthPx = dp(1),
+                    radiusPx = dp(999).toFloat(),
+                )
                 pauseResumeButton.visibility = View.VISIBLE
                 pauseResumeButton.text = if (state.status == AgentState.PAUSED) "Lanjut" else "Jeda"
                 stopButton.text = "STOP"
@@ -634,6 +757,12 @@ class FloatingHudManager(
             chipBgColor = COLOR_ACCENT_BG,
             chipBorderColor = COLOR_ACCENT_BORDER,
         )
+        AgentPhase.INTERRUPTED_REPLAN -> PhaseVisual(
+            dotColor = COLOR_ACCENT,
+            textColor = Color.WHITE,
+            chipBgColor = COLOR_ACCENT_SOLID_BTN,
+            chipBorderColor = COLOR_ACCENT,
+        )
         AgentPhase.RECORDING -> PhaseVisual(
             dotColor = COLOR_RECORDING_DOT,
             textColor = COLOR_RECORDING_TEXT,
@@ -800,6 +929,14 @@ class FloatingHudManager(
             setPadding(dp(6), 0, dp(6), 0)
         }
 
+        voiceInterruptButton = createPillButton(
+            label = "Potong",
+            bgColor = COLOR_ACCENT_BG,
+            strokeColor = COLOR_ACCENT_BORDER,
+            hapticKind = HapticKind.CONFIRM,
+            onClick = onVoiceInterrupt,
+        )
+
         pauseResumeButton = createPillButton(
             label = "Jeda",
             bgColor = COLOR_SURFACE_ELEVATED,
@@ -839,6 +976,13 @@ class FloatingHudManager(
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
         pillRow.addView(
+            voiceInterruptButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginEnd = dp(5) },
+        )
+        pillRow.addView(
             pauseResumeButton,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -861,6 +1005,15 @@ class FloatingHudManager(
         root.addView(
             pillRow,
             LinearLayout.LayoutParams(maxPillWidth, LinearLayout.LayoutParams.WRAP_CONTENT),
+        )
+
+        // Kartu Instant Guardian Alert v3.0 (Zero-Token Anti-Scam & Privacy Shield)
+        guardianAlertCard = buildGuardianAlertCard()
+        root.addView(
+            guardianAlertCard,
+            LinearLayout.LayoutParams(cardWidth, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            },
         )
 
         // Kartu Co-Pilot AR Guidance
@@ -891,6 +1044,138 @@ class FloatingHudManager(
         )
 
         return root
+    }
+
+    private fun bindGuardianAlert(alert: GuardianAlert?) {
+        if (alert == null) {
+            guardianAlertCard.visibility = View.GONE
+            return
+        }
+
+        val wasHidden = guardianAlertCard.visibility != View.VISIBLE
+        guardianAlertCard.visibility = View.VISIBLE
+        if (wasHidden) {
+            guardianAlertCard.alpha = 0f
+            guardianAlertCard.translationY = -dp(10).toFloat()
+            guardianAlertCard.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(190L)
+                .start()
+        }
+
+        val severityTag = if (alert.severity == GuardianSeverity.CRITICAL) "KRITIS" else "PERINGATAN"
+        guardianBadgeText.text = "GUARDIAN $severityTag • 0-TOKEN LOKAL"
+        guardianTitleText.text = alert.title
+        guardianDescriptionText.text = alert.description
+        val sourceSuffix = alert.sourcePackage?.takeIf { it.isNotBlank() }?.let { " • asal: $it" }.orEmpty()
+        guardianPackageHintText.text = "Paket: ${alert.packageName}$sourceSuffix • Nol data dikirim ke cloud"
+    }
+
+    private fun buildGuardianAlertCard(): LinearLayout {
+        val card = LinearLayout(appContext).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            background = roundedRect(
+                fillColor = COLOR_OBSIDIAN_CARD,
+                strokeColor = COLOR_DANGER_BTN_BORDER,
+                strokeWidthPx = dp(2),
+                radiusPx = dp(18).toFloat(),
+            )
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            elevation = dp(18).toFloat()
+        }
+
+        guardianBadgeText = TextView(appContext).apply {
+            setTextColor(COLOR_RECORDING_TEXT)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.06f
+            background = roundedRect(
+                fillColor = COLOR_RECORDING_BG,
+                strokeColor = COLOR_RECORDING_BORDER,
+                strokeWidthPx = dp(1),
+                radiusPx = dp(999).toFloat(),
+            )
+            setPadding(dp(10), dp(3), dp(10), dp(3))
+        }
+
+        guardianTitleText = TextView(appContext).apply {
+            setTextColor(COLOR_TEXT_PRIMARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(8), 0, 0)
+        }
+
+        guardianDescriptionText = TextView(appContext).apply {
+            setTextColor(COLOR_TEXT_SECONDARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setLineSpacing(dp(2).toFloat(), 1f)
+            setPadding(0, dp(6), 0, dp(8))
+        }
+
+        guardianPackageHintText = TextView(appContext).apply {
+            setTextColor(COLOR_ACCENT_TEXT)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.MONOSPACE
+            background = roundedRect(
+                fillColor = COLOR_DEEP_SURFACE,
+                strokeColor = COLOR_BORDER_SUBTLE,
+                strokeWidthPx = dp(1),
+                radiusPx = dp(10).toFloat(),
+            )
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+        }
+
+        val actionRow = LinearLayout(appContext).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, dp(12), 0, 0)
+        }
+
+        guardianDismissOnceButton = createPillButton(
+            label = "Abaikan Sekali",
+            bgColor = COLOR_SURFACE_ELEVATED,
+            strokeColor = COLOR_BORDER_SUBTLE,
+            hapticKind = HapticKind.TAP,
+            onClick = onGuardianDismissOnce,
+        )
+
+        guardianSafeReturnButton = createPillButton(
+            label = "Kembali Aman",
+            bgColor = COLOR_CONFIRM_BTN,
+            strokeColor = COLOR_CONFIRM_BTN_BORDER,
+            hapticKind = HapticKind.CONFIRM,
+            onClick = onGuardianSafeReturn,
+        )
+
+        actionRow.addView(
+            guardianDismissOnceButton,
+            LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(8) },
+        )
+        actionRow.addView(
+            guardianSafeReturnButton,
+            LinearLayout.LayoutParams(0, dp(40), 1.15f),
+        )
+
+        card.addView(
+            guardianBadgeText,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        card.addView(guardianTitleText)
+        card.addView(guardianDescriptionText)
+        card.addView(
+            guardianPackageHintText,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        card.addView(actionRow)
+        return card
     }
 
     private fun buildGuidanceCard(): LinearLayout {

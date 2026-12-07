@@ -60,6 +60,7 @@ enum class AgentPhase(val hudLabel: String) {
     RESEARCHING("Researching"),
     RECORDING("Recording"),
     RECOVERING("Recovering"),
+    INTERRUPTED_REPLAN("Re-Plan"),
     SAFETY_PAUSE("Safety Pause"),
     PAUSED("Paused"),
     COMPLETED("Done"),

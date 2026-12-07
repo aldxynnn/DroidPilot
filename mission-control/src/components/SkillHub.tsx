@@ -5,23 +5,26 @@ import {
   Code2,
   Copy,
   Download,
+  Pencil,
   QrCode,
   ShieldAlert,
   UploadCloud,
   Zap,
 } from 'lucide-react';
 import { PRESET_SKILLS } from '../data/presetSkills';
-import type { PresetSkillEntry } from '../types/missionControl';
+import type { PresetSkillEntry, SkillJsonDocument } from '../types/missionControl';
 
 interface SkillHubProps {
   isConnected: boolean;
   onImportToAndroid: (skillJson: string, skillName: string) => void;
+  onEditInBuilder?: (doc: SkillJsonDocument) => void;
   onNotify: (msg: string) => void;
 }
 
 export const SkillHub: React.FC<SkillHubProps> = ({
   isConnected,
   onImportToAndroid,
+  onEditInBuilder,
   onNotify,
 }) => {
   const [selectedId, setSelectedId] = useState<string>(PRESET_SKILLS[0].id);
@@ -169,6 +172,17 @@ export const SkillHub: React.FC<SkillHubProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {onEditInBuilder && (
+                <button
+                  type="button"
+                  onClick={() => onEditInBuilder(selected.document)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#38BDF8]/40 bg-[#142333] px-3 py-1.5 text-xs font-semibold text-[#7DD3FC] transition-colors hover:bg-[#193046]"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  <span>Edit in Builder</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={handleCopyJson}

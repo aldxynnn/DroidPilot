@@ -3,6 +3,7 @@ package com.aldxynnnn.droidpilot.core.agent.planner
 import com.aldxynnnn.droidpilot.core.agent.AgentPlanner
 import com.aldxynnnn.droidpilot.core.agent.LlmPlanResponse
 import com.aldxynnnn.droidpilot.core.agent.StepHistoryItem
+import com.aldxynnnn.droidpilot.core.agent.voice.MidFlightInterruptCoordinator
 import com.aldxynnnn.droidpilot.core.model.AgentAction
 import com.aldxynnnn.droidpilot.core.model.AgentActionType
 import com.aldxynnnn.droidpilot.core.model.CompressedScreen
@@ -65,6 +66,17 @@ class MockAiProvider(
             return planMockSkillSelfHeal(
                 goal = goal,
                 screen = screen,
+                failureContext = failureContext,
+            )
+        }
+
+        // Jalur simulasi Mid-Flight Voice Interrupt v3.0 ("True Jarvis" Barge-In)
+        if (!failureContext.isNullOrBlank() &&
+            failureContext.contains(MidFlightInterruptCoordinator.LIVE_VOICE_CORRECTION_MARKER)
+        ) {
+            return planMockVoiceInterruptReplan(
+                screen = screen,
+                history = history,
                 failureContext = failureContext,
             )
         }
@@ -285,6 +297,60 @@ class MockAiProvider(
                 text = if (actionType == AgentActionType.TYPE) requiredInput else null,
                 tapX = chosenMark.centerX,
                 tapY = chosenMark.centerY,
+            ),
+            latencyMs = simulatedLatencyMs,
+        )
+    }
+
+    private fun planMockVoiceInterruptReplan(
+        screen: CompressedScreen,
+        history: List<StepHistoryItem>,
+        failureContext: String,
+    ): LlmPlanResponse {
+        val correctionInstruction = CORRECTION_INSTRUCTION_REGEX.find(failureContext)?.groupValues?.getOrNull(1)
+            ?.trim()
+            .orEmpty()
+        val targetHint = TARGET_HINT_REGEX.find(failureContext)?.groupValues?.getOrNull(1)
+            ?.trim()
+            .orEmpty()
+
+        if (MidFlightInterruptCoordinator.detectAbortToHome(correctionInstruction)) {
+            return LlmPlanResponse(
+                action = AgentAction(
+                    thought = "[MockAI Voice Re-Plan] Menerima instruksi batal; kembali ke halaman awal.",
+                    action = AgentActionType.HOME,
+                ),
+                latencyMs = simulatedLatencyMs,
+            )
+        }
+
+        val attemptedNodeIds = history
+            .filter { it.screenHash == screen.screenHash && it.action == AgentActionType.CLICK }
+            .mapNotNull { it.targetNodeId }
+            .toSet()
+
+        val searchQuery = targetHint.ifBlank { correctionInstruction }
+        val freshNodes = screen.nodes.filter { it.id !in attemptedNodeIds }
+        val correctedNode = findBestMatchingNode(searchQuery, freshNodes)
+            ?: findBestMatchingNode(searchQuery, screen.nodes)
+            ?: freshNodes.firstOrNull { it.clickable }
+
+        if (correctedNode != null) {
+            return LlmPlanResponse(
+                action = AgentAction(
+                    thought = "[MockAI Voice Re-Plan] Koreksi suara diterima ('$correctionInstruction') — langsung beralih ke '${correctedNode.displayLabel()}' tanpa mengulang misi.",
+                    action = AgentActionType.CLICK,
+                    targetNodeId = correctedNode.id,
+                ),
+                latencyMs = simulatedLatencyMs,
+            )
+        }
+
+        return LlmPlanResponse(
+            action = AgentAction(
+                thought = "[MockAI Voice Re-Plan] Menyesuaikan arah sesuai koreksi '$correctionInstruction' pada ${screen.packageName}.",
+                action = AgentActionType.DONE,
+                text = "[MockAI Voice Re-Plan] Arah diperbarui sesuai koreksi: '$correctionInstruction'.",
             ),
             latencyMs = simulatedLatencyMs,
         )
@@ -517,6 +583,8 @@ class MockAiProvider(
         const val DEFAULT_SIMULATED_LATENCY_MS = 280L
         const val SKILL_SELF_HEAL_MARKER = "[SKILL_SELF_HEAL]"
         private val REQUIRED_INPUT_REGEX = Regex("""Required inputText='([^']*)'""")
+        private val CORRECTION_INSTRUCTION_REGEX = Regex("""CorrectionInstruction='([^']*)'""")
+        private val TARGET_HINT_REGEX = Regex("""TargetHint='([^']*)'""")
         private val TOKEN_SPLIT_REGEX = Regex("[^a-zA-Z0-9]+")
         private val QUERY_STOP_WORDS = setOf(
             "buka", "open", "tolong", "please", "mana", "dimana", "where", "cara", "how",

@@ -14,17 +14,20 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.aldxynnnn.droidpilot.BuildConfig
 import com.aldxynnnn.droidpilot.DroidPilotApplication
 import com.aldxynnnn.droidpilot.MainActivity
 import com.aldxynnnn.droidpilot.core.accessibility.AgentAccessibilityService
 import com.aldxynnnn.droidpilot.core.accessibility.skills.SkillRecorder
 import com.aldxynnnn.droidpilot.core.agent.AgentOrchestrator
 import com.aldxynnnn.droidpilot.core.agent.AgentRunUiState
+import com.aldxynnnn.droidpilot.core.agent.voice.LiveVoiceSessionController
 import com.aldxynnnn.droidpilot.core.data.settings.SettingsRepository
 import com.aldxynnnn.droidpilot.core.model.AgentPhase
 import com.aldxynnnn.droidpilot.core.model.AgentRunMode
 import com.aldxynnnn.droidpilot.core.model.AgentState
 import com.aldxynnnn.droidpilot.core.model.ResearchFinding
+import com.aldxynnnn.droidpilot.guardian.ScreenGuardianMonitor
 import com.aldxynnnn.droidpilot.overlay.ArGuidanceOverlayManager
 import com.aldxynnnn.droidpilot.overlay.FloatingHudManager
 import com.aldxynnnn.droidpilot.voice.VoiceSummarySpeaker
@@ -50,12 +53,15 @@ class AgentForegroundService : Service() {
     private lateinit var skillRecorder: SkillRecorder
     private lateinit var settingsRepository: SettingsRepository
     private lateinit var voiceSummarySpeaker: VoiceSummarySpeaker
+    private lateinit var liveVoiceSessionController: LiveVoiceSessionController
+    private lateinit var screenGuardianMonitor: ScreenGuardianMonitor
     private lateinit var notificationManager: NotificationManager
     private lateinit var floatingHudManager: FloatingHudManager
     private lateinit var arGuidanceOverlayManager: ArGuidanceOverlayManager
 
     private var stateObserverJob: Job? = null
     private var recordingObserverJob: Job? = null
+    private var voiceSessionObserverJob: Job? = null
     private var hasSeenActiveState = false
     private var hasSpokenCompletionForRunId: Long? = null
 
@@ -66,6 +72,8 @@ class AgentForegroundService : Service() {
         skillRecorder = container.skillRecorder
         settingsRepository = container.settingsRepository
         voiceSummarySpeaker = container.voiceSummarySpeaker
+        liveVoiceSessionController = container.liveVoiceSessionController
+        screenGuardianMonitor = container.screenGuardianMonitor
         notificationManager = getSystemService(NotificationManager::class.java)
         ensureNotificationChannels()
 
@@ -107,7 +115,17 @@ class AgentForegroundService : Service() {
             onCancelRecording = {
                 cancelSkillRecording()
             },
+            onVoiceInterrupt = {
+                handleHudVoiceInterruptTrigger()
+            },
+            onGuardianSafeReturn = {
+                screenGuardianMonitor.triggerSafeReturn()
+            },
+            onGuardianDismissOnce = {
+                screenGuardianMonitor.dismissActiveAlertOnce()
+            },
         )
+        observeVoiceSessionState()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -202,12 +220,45 @@ class AgentForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        liveVoiceSessionController.cancelBargeInCapture()
         stopRecordingInternals()
         stateObserverJob?.cancel()
+        voiceSessionObserverJob?.cancel()
         arGuidanceOverlayManager.hide()
         floatingHudManager.hide()
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    private fun observeVoiceSessionState() {
+        voiceSessionObserverJob?.cancel()
+        voiceSessionObserverJob = serviceScope.launch {
+            liveVoiceSessionController.state.collect { voiceState ->
+                floatingHudManager.renderVoiceBargeInListening(
+                    isListening = voiceState.isListeningForCorrection,
+                    partialTranscript = voiceState.partialTranscript,
+                )
+            }
+        }
+    }
+
+    private fun handleHudVoiceInterruptTrigger() {
+        if (liveVoiceSessionController.state.value.isListeningForCorrection) {
+            liveVoiceSessionController.cancelBargeInCapture()
+            return
+        }
+        val startedMic = liveVoiceSessionController.beginBargeInCapture()
+        if (!startedMic && BuildConfig.DEBUG) {
+            // Fallback simulasi Emulator DEBUG saat layanan SpeechRecognizer tidak tersedia.
+            serviceScope.launch {
+                val useMock = runCatching { settingsRepository.getSettings().useMockAiInDebug }.getOrDefault(false)
+                if (useMock) {
+                    liveVoiceSessionController.submitSpokenCorrection(
+                        "Tunggu, jangan yang itu, pilih yang warna hitam",
+                    )
+                }
+            }
+        }
     }
 
     private fun observeRecordingState() {

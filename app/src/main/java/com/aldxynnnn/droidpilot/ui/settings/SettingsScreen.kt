@@ -35,10 +35,12 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -87,6 +89,7 @@ import com.aldxynnnn.droidpilot.core.model.AppSettings
 import com.aldxynnnn.droidpilot.core.model.ConnectionTestResult
 import com.aldxynnnn.droidpilot.core.model.LlmMode
 import com.aldxynnnn.droidpilot.core.model.LlmProviderConfig
+import com.aldxynnnn.droidpilot.guardian.ScreenGuardianStatus
 import com.aldxynnnn.droidpilot.ui.components.DroidPilotCard
 import com.aldxynnnn.droidpilot.ui.components.TintedIconBox
 import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
@@ -134,10 +137,25 @@ fun SettingsScreen(
             AssistantVoiceCard(
                 isDefaultAssistant = isDefaultAssistant,
                 voiceSummaryEnabled = state.voiceSummaryEnabled,
+                liveVoiceBargeInEnabled = state.liveVoiceBargeInEnabled,
                 onOpenDefaultAssistantSettings = {
                     PermissionChecker.openDefaultAssistantSettings(context)
                 },
                 onVoiceSummaryChanged = viewModel::onVoiceSummaryEnabledChanged,
+                onLiveVoiceBargeInChanged = viewModel::onLiveVoiceBargeInEnabledChanged,
+            )
+        }
+
+        item {
+            ScreenGuardianCard(
+                enabled = state.screenGuardianEnabled,
+                guardianStatus = state.screenGuardianStatus,
+                onToggleEnabled = viewModel::onScreenGuardianEnabledChanged,
+                onTriggerDebugSimulation = if (BuildConfig.DEBUG) {
+                    viewModel::triggerGuardianDebugSimulation
+                } else {
+                    null
+                },
             )
         }
 
@@ -204,8 +222,10 @@ fun SettingsScreen(
 private fun AssistantVoiceCard(
     isDefaultAssistant: Boolean,
     voiceSummaryEnabled: Boolean,
+    liveVoiceBargeInEnabled: Boolean,
     onOpenDefaultAssistantSettings: () -> Unit,
     onVoiceSummaryChanged: (Boolean) -> Unit,
+    onLiveVoiceBargeInChanged: (Boolean) -> Unit,
 ) {
     val colors = DroidPilotTheme.colors
     DroidPilotCard(
@@ -306,6 +326,151 @@ private fun AssistantVoiceCard(
                         checkedTrackColor = colors.accentCyan,
                     ),
                 )
+            }
+
+            HorizontalDivider(color = colors.cardBorder)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Mic,
+                    contentDescription = null,
+                    tint = colors.accentCyan,
+                    modifier = Modifier.size(20.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "True Jarvis Mid-Flight Voice Interrupt",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "Potong dan koreksi arah agen di tengah eksekusi lewat Dynamic Pill HUD tanpa mengulang dari nol.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = liveVoiceBargeInEnabled,
+                    onCheckedChange = onLiveVoiceBargeInChanged,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                        checkedTrackColor = colors.accentCyan,
+                    ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScreenGuardianCard(
+    enabled: Boolean,
+    guardianStatus: ScreenGuardianStatus,
+    onToggleEnabled: (Boolean) -> Unit,
+    onTriggerDebugSimulation: (() -> Unit)?,
+) {
+    val colors = DroidPilotTheme.colors
+    DroidPilotCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        borderColor = if (enabled) colors.success.copy(alpha = 0.5f) else colors.cardBorder,
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                TintedIconBox(
+                    icon = Icons.Rounded.Shield,
+                    tint = if (enabled) colors.success else colors.accentCyan,
+                    containerColor = if (enabled) colors.successContainer else colors.runningContainer,
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Zero-Token Screen Guardian",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "Perisai Anti-Scam APK, OTP/PIN & Transfer Mendesak",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = onToggleEnabled,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                        checkedTrackColor = colors.success,
+                    ),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    color = if (enabled) colors.successContainer else colors.deepSurface,
+                    shape = CircleShape,
+                    border = BorderStroke(
+                        1.dp,
+                        if (enabled) colors.success.copy(alpha = 0.4f) else colors.cardBorder,
+                    ),
+                ) {
+                    Text(
+                        text = if (enabled) {
+                            "AKTIF • 100% LOKAL • 0 TOKEN"
+                        } else {
+                            "OPT-IN NONAKTIF • 0 DATA CLOUD"
+                        },
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        color = if (enabled) colors.success else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                if (guardianStatus.alertsDetectedCount > 0) {
+                    Text(
+                        text = "${guardianStatus.alertsDetectedCount} deteksi • ${guardianStatus.safeReturnsCount} aman",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = colors.accentCyan,
+                    )
+                }
+            }
+
+            Text(
+                text = "Memantau pola instalasi .apk dari chat/browser, permintaan paksa OTP/PIN/CVV, dan desakan transfer mencurigakan sepenuhnya di perangkat. Kode sensitif tidak pernah dicatat ke log atau dikirim ke server.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            if (onTriggerDebugSimulation != null) {
+                OutlinedButton(
+                    onClick = onTriggerDebugSimulation,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, colors.accentCyan.copy(alpha = 0.45f)),
+                ) {
+                    Text(
+                        text = "Simulasi Kartu Peringatan Guardian (DEBUG)",
+                        color = colors.accentCyan,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
         }
     }

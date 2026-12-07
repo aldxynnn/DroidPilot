@@ -59,6 +59,8 @@ data class AppSettings(
     val useMockAiInDebug: Boolean = false,
     val missionControlEnabled: Boolean = false,
     val missionControlPort: Int = DEFAULT_MISSION_CONTROL_PORT,
+    val screenGuardianEnabled: Boolean = false,
+    val liveVoiceBargeInEnabled: Boolean = true,
 ) {
     companion object {
         const val DEFAULT_MAX_STEPS = 15

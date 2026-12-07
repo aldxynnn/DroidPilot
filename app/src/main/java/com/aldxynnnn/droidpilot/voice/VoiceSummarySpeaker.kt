@@ -19,18 +19,39 @@ class VoiceSummarySpeaker(context: Context) {
     private var isInitialized = false
     private var isInitializing = false
     private var pendingUtterance: String? = null
+    private var pendingSpeechRate: Float = 1.05f
+    private var pendingUtteranceId: String = UTTERANCE_ID
 
     fun speakSummary(rawText: String) {
-        val spokenText = formatSpokenSummary(rawText)
+        speakFormatted(rawText = rawText, maxChars = DEFAULT_MAX_CHARS, speechRate = 1.05f, utteranceId = UTTERANCE_ID)
+    }
+
+    /**
+     * Membacakan konfirmasi singkat (*Spoken Acknowledgment*) untuk koreksi suara mid-flight
+     * atau aksi pengamanan Screen Guardian via Android [TextToSpeech].
+     */
+    fun speakAcknowledgment(rawText: String) {
+        speakFormatted(rawText = rawText, maxChars = ACK_MAX_CHARS, speechRate = 1.12f, utteranceId = ACK_UTTERANCE_ID)
+    }
+
+    private fun speakFormatted(
+        rawText: String,
+        maxChars: Int,
+        speechRate: Float,
+        utteranceId: String,
+    ) {
+        val spokenText = formatSpokenSummary(rawText, maxChars = maxChars)
         if (spokenText.isEmpty()) return
 
         runOnMain {
             if (isInitialized && tts != null) {
-                speakInternal(spokenText)
+                speakInternal(spokenText, speechRate, utteranceId)
                 return@runOnMain
             }
 
             pendingUtterance = spokenText
+            pendingSpeechRate = speechRate
+            pendingUtteranceId = utteranceId
             if (isInitializing) return@runOnMain
 
             isInitializing = true
@@ -41,9 +62,11 @@ class VoiceSummarySpeaker(context: Context) {
                         configureLanguage(tts)
                         isInitialized = true
                         val queued = pendingUtterance
+                        val queuedRate = pendingSpeechRate
+                        val queuedId = pendingUtteranceId
                         pendingUtterance = null
                         if (!queued.isNullOrBlank()) {
-                            speakInternal(queued)
+                            speakInternal(queued, queuedRate, queuedId)
                         }
                     } else {
                         isInitialized = false
@@ -76,11 +99,15 @@ class VoiceSummarySpeaker(context: Context) {
         }
     }
 
-    private fun speakInternal(text: String) {
+    private fun speakInternal(
+        text: String,
+        speechRate: Float = 1.05f,
+        utteranceId: String = UTTERANCE_ID,
+    ) {
         val engine = tts ?: return
         runCatching {
-            engine.setSpeechRate(1.05f)
-            engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, UTTERANCE_ID)
+            engine.setSpeechRate(speechRate)
+            engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
         }
     }
 
@@ -111,7 +138,9 @@ class VoiceSummarySpeaker(context: Context) {
 
     companion object {
         private const val UTTERANCE_ID = "droidpilot_summary_tts"
+        private const val ACK_UTTERANCE_ID = "droidpilot_ack_tts"
         private const val DEFAULT_MAX_CHARS = 240
+        private const val ACK_MAX_CHARS = 120
 
         private val MARKDOWN_TOKENS_REGEX = Regex("[*`#_~>]+")
         private val BULLET_PREFIX_REGEX = Regex("(?m)^\\s*[-•+]\\s+")

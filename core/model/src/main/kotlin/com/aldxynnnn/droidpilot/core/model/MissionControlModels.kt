@@ -14,6 +14,8 @@ enum class MissionControlCommandType {
     STOP,
     APPROVE_SAFETY,
     IMPORT_SKILL,
+    VOICE_INTERRUPT,
+    GUARDIAN_ACTION,
     PING,
 }
 
@@ -27,6 +29,8 @@ data class MissionControlCommand(
     val mode: AgentRunMode = AgentRunMode.AUTO_ACT,
     val approved: Boolean = true,
     val skillJson: String? = null,
+    val correctionText: String? = null,
+    val guardianAction: String? = null,
     val requestId: String? = null,
 )
 
@@ -41,6 +45,8 @@ enum class BrainGraphNode {
     FAST_REPLAY,
     AI_PLAN,
     VISION_FALLBACK,
+    VOICE_INTERRUPT,
+    SCREEN_GUARDIAN,
     SAFETY_GATE,
     VERIFY,
 }
@@ -54,6 +60,8 @@ enum class StepTelemetrySource {
     AI_PLAN,
     AI_HEALED,
     VISION_SOM,
+    VOICE_INTERRUPT,
+    GUARDIAN_LOCAL,
     SAFETY,
     RESEARCH,
 }
@@ -84,6 +92,8 @@ enum class MissionControlEventType {
     STATE_UPDATE,
     STEP_LOG,
     RESEARCH_RESULT,
+    VOICE_INTERRUPT,
+    GUARDIAN_ALERT,
     COMMAND_ACK,
     PONG,
 }
@@ -95,7 +105,7 @@ enum class MissionControlEventType {
 data class MissionControlEvent(
     val type: MissionControlEventType,
     val timestamp: Long = System.currentTimeMillis(),
-    val appVersion: String = "2.0.0",
+    val appVersion: String = "3.0.0",
     val deviceModel: String? = null,
     val taskRunId: Long? = null,
     val goal: String? = null,
@@ -114,6 +124,8 @@ data class MissionControlEvent(
     val metrics: MissionControlMetrics? = null,
     val pendingSafety: PendingSafetyPayload? = null,
     val researchComparison: ResearchComparisonReport? = null,
+    val voiceInterrupt: VoiceInterruptPayload? = null,
+    val guardianAlert: GuardianAlertPayload? = null,
     val finalSummary: String? = null,
     val errorMessage: String? = null,
     val command: MissionControlCommandType? = null,

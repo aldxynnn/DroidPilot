@@ -7,6 +7,8 @@ export type BrainGraphNode =
   | 'FAST_REPLAY'
   | 'AI_PLAN'
   | 'VISION_FALLBACK'
+  | 'VOICE_INTERRUPT'
+  | 'SCREEN_GUARDIAN'
   | 'SAFETY_GATE'
   | 'VERIFY';
 
@@ -15,6 +17,8 @@ export type StepTelemetrySource =
   | 'AI_PLAN'
   | 'AI_HEALED'
   | 'VISION_SOM'
+  | 'VOICE_INTERRUPT'
+  | 'GUARDIAN_LOCAL'
   | 'SAFETY'
   | 'RESEARCH';
 
@@ -25,6 +29,8 @@ export type MissionControlCommandType =
   | 'STOP'
   | 'APPROVE_SAFETY'
   | 'IMPORT_SKILL'
+  | 'VOICE_INTERRUPT'
+  | 'GUARDIAN_ACTION'
   | 'PING';
 
 export type MissionControlEventType =
@@ -32,8 +38,47 @@ export type MissionControlEventType =
   | 'STATE_UPDATE'
   | 'STEP_LOG'
   | 'RESEARCH_RESULT'
+  | 'VOICE_INTERRUPT'
+  | 'GUARDIAN_ALERT'
   | 'COMMAND_ACK'
   | 'PONG';
+
+export type GuardianThreatType =
+  | 'APK_SIDELOAD'
+  | 'OTP_PIN_PHISHING'
+  | 'URGENT_TRANSFER_SCAM';
+
+export type GuardianSeverity = 'HIGH' | 'CRITICAL';
+
+export interface VoiceInterruptPayload {
+  originalGoal: string;
+  correctionText: string;
+  spokenAcknowledgment: string;
+  interruptedStep: number;
+  cancelledQueuedAction?: string | null;
+  isAbortToHome: boolean;
+}
+
+export interface GuardianAlertPayload {
+  alertId: string;
+  threatType: GuardianThreatType;
+  severity: GuardianSeverity;
+  packageName: string;
+  sourcePackage?: string | null;
+  title: string;
+  reason: string;
+  resolvedAction?: 'SAFE_RETURN' | 'DISMISSED_ONCE' | null;
+}
+
+export interface UiDiffSummary {
+  packageName: string;
+  beforeHash: string;
+  afterHash: string;
+  changed: boolean;
+  addedLabels: string[];
+  removedLabels: string[];
+  summary: string;
+}
 
 export interface ResearchFinding {
   title: string;
@@ -66,6 +111,8 @@ export interface MissionControlMetrics {
   zeroTokenSteps: number;
   healedSteps: number;
   visionSteps: number;
+  voiceInterrupts?: number;
+  guardianAlerts?: number;
 }
 
 export interface MissionControlEvent {
@@ -90,6 +137,8 @@ export interface MissionControlEvent {
   metrics?: MissionControlMetrics;
   pendingSafety?: PendingSafetyPayload | null;
   researchComparison?: ResearchComparisonReport | null;
+  voiceInterrupt?: VoiceInterruptPayload | null;
+  guardianAlert?: GuardianAlertPayload | null;
   finalSummary?: string;
   errorMessage?: string;
   command?: MissionControlCommandType;
@@ -104,6 +153,8 @@ export interface MissionControlCommand {
   mode?: AgentRunMode;
   approved?: boolean;
   skillJson?: string;
+  correctionText?: string;
+  guardianAction?: 'SAFE_RETURN' | 'DISMISS_ONCE';
   requestId?: string;
 }
 
@@ -118,6 +169,7 @@ export interface TelemetryLogEntry {
   thought: string;
   durationMs: number;
   succeeded: boolean;
+  frameIndex?: number;
 }
 
 export interface VisionSomMarker {
@@ -136,6 +188,30 @@ export interface VisionSomSnapshot {
   packageName: string;
   markers: VisionSomMarker[];
   selectedMarkId: number | null;
+}
+
+export interface SessionReplayFrame {
+  frameIndex: number;
+  stepNumber: number;
+  timestamp: number;
+  status: string;
+  phase: string;
+  activeNode: BrainGraphNode;
+  visitedNodes: BrainGraphNode[];
+  nodeHitCounts: Record<BrainGraphNode, number>;
+  lastThought: string;
+  lastActionSummary: string;
+  metrics: MissionControlMetrics;
+  uiDiff: UiDiffSummary;
+  visionSnapshot: VisionSomSnapshot | null;
+  researchReport: ResearchComparisonReport | null;
+  pendingSafety: PendingSafetyPayload | null;
+  voiceInterrupt: VoiceInterruptPayload | null;
+  guardianAlert: GuardianAlertPayload | null;
+  safetyDecision?: 'PENDING' | 'APPROVED' | 'DENIED' | null;
+  finalSummary: string | null;
+  entry: TelemetryLogEntry;
+  timelineSnapshot: TelemetryLogEntry[];
 }
 
 export interface SemanticSelector {

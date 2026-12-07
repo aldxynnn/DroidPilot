@@ -103,17 +103,41 @@ const NODES: NodeDef[] = [
   },
 ];
 
-const SAFETY_NODE: NodeDef = {
-  id: 'SAFETY_GATE',
-  title: 'Safety Gate Firewall',
-  subtitle: 'Blocklist • Keyword Gate • Human Approval',
-  tag: 'GUARD',
-  x: 366,
-  y: 186,
-  w: 318,
-  h: 58,
-  accent: '#FBBF24',
-};
+const BOTTOM_GUARD_NODES: NodeDef[] = [
+  {
+    id: 'VOICE_INTERRUPT',
+    title: 'Voice Barge-In',
+    subtitle: 'Atomic Cancel • Live Re-Plan',
+    tag: 'JARVIS',
+    x: 24,
+    y: 192,
+    w: 274,
+    h: 60,
+    accent: '#38BDF8',
+  },
+  {
+    id: 'SAFETY_GATE',
+    title: 'Safety Gate Firewall',
+    subtitle: 'Blocklist • Keyword Gate • Human Approval',
+    tag: 'GUARD',
+    x: 334,
+    y: 192,
+    w: 332,
+    h: 60,
+    accent: '#FBBF24',
+  },
+  {
+    id: 'SCREEN_GUARDIAN',
+    title: 'Screen Guardian Shield',
+    subtitle: '0-Token Anti-Scam • APK / OTP Local',
+    tag: '0-TOK',
+    x: 702,
+    y: 192,
+    w: 324,
+    h: 60,
+    accent: '#F43F5E',
+  },
+];
 
 interface EdgeDef {
   from: BrainGraphNode;
@@ -129,9 +153,11 @@ const EDGES: EdgeDef[] = [
   { from: 'FAST_REPLAY', to: 'VISION_FALLBACK', d: 'M 684 46 C 702 46, 702 68, 720 68' },
   { from: 'AI_PLAN', to: 'VISION_FALLBACK', d: 'M 684 118 C 702 118, 702 92, 720 92' },
   { from: 'VISION_FALLBACK', to: 'VERIFY', d: 'M 868 80 L 904 80' },
-  { from: 'POPUP_GUARD', to: 'SAFETY_GATE', d: 'M 435 116 L 435 186' },
-  { from: 'AI_PLAN', to: 'SAFETY_GATE', d: 'M 612 148 L 612 186' },
-  { from: 'SAFETY_GATE', to: 'VERIFY', d: 'M 684 215 L 965 215 L 965 116' },
+  { from: 'VOICE_INTERRUPT', to: 'AI_PLAN', d: 'M 298 214 C 316 214, 316 142, 540 132' },
+  { from: 'POPUP_GUARD', to: 'SAFETY_GATE', d: 'M 435 116 L 435 192' },
+  { from: 'AI_PLAN', to: 'SAFETY_GATE', d: 'M 612 148 L 612 192' },
+  { from: 'OBSERVE', to: 'SCREEN_GUARDIAN', d: 'M 86 116 L 86 168 L 864 168 L 864 192' },
+  { from: 'SAFETY_GATE', to: 'VERIFY', d: 'M 666 222 L 686 222 L 686 158 L 965 158 L 965 116' },
 ];
 
 export const BrainGraph: React.FC<BrainGraphProps> = ({
@@ -142,7 +168,8 @@ export const BrainGraph: React.FC<BrainGraphProps> = ({
   status,
   lastActionSummary,
 }) => {
-  const isRunning = status === 'RUNNING' || status === 'WAITING_CONFIRMATION';
+  const isRunning =
+    status === 'RUNNING' || status === 'WAITING_CONFIRMATION' || status === 'GUARDIAN_ALERT';
 
   const renderNode = (node: NodeDef) => {
     const isActive = activeNode === node.id;
@@ -154,11 +181,7 @@ export const BrainGraph: React.FC<BrainGraphProps> = ({
       : isVisited
         ? 'rgba(56, 189, 248, 0.36)'
         : '#1F2633';
-    const fillColor = isActive
-      ? '#161D2A'
-      : isVisited
-        ? '#121620'
-        : '#0E1117';
+    const fillColor = isActive ? '#161D2A' : isVisited ? '#121620' : '#0E1117';
 
     return (
       <g key={node.id}>
@@ -172,7 +195,7 @@ export const BrainGraph: React.FC<BrainGraphProps> = ({
             fill="none"
             stroke={node.accent}
             strokeWidth={1.5}
-            opacity={0.45}
+            opacity={0.5}
             className="animate-node-ring"
           />
         )}
@@ -187,7 +210,6 @@ export const BrainGraph: React.FC<BrainGraphProps> = ({
           strokeWidth={isActive ? 1.75 : 1}
         />
 
-        {/* Top Accent Dot & Tag */}
         <circle
           cx={node.x + 14}
           cy={node.y + 17}
@@ -243,7 +265,7 @@ export const BrainGraph: React.FC<BrainGraphProps> = ({
         </text>
         <text
           x={node.x + 12}
-          y={node.y + (node.h > 64 ? 58 : 51)}
+          y={node.y + (node.h > 64 ? 58 : 52)}
           fill="#64748B"
           fontSize="10"
           fontFamily="Inter, sans-serif"
@@ -266,22 +288,32 @@ export const BrainGraph: React.FC<BrainGraphProps> = ({
               Live AI Brain Graph
             </h2>
             <p className="text-xs text-slate-400">
-              Hybrid 0-Token Reliability → Self-Healing → Multimodal Vision SoM Pipeline
+              0-Token Reliability → True Jarvis Voice Barge-In → Anti-Scam Guardian → Vision SoM
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#243044] bg-[#0B0E14] px-2.5 py-1 font-mono text-[11px] font-semibold text-[#38BDF8]">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] font-semibold ${
+              status === 'GUARDIAN_ALERT'
+                ? 'border-rose-500/45 bg-rose-950/40 text-rose-300'
+                : phase === 'INTERRUPTED_REPLAN'
+                  ? 'border-[#38BDF8]/60 bg-[#38BDF8]/20 text-[#BAE6FD]'
+                  : 'border-[#243044] bg-[#0B0E14] text-[#38BDF8]'
+            }`}
+          >
             <span
               className={`h-2 w-2 rounded-full ${
-                status === 'WAITING_CONFIRMATION'
-                  ? 'bg-amber-400 animate-pulse'
-                  : isRunning
-                    ? 'bg-[#38BDF8] animate-pulse'
-                    : status === 'COMPLETED'
-                      ? 'bg-emerald-400'
-                      : 'bg-slate-500'
+                status === 'GUARDIAN_ALERT'
+                  ? 'bg-rose-400 animate-pulse'
+                  : status === 'WAITING_CONFIRMATION'
+                    ? 'bg-amber-400 animate-pulse'
+                    : isRunning
+                      ? 'bg-[#38BDF8] animate-pulse'
+                      : status === 'COMPLETED'
+                        ? 'bg-emerald-400'
+                        : 'bg-slate-500'
               }`}
             />
             {phase}
@@ -291,10 +323,10 @@ export const BrainGraph: React.FC<BrainGraphProps> = ({
 
       <div className="overflow-x-auto rounded-xl border border-[#1B2230] bg-[#0A0D13] p-2">
         <svg
-          viewBox="0 0 1050 274"
-          className="h-auto w-full min-w-[760px]"
+          viewBox="0 0 1050 282"
+          className="h-auto w-full min-w-[780px]"
           role="img"
-          aria-label="DroidPilot Live AI Brain Graph"
+          aria-label="DroidPilot v3.0 Live AI Brain Graph"
         >
           <defs>
             <marker
@@ -321,7 +353,6 @@ export const BrainGraph: React.FC<BrainGraphProps> = ({
             </marker>
           </defs>
 
-          {/* Subtle lane dividers */}
           <text
             x="24"
             y="22"
@@ -334,20 +365,19 @@ export const BrainGraph: React.FC<BrainGraphProps> = ({
           </text>
           <text
             x="525"
-            y="262"
+            y="272"
             textAnchor="middle"
-            fill="#D97706"
+            fill="#64748B"
             fontSize="9.5"
             fontWeight="700"
             fontFamily="JetBrains Mono, monospace"
           >
-            NON-BYPASSABLE DETERMINISTIC SAFETY FIREWALL
+            LIVE VOICE BARGE-IN • NON-BYPASSABLE SAFETY FIREWALL • 0-TOKEN ANTI-SCAM PRIVACY SHIELD
           </text>
 
           {EDGES.map((edge, idx) => {
             const isActiveEdge =
-              edge.to === activeNode ||
-              (edge.from === activeNode && isRunning);
+              edge.to === activeNode || (edge.from === activeNode && isRunning);
             const isTraversed =
               visitedNodes.includes(edge.from) && visitedNodes.includes(edge.to);
             return (
@@ -359,10 +389,10 @@ export const BrainGraph: React.FC<BrainGraphProps> = ({
                     isActiveEdge
                       ? '#38BDF8'
                       : isTraversed
-                        ? 'rgba(56, 189, 248, 0.32)'
+                        ? 'rgba(56, 189, 248, 0.3)'
                         : '#232C3D'
                   }
-                  strokeWidth={isActiveEdge ? 2 : 1.3}
+                  strokeWidth={isActiveEdge ? 2 : 1.25}
                   markerEnd={isActiveEdge ? 'url(#dp-arrow-active)' : 'url(#dp-arrow-idle)'}
                 />
                 {isActiveEdge && (
@@ -380,7 +410,7 @@ export const BrainGraph: React.FC<BrainGraphProps> = ({
           })}
 
           {NODES.map(renderNode)}
-          {renderNode(SAFETY_NODE)}
+          {BOTTOM_GUARD_NODES.map(renderNode)}
         </svg>
       </div>
 
@@ -389,15 +419,18 @@ export const BrainGraph: React.FC<BrainGraphProps> = ({
           <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-[#38BDF8]" />
           <span className="truncate font-mono text-slate-200">{lastActionSummary}</span>
         </div>
-        <div className="flex items-center gap-3 font-mono text-[10.5px] text-slate-400">
+        <div className="flex flex-wrap items-center gap-3 font-mono text-[10.5px] text-slate-400">
           <span className="flex items-center gap-1">
             <span className="h-2 w-2 rounded-full bg-emerald-400" /> 0-Token
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="h-2 w-2 rounded-full bg-[#38BDF8]" /> Voice / Vision SoM
           </span>
           <span className="flex items-center gap-1">
             <span className="h-2 w-2 rounded-full bg-amber-400" /> AI Healed / Safety
           </span>
           <span className="flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-[#38BDF8]" /> Vision SoM
+            <span className="h-2 w-2 rounded-full bg-rose-400" /> Guardian Shield
           </span>
         </div>
       </div>

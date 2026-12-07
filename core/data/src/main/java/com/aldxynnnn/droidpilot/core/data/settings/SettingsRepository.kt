@@ -183,6 +183,18 @@ class SettingsRepository(
         }
     }
 
+    suspend fun updateScreenGuardianEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_SCREEN_GUARDIAN_ENABLED] = enabled
+        }
+    }
+
+    suspend fun updateLiveVoiceBargeInEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_LIVE_VOICE_BARGE_IN_ENABLED] = enabled
+        }
+    }
+
     private fun mapPreferencesToSettings(prefs: Preferences): AppSettings {
         val mode = prefs[KEY_LLM_MODE]
             ?.let { raw -> enumValues<LlmMode>().firstOrNull { it.name == raw } }
@@ -233,6 +245,8 @@ class SettingsRepository(
             useMockAiInDebug = prefs[KEY_USE_MOCK_AI_IN_DEBUG] ?: false,
             missionControlEnabled = prefs[KEY_MISSION_CONTROL_ENABLED] ?: false,
             missionControlPort = missionControlPort,
+            screenGuardianEnabled = prefs[KEY_SCREEN_GUARDIAN_ENABLED] ?: false,
+            liveVoiceBargeInEnabled = prefs[KEY_LIVE_VOICE_BARGE_IN_ENABLED] ?: true,
         )
     }
 
@@ -252,5 +266,7 @@ class SettingsRepository(
         val KEY_USE_MOCK_AI_IN_DEBUG = booleanPreferencesKey("use_mock_ai_in_debug")
         val KEY_MISSION_CONTROL_ENABLED = booleanPreferencesKey("mission_control_enabled")
         val KEY_MISSION_CONTROL_PORT = intPreferencesKey("mission_control_port")
+        val KEY_SCREEN_GUARDIAN_ENABLED = booleanPreferencesKey("screen_guardian_enabled")
+        val KEY_LIVE_VOICE_BARGE_IN_ENABLED = booleanPreferencesKey("live_voice_barge_in_enabled")
     }
 }

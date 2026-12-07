@@ -12,6 +12,8 @@ import com.aldxynnnn.droidpilot.core.agent.recovery.StartStateNormalizer
 import com.aldxynnnn.droidpilot.core.agent.research.ResearchWorkingMemory
 import com.aldxynnnn.droidpilot.core.agent.skills.SkillReplayEngine
 import com.aldxynnnn.droidpilot.core.agent.vision.VisionFallbackPolicy
+import com.aldxynnnn.droidpilot.core.agent.voice.InterruptibleAgentPort
+import com.aldxynnnn.droidpilot.core.agent.voice.MidFlightInterruptCoordinator
 import com.aldxynnnn.droidpilot.core.data.local.dao.ActionStepDao
 import com.aldxynnnn.droidpilot.core.data.local.dao.TaskRunDao
 import com.aldxynnnn.droidpilot.core.data.local.entity.ActionStepEntity
@@ -26,12 +28,14 @@ import com.aldxynnnn.droidpilot.core.model.AppSettings
 import com.aldxynnnn.droidpilot.core.model.BrainGraphNode
 import com.aldxynnnn.droidpilot.core.model.CompressedScreen
 import com.aldxynnnn.droidpilot.core.model.GuidanceHighlight
+import com.aldxynnnn.droidpilot.core.model.LiveCorrectionContext
 import com.aldxynnnn.droidpilot.core.model.MissionControlEvent
 import com.aldxynnnn.droidpilot.core.model.MissionControlEventType
 import com.aldxynnnn.droidpilot.core.model.MissionControlMetrics
 import com.aldxynnnn.droidpilot.core.model.SafetyVerdict
 import com.aldxynnnn.droidpilot.core.model.StepTelemetrySource
 import com.aldxynnnn.droidpilot.core.model.TaskStatus
+import com.aldxynnnn.droidpilot.core.model.VoiceInterruptPayload
 import com.aldxynnnn.droidpilot.core.safety.SafetyEvaluator
 import com.aldxynnnn.droidpilot.core.safety.SafetyGuard
 import kotlinx.coroutines.CancellationException
@@ -54,6 +58,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Abstraksi persistensi real-time untuk [TaskRunEntity] dan [ActionStepEntity].
@@ -131,7 +136,8 @@ class AgentOrchestrator(
     private val skillReplayEngine: SkillReplayEngine? = null,
     private val visionCapturer: VisionScreenCapturer? = null,
     private val visionFallbackPolicy: VisionFallbackPolicy = VisionFallbackPolicy(),
-) {
+    val midFlightInterruptCoordinator: MidFlightInterruptCoordinator = MidFlightInterruptCoordinator(clock = clock),
+) : InterruptibleAgentPort {
     constructor(
         screenObserver: ScreenObserver,
         actionExecutor: UiActionExecutor,
@@ -144,6 +150,7 @@ class AgentOrchestrator(
         dispatcher: CoroutineDispatcher = Dispatchers.Default,
         skillReplayEngine: SkillReplayEngine? = null,
         visionCapturer: VisionScreenCapturer? = null,
+        midFlightInterruptCoordinator: MidFlightInterruptCoordinator = MidFlightInterruptCoordinator(),
     ) : this(
         screenObserver = screenObserver,
         actionExecutor = actionExecutor,
@@ -155,6 +162,7 @@ class AgentOrchestrator(
         dispatcher = dispatcher,
         skillReplayEngine = skillReplayEngine,
         visionCapturer = visionCapturer,
+        midFlightInterruptCoordinator = midFlightInterruptCoordinator,
     )
 
     private val _uiState = MutableStateFlow(AgentRunUiState())
@@ -174,6 +182,23 @@ class AgentOrchestrator(
 
     @Volatile
     private var copilotNextSignal: CompletableDeferred<Boolean>? = null
+
+    @Volatile
+    private var activeOriginalGoal: String = ""
+
+    @Volatile
+    private var activeRunMode: AgentRunMode = AgentRunMode.AUTO_ACT
+
+    @Volatile
+    private var activeTaskRunId: Long? = null
+
+    @Volatile
+    private var activeStepCount: Int = 0
+
+    @Volatile
+    private var pausedByVoiceBargeIn: Boolean = false
+
+    private val activeHistorySnapshot = AtomicReference<List<StepHistoryItem>>(emptyList())
 
     fun startTask(goal: String, mode: AgentRunMode = AgentRunMode.AUTO_ACT): Job {
         val trimmedGoal = goal.trim()
@@ -293,11 +318,136 @@ class AgentOrchestrator(
 
     fun cancelTask() {
         isPaused.value = false
+        pausedByVoiceBargeIn = false
+        midFlightInterruptCoordinator.reset()
         pendingConfirmationDeferred?.cancel()
         pendingConfirmationDeferred = null
         copilotNextSignal?.cancel()
         copilotNextSignal = null
         activeJob?.cancel()
+    }
+
+    override fun isAgentActive(): Boolean {
+        val status = _uiState.value.status
+        return activeJob?.isActive == true && (
+            status == AgentState.RUNNING ||
+                status == AgentState.PAUSED ||
+                status == AgentState.WAITING_CONFIRMATION
+            )
+    }
+
+    /**
+     * Menahan eksekusi langkah yang sedang antre secara atomik begitu pengguna menekan tombol
+     * **Potong & Koreksi** di Dynamic Pill HUD atau mengaktifkan barge-in suara.
+     */
+    override fun beginVoiceBargeInListen() {
+        if (!isAgentActive()) return
+        midFlightInterruptCoordinator.holdForSpeech()
+        if (!isPaused.value) {
+            pausedByVoiceBargeIn = true
+            isPaused.value = true
+        }
+        _uiState.update { state ->
+            state.copy(
+                phase = AgentPhase.INTERRUPTED_REPLAN,
+                lastActionSummary = "Mendengarkan koreksi suara...",
+            )
+        }
+    }
+
+    /**
+     * Membatalkan mode dengar barge-in tanpa koreksi dan melanjutkan eksekusi normal.
+     */
+    override fun cancelVoiceBargeInListen() {
+        midFlightInterruptCoordinator.releaseSpeechHold()
+        if (pausedByVoiceBargeIn) {
+            pausedByVoiceBargeIn = false
+            isPaused.value = false
+            _uiState.update { state ->
+                if (state.status == AgentState.RUNNING || state.status == AgentState.PAUSED) {
+                    state.copy(
+                        status = AgentState.RUNNING,
+                        phase = AgentPhase.OBSERVING,
+                    )
+                } else {
+                    state
+                }
+            }
+        }
+    }
+
+    /**
+     * **True Jarvis Mid-Flight Voice Interrupt:**
+     * Membatalkan aksi antre secara atomik, menyuntikkan [LiveCorrectionContext] ke loop aktif,
+     * dan melanjutkan langsung dari layar saat ini tanpa mengulang misi dari nol.
+     */
+    override fun interruptMidFlight(correctionText: String): LiveCorrectionContext? {
+        if (!isAgentActive()) return null
+        val originalGoal = activeOriginalGoal.ifBlank { _uiState.value.goal }
+        val correction = midFlightInterruptCoordinator.triggerBargeIn(
+            originalGoal = originalGoal,
+            history = activeHistorySnapshot.get(),
+            correctionText = correctionText,
+            currentStep = activeStepCount,
+        ) ?: return null
+
+        pausedByVoiceBargeIn = false
+        isPaused.value = false
+
+        // Jika agen sedang tertahan di Safety Gate, lepaskan secara aman agar segera re-plan.
+        pendingConfirmationDeferred?.complete(false)
+
+        val snapshotState = _uiState.value
+        _uiState.update { state ->
+            state.copy(
+                status = if (state.status == AgentState.PAUSED || state.status == AgentState.WAITING_CONFIRMATION) {
+                    AgentState.RUNNING
+                } else {
+                    state.status
+                },
+                phase = AgentPhase.INTERRUPTED_REPLAN,
+                voiceInterruptCount = state.voiceInterruptCount + 1,
+                activeCorrection = correction,
+                lastThought = "Koreksi suara: \"${correction.correctionInstruction}\"",
+                lastActionSummary = "Re-Plan • ${correction.spokenAcknowledgment}",
+                pendingConfirmation = null,
+            )
+        }
+
+        _telemetryEvents.tryEmit(
+            MissionControlEvent(
+                type = MissionControlEventType.VOICE_INTERRUPT,
+                timestamp = clock(),
+                taskRunId = activeTaskRunId,
+                goal = originalGoal,
+                runMode = activeRunMode,
+                status = AgentState.RUNNING.name,
+                phase = AgentPhase.INTERRUPTED_REPLAN.name,
+                activeNode = BrainGraphNode.VOICE_INTERRUPT,
+                targetLabel = correction.targetHint ?: "Live Voice Re-Plan",
+                thought = "Mid-flight voice interrupt: \"${correction.correctionInstruction}\" -> ${correction.spokenAcknowledgment}",
+                actionSummary = "Re-Plan • ${correction.spokenAcknowledgment}",
+                stepSource = StepTelemetrySource.VOICE_INTERRUPT,
+                stepNumber = activeStepCount,
+                succeeded = true,
+                metrics = MissionControlMetrics(
+                    currentStep = snapshotState.currentStep,
+                    maxSteps = snapshotState.maxSteps,
+                    zeroTokenSteps = snapshotState.zeroTokenSteps,
+                    healedSteps = snapshotState.healedSteps,
+                    visionSteps = snapshotState.visionSteps,
+                ),
+                voiceInterrupt = VoiceInterruptPayload(
+                    originalGoal = correction.originalGoal,
+                    correctionText = correction.correctionInstruction,
+                    spokenAcknowledgment = correction.spokenAcknowledgment,
+                    interruptedStep = correction.interruptedStepNumber,
+                    cancelledQueuedAction = correction.cancelledQueuedAction,
+                    isAbortToHome = correction.isAbortToHome,
+                ),
+            ),
+        )
+        return correction
     }
 
     fun resetToIdle() {
@@ -324,6 +474,14 @@ class AgentOrchestrator(
         val taskRunId = persistence.insertTaskRun(currentTaskRun)
         currentTaskRun = currentTaskRun.copy(id = taskRunId)
 
+        midFlightInterruptCoordinator.reset()
+        pausedByVoiceBargeIn = false
+        activeOriginalGoal = goal
+        activeRunMode = AgentRunMode.AUTO_ACT
+        activeTaskRunId = taskRunId
+        activeStepCount = 0
+        activeHistorySnapshot.set(emptyList())
+
         _uiState.value = AgentRunUiState(
             taskRunId = taskRunId,
             goal = goal,
@@ -346,17 +504,41 @@ class AgentOrchestrator(
         var startNormalized = false
         var cachedNextScreen: CompressedScreen? = null
         var pendingFailureContext: String? = null
+        var activeCorrectionContext: LiveCorrectionContext? = null
+        var effectiveGoal = goal
 
         try {
             while (true) {
                 awaitIfPaused()
 
+                // Cek koreksi suara mid-flight yang masuk saat jeda atau jeda bicara
+                val queuedCorrection = midFlightInterruptCoordinator.consumePendingCorrection()
+                if (queuedCorrection != null) {
+                    if (queuedCorrection.isAbortToHome) {
+                        handleVoiceAbortToHome(
+                            correction = queuedCorrection,
+                            currentTaskRun = currentTaskRun,
+                            taskRunId = taskRunId,
+                            currentStep = (currentStep + 1).coerceAtMost(maxSteps),
+                            stepStartMs = clock(),
+                        )
+                        return
+                    }
+                    activeCorrectionContext = queuedCorrection
+                    effectiveGoal = "$goal [Koreksi Suara: ${queuedCorrection.correctionInstruction}]"
+                    updatePhase(AgentPhase.INTERRUPTED_REPLAN)
+                }
+
                 currentStep += 1
+                activeStepCount = currentStep
+                val flightToken = midFlightInterruptCoordinator.beginFlightWindow(currentStep)
                 val stepStartMs = clock()
                 val liveSettings = settingsProvider.getSettings()
 
                 // 1. OBSERVE
-                updatePhase(AgentPhase.OBSERVING)
+                if (activeCorrectionContext == null) {
+                    updatePhase(AgentPhase.OBSERVING)
+                }
                 val screen = cachedNextScreen?.also { cachedNextScreen = null }
                     ?: observeScreenWithRetry()
                 if (screen == null) {
@@ -367,6 +549,13 @@ class AgentOrchestrator(
                         errorMessage = errorMsg,
                     )
                     return
+                }
+
+                if (midFlightInterruptCoordinator.isStepCancelled(flightToken)) {
+                    cachedNextScreen = screen
+                    currentStep -= 1
+                    activeStepCount = currentStep
+                    continue
                 }
 
                 // 2. SAFETY CHECK (App Blocklist, Step Budget, Stuck Detector)
@@ -398,11 +587,11 @@ class AgentOrchestrator(
                     )
                 }
 
-                // 2A. ZERO-TOKEN START-STATE NORMALIZER (hanya sebelum langkah LLM pertama)
-                if (!startNormalized) {
+                // 2A. ZERO-TOKEN START-STATE NORMALIZER (hanya sebelum langkah LLM pertama, tidak pernah diulang setelah barge-in)
+                if (!startNormalized && activeCorrectionContext == null) {
                     startNormalized = true
                     val normalization = startStateNormalizer.evaluate(
-                        goal = goal,
+                        goal = effectiveGoal,
                         currentScreen = screen,
                         blockedPackages = liveSettings.blockedPackages,
                     )
@@ -412,8 +601,15 @@ class AgentOrchestrator(
                         StartNormalizationDecision.AlreadyNormalized -> null
                     }
                     if (localStartAction != null) {
-                        zeroTokenSteps++
                         val summary = formatActionSummary(localStartAction, null)
+                        midFlightInterruptCoordinator.markQueuedAction(summary)
+                        if (midFlightInterruptCoordinator.isStepCancelled(flightToken)) {
+                            cachedNextScreen = screen
+                            currentStep -= 1
+                            activeStepCount = currentStep
+                            continue
+                        }
+                        zeroTokenSteps++
                         _uiState.update {
                             it.copy(
                                 phase = AgentPhase.FAST_LOCAL,
@@ -444,7 +640,7 @@ class AgentOrchestrator(
                         persistence.updateTaskRun(currentTaskRun)
                         emitStepTelemetry(
                             taskRunId = taskRunId,
-                            goal = goal,
+                            goal = effectiveGoal,
                             runMode = AgentRunMode.AUTO_ACT,
                             stepNumber = currentStep,
                             maxSteps = maxSteps,
@@ -468,9 +664,8 @@ class AgentOrchestrator(
                             succeeded = execResult.isSuccess,
                             errorMessage = execResult.exceptionOrNull()?.message,
                         )
-                        if (liveSettings.stepDelayMs > 0L) {
-                            delay(liveSettings.stepDelayMs)
-                        }
+                        activeHistorySnapshot.set(history.toList())
+                        midFlightInterruptCoordinator.awaitInterruptibleDelay(liveSettings.stepDelayMs, flightToken)
                         continue
                     }
                 }
@@ -478,9 +673,16 @@ class AgentOrchestrator(
                 // 2B. ZERO-TOKEN LOCAL POP-UP & DIALOG INTERCEPTOR
                 when (val popupResult = popupInterceptor.inspect(screen, dismissedPopupKeys)) {
                     is PopupInterceptResult.DismissLocally -> {
+                        val popupAction = popupResult.action
+                        midFlightInterruptCoordinator.markQueuedAction("Tutup '${popupResult.matchedLabel}'")
+                        if (midFlightInterruptCoordinator.isStepCancelled(flightToken)) {
+                            cachedNextScreen = screen
+                            currentStep -= 1
+                            activeStepCount = currentStep
+                            continue
+                        }
                         zeroTokenSteps++
                         dismissedPopupKeys += "${screen.screenHash}:${popupResult.targetNodeId}"
-                        val popupAction = popupResult.action
                         _uiState.update {
                             it.copy(
                                 phase = AgentPhase.FAST_LOCAL,
@@ -512,7 +714,7 @@ class AgentOrchestrator(
                         persistence.updateTaskRun(currentTaskRun)
                         emitStepTelemetry(
                             taskRunId = taskRunId,
-                            goal = goal,
+                            goal = effectiveGoal,
                             runMode = AgentRunMode.AUTO_ACT,
                             stepNumber = currentStep,
                             maxSteps = maxSteps,
@@ -536,9 +738,8 @@ class AgentOrchestrator(
                             succeeded = execResult.isSuccess,
                             errorMessage = execResult.exceptionOrNull()?.message,
                         )
-                        if (liveSettings.stepDelayMs > 0L) {
-                            delay(liveSettings.stepDelayMs)
-                        }
+                        activeHistorySnapshot.set(history.toList())
+                        midFlightInterruptCoordinator.awaitInterruptibleDelay(liveSettings.stepDelayMs, flightToken)
                         continue
                     }
 
@@ -550,6 +751,14 @@ class AgentOrchestrator(
                             targetLabel = popupResult.targetLabel,
                         )
                         if (!approved) {
+                            if (midFlightInterruptCoordinator.hasPendingInterrupt() ||
+                                midFlightInterruptCoordinator.isStepCancelled(flightToken)
+                            ) {
+                                cachedNextScreen = screen
+                                currentStep -= 1
+                                activeStepCount = currentStep
+                                continue
+                            }
                             handleConfirmationDenied(
                                 action = popupResult.action,
                                 screen = screen,
@@ -569,9 +778,19 @@ class AgentOrchestrator(
                 }
 
                 awaitIfPaused()
+                if (midFlightInterruptCoordinator.isStepCancelled(flightToken)) {
+                    cachedNextScreen = screen
+                    currentStep -= 1
+                    activeStepCount = currentStep
+                    continue
+                }
 
-                // 3. AI PLANNING atau VISION SET-OF-MARK FALLBACK (v2.0)
-                val failureContextForStep = pendingFailureContext
+                // 3. AI PLANNING, VOICE INTERRUPT RE-PLAN (v3.0), atau VISION SET-OF-MARK FALLBACK (v2.0)
+                val correctionForStep = activeCorrectionContext
+                val failureContextForStep = buildList {
+                    pendingFailureContext?.takeIf { it.isNotBlank() }?.let { add(it) }
+                    correctionForStep?.let { add(PromptBuilder.formatLiveCorrectionContext(it)) }
+                }.joinToString("\n\n").takeIf { it.isNotBlank() }
                 pendingFailureContext = null
 
                 val visionDecision = visionFallbackPolicy.evaluate(
@@ -593,7 +812,9 @@ class AgentOrchestrator(
                 }
 
                 if (visionPayload == null) {
-                    updatePhase(AgentPhase.AI_PLANNING)
+                    updatePhase(
+                        if (correctionForStep != null) AgentPhase.INTERRUPTED_REPLAN else AgentPhase.AI_PLANNING,
+                    )
                 } else {
                     usedVisionFallback = true
                 }
@@ -602,7 +823,7 @@ class AgentOrchestrator(
                     if (visionPayload != null) {
                         planner.planNextActionWithVision(
                             config = liveSettings.llmConfig,
-                            goal = goal,
+                            goal = effectiveGoal,
                             screen = screen,
                             visionPayload = visionPayload,
                             history = history,
@@ -613,7 +834,7 @@ class AgentOrchestrator(
                     } else {
                         planner.planNextActionWithContext(
                             config = liveSettings.llmConfig,
-                            goal = goal,
+                            goal = effectiveGoal,
                             screen = screen,
                             history = history,
                             currentStep = currentStep,
@@ -662,14 +883,30 @@ class AgentOrchestrator(
                         null
                     }
 
+                val queuedSummary = formatActionSummary(action, targetLabel)
+                midFlightInterruptCoordinator.markQueuedAction(queuedSummary)
+
+                // ATOMIC MID-FLIGHT CANCEL CHECK #1: Jika pengguna memotong saat AI merencanakan,
+                // batalkan aksi antre SEBELUM dieksekusi dan langsung re-plan di layar saat ini!
+                if (midFlightInterruptCoordinator.isStepCancelled(flightToken)) {
+                    cachedNextScreen = screen
+                    currentStep -= 1
+                    activeStepCount = currentStep
+                    continue
+                }
+
+                // Koreksi berhasil dipakai untuk menyusun langkah baru; bersihkan konteks sekali pakai
+                // sambil tetap mempertahankan effectiveGoal untuk langkah-langkah lanjutan.
+                activeCorrectionContext = null
+
                 _uiState.update {
                     it.copy(
                         visionSteps = visionSteps,
                         lastThought = action.thought,
-                        lastActionSummary = if (usedVisionFallback) {
-                            "Vision SoM • ${formatActionSummary(action, targetLabel)}"
-                        } else {
-                            formatActionSummary(action, targetLabel)
+                        lastActionSummary = when {
+                            correctionForStep != null -> "Re-Plan • $queuedSummary"
+                            usedVisionFallback -> "Vision SoM • $queuedSummary"
+                            else -> queuedSummary
                         },
                         remainingDailyQuota = planResponse.remainingDailyQuota ?: it.remainingDailyQuota,
                     )
@@ -809,6 +1046,14 @@ class AgentOrchestrator(
                             targetLabel = targetLabel,
                         )
                         if (!approved) {
+                            if (midFlightInterruptCoordinator.hasPendingInterrupt() ||
+                                midFlightInterruptCoordinator.isStepCancelled(flightToken)
+                            ) {
+                                cachedNextScreen = screen
+                                currentStep -= 1
+                                activeStepCount = currentStep
+                                continue
+                            }
                             handleConfirmationDenied(
                                 action = action,
                                 screen = screen,
@@ -832,12 +1077,21 @@ class AgentOrchestrator(
 
                 awaitIfPaused()
 
+                // ATOMIC MID-FLIGHT CANCEL CHECK #2: tepat sebelum actionExecutor.execute(action)
+                if (midFlightInterruptCoordinator.isStepCancelled(flightToken)) {
+                    cachedNextScreen = screen
+                    currentStep -= 1
+                    activeStepCount = currentStep
+                    continue
+                }
+
                 // 5. ACT
                 val executionResult = if (action.action == AgentActionType.ASK_CONFIRMATION) {
                     Result.success(Unit)
                 } else {
                     actionExecutor.execute(action)
                 }
+                midFlightInterruptCoordinator.markQueuedAction(null)
 
                 // 6. VERIFY & SELECTIVE FAILURE RECOVERY + PERSIST REAL-TIME
                 val succeeded = executionResult.isSuccess
@@ -868,12 +1122,17 @@ class AgentOrchestrator(
 
                 emitStepTelemetry(
                     taskRunId = taskRunId,
-                    goal = goal,
+                    goal = effectiveGoal,
                     runMode = AgentRunMode.AUTO_ACT,
                     stepNumber = currentStep,
                     maxSteps = maxSteps,
-                    activeNode = if (usedVisionFallback) BrainGraphNode.VISION_FALLBACK else BrainGraphNode.AI_PLAN,
+                    activeNode = when {
+                        correctionForStep != null -> BrainGraphNode.VOICE_INTERRUPT
+                        usedVisionFallback -> BrainGraphNode.VISION_FALLBACK
+                        else -> BrainGraphNode.AI_PLAN
+                    },
                     source = when {
+                        correctionForStep != null -> StepTelemetrySource.VOICE_INTERRUPT
                         usedVisionFallback -> StepTelemetrySource.VISION_SOM
                         safetyStatus.startsWith("CONFIRMED") -> StepTelemetrySource.SAFETY
                         else -> StepTelemetrySource.AI_PLAN
@@ -899,10 +1158,13 @@ class AgentOrchestrator(
                     succeeded = succeeded,
                     errorMessage = errorMessage,
                 )
+                activeHistorySnapshot.set(history.toList())
 
                 if (action.action != AgentActionType.WAIT && action.action != AgentActionType.ASK_CONFIRMATION) {
-                    if (liveSettings.stepDelayMs > 0L) {
-                        delay(liveSettings.stepDelayMs)
+                    midFlightInterruptCoordinator.awaitInterruptibleDelay(liveSettings.stepDelayMs, flightToken)
+
+                    if (midFlightInterruptCoordinator.isStepCancelled(flightToken)) {
+                        continue
                     }
 
                     if (succeeded && actionVerificationEngine.requiresScreenMutation(action.action)) {
@@ -1228,6 +1490,14 @@ class AgentOrchestrator(
         val taskRunId = persistence.insertTaskRun(currentTaskRun)
         currentTaskRun = currentTaskRun.copy(id = taskRunId)
 
+        midFlightInterruptCoordinator.reset()
+        pausedByVoiceBargeIn = false
+        activeOriginalGoal = query
+        activeRunMode = AgentRunMode.RESEARCH_COMPARE
+        activeTaskRunId = taskRunId
+        activeStepCount = 0
+        activeHistorySnapshot.set(emptyList())
+
         _uiState.value = AgentRunUiState(
             taskRunId = taskRunId,
             goal = query,
@@ -1247,12 +1517,33 @@ class AgentOrchestrator(
         var currentStep = 0
         var cachedNextScreen: CompressedScreen? = null
         var pendingFailureContext: String? = null
+        var effectiveQuery = query
+        var activeCorrectionContext: LiveCorrectionContext? = null
 
         try {
             while (true) {
                 awaitIfPaused()
 
+                val queuedCorrection = midFlightInterruptCoordinator.consumePendingCorrection()
+                if (queuedCorrection != null) {
+                    if (queuedCorrection.isAbortToHome) {
+                        handleVoiceAbortToHome(
+                            correction = queuedCorrection,
+                            currentTaskRun = currentTaskRun,
+                            taskRunId = taskRunId,
+                            currentStep = (currentStep + 1).coerceAtMost(maxSteps),
+                            stepStartMs = clock(),
+                        )
+                        return
+                    }
+                    activeCorrectionContext = queuedCorrection
+                    effectiveQuery = "$query [Koreksi Suara: ${queuedCorrection.correctionInstruction}]"
+                    updatePhase(AgentPhase.INTERRUPTED_REPLAN)
+                }
+
                 currentStep += 1
+                activeStepCount = currentStep
+                val flightToken = midFlightInterruptCoordinator.beginFlightWindow(currentStep)
                 val stepStartMs = clock()
                 val liveSettings = settingsProvider.getSettings()
 
@@ -1341,14 +1632,20 @@ class AgentOrchestrator(
 
                 awaitIfPaused()
 
-                updatePhase(AgentPhase.RESEARCHING)
-                val failureContextForStep = pendingFailureContext
+                updatePhase(
+                    if (activeCorrectionContext != null) AgentPhase.INTERRUPTED_REPLAN else AgentPhase.RESEARCHING,
+                )
+                val correctionForResearchStep = activeCorrectionContext
+                val failureContextForStep = buildList {
+                    pendingFailureContext?.takeIf { it.isNotBlank() }?.let { add(it) }
+                    correctionForResearchStep?.let { add(PromptBuilder.formatLiveCorrectionContext(it)) }
+                }.joinToString("\n\n").takeIf { it.isNotBlank() }
                 pendingFailureContext = null
 
                 val planResponse = try {
                     planner.planResearchNextAction(
                         config = liveSettings.llmConfig,
-                        query = query,
+                        query = effectiveQuery,
                         screen = screen,
                         history = history,
                         workingMemoryContext = workingMemory.toPromptContext(),
@@ -1380,6 +1677,15 @@ class AgentOrchestrator(
 
                 val action = planResponse.action
                 val targetLabel = resolveTargetLabel(screen, action.targetNodeId)
+                midFlightInterruptCoordinator.markQueuedAction(formatActionSummary(action, targetLabel))
+
+                if (midFlightInterruptCoordinator.isStepCancelled(flightToken)) {
+                    cachedNextScreen = screen
+                    currentStep -= 1
+                    activeStepCount = currentStep
+                    continue
+                }
+                activeCorrectionContext = null
 
                 _uiState.update {
                     it.copy(
@@ -1513,11 +1819,18 @@ class AgentOrchestrator(
                 }
 
                 awaitIfPaused()
+                if (midFlightInterruptCoordinator.isStepCancelled(flightToken)) {
+                    cachedNextScreen = screen
+                    currentStep -= 1
+                    activeStepCount = currentStep
+                    continue
+                }
                 val execResult = if (action.action == AgentActionType.ASK_CONFIRMATION) {
                     Result.success(Unit)
                 } else {
                     actionExecutor.execute(action)
                 }
+                midFlightInterruptCoordinator.markQueuedAction(null)
                 val succeeded = execResult.isSuccess
                 val errorMsg = execResult.exceptionOrNull()?.message
 
@@ -1571,8 +1884,12 @@ class AgentOrchestrator(
                     succeeded = succeeded,
                     errorMessage = errorMsg,
                 )
+                activeHistorySnapshot.set(history.toList())
 
-                if (liveSettings.stepDelayMs > 0L) delay(liveSettings.stepDelayMs)
+                midFlightInterruptCoordinator.awaitInterruptibleDelay(liveSettings.stepDelayMs, flightToken)
+                if (midFlightInterruptCoordinator.isStepCancelled(flightToken)) {
+                    continue
+                }
 
                 if (succeeded && actionVerificationEngine.requiresScreenMutation(action.action)) {
                     val postScreen = screenObserver.captureScreen()
@@ -1595,6 +1912,63 @@ class AgentOrchestrator(
                 taskRun = currentTaskRun,
                 stepCount = currentTaskRun.stepCount,
                 errorMessage = unexpected.message ?: unexpected.javaClass.simpleName,
+            )
+        }
+    }
+
+    private suspend fun handleVoiceAbortToHome(
+        correction: LiveCorrectionContext,
+        currentTaskRun: TaskRunEntity,
+        taskRunId: Long,
+        currentStep: Int,
+        stepStartMs: Long,
+    ) {
+        updatePhase(AgentPhase.INTERRUPTED_REPLAN)
+        val homeAction = AgentAction(
+            thought = "Koreksi suara batal: kembali ke halaman awal (${correction.correctionInstruction}).",
+            action = AgentActionType.HOME,
+        )
+        val execResult = actionExecutor.execute(homeAction)
+        val durationMs = (clock() - stepStartMs).coerceAtLeast(0L)
+        val summary = correction.spokenAcknowledgment.ifBlank {
+            "Tugas dibatalkan lewat koreksi suara; kembali ke halaman awal."
+        }
+        persistence.insertActionStep(
+            ActionStepEntity(
+                taskRunId = taskRunId,
+                stepNumber = currentStep,
+                packageName = "system.home",
+                screenHash = "voice-abort-home",
+                thought = homeAction.thought,
+                actionType = AgentActionType.HOME,
+                inputText = correction.correctionInstruction,
+                safetyStatus = "VOICE_INTERRUPT_HOME",
+                succeeded = execResult.isSuccess,
+                errorMessage = execResult.exceptionOrNull()?.message,
+                durationMs = durationMs,
+                createdAt = clock(),
+            ),
+        )
+        persistence.updateTaskRun(
+            currentTaskRun.copy(
+                status = TaskStatus.CANCELLED,
+                summary = summary,
+                errorMessage = null,
+                stepCount = currentStep,
+                finishedAt = clock(),
+            ),
+        )
+        _uiState.update {
+            it.copy(
+                status = AgentState.CANCELLED,
+                phase = AgentPhase.IDLE,
+                currentStep = currentStep,
+                lastThought = homeAction.thought,
+                lastActionSummary = "Re-Plan • Kembali ke halaman awal",
+                activeCorrection = correction,
+                finalSummary = summary,
+                pendingConfirmation = null,
+                activeGuidance = null,
             )
         }
     }

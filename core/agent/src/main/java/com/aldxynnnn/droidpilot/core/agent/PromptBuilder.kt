@@ -2,8 +2,10 @@ package com.aldxynnnn.droidpilot.core.agent
 
 import com.aldxynnnn.droidpilot.core.accessibility.observer.CompactScreenSerializer
 import com.aldxynnnn.droidpilot.core.accessibility.vision.SetOfMarkAnnotator
+import com.aldxynnnn.droidpilot.core.agent.voice.MidFlightInterruptCoordinator
 import com.aldxynnnn.droidpilot.core.model.AgentActionType
 import com.aldxynnnn.droidpilot.core.model.CompressedScreen
+import com.aldxynnnn.droidpilot.core.model.LiveCorrectionContext
 import com.aldxynnnn.droidpilot.core.model.VisionCapturePayload
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
@@ -94,6 +96,7 @@ RULES:
         currentStep: Int,
         maxSteps: Int,
         failureContext: String? = null,
+        liveCorrection: LiveCorrectionContext? = null,
     ): String {
         val recentHistory = history.takeLast(MAX_HISTORY_STEPS)
         val historySection = if (recentHistory.isEmpty()) {
@@ -131,6 +134,10 @@ RULES:
             "\n\nRECOVERY CONTEXT:\n$it"
         }.orEmpty()
 
+        val liveCorrectionSection = liveCorrection?.let { ctx ->
+            "\n\n${formatLiveCorrectionContext(ctx)}"
+        }.orEmpty()
+
         val screenJson = CompactScreenSerializer.toCompactJson(screen)
 
         return buildString {
@@ -138,13 +145,36 @@ RULES:
             appendLine()
             appendLine("CURRENT PROGRESS: Step $currentStep of $maxSteps")
             appendLine()
-            appendLine(historySection + stuckWarning + recoverySection)
+            appendLine(historySection + stuckWarning + recoverySection + liveCorrectionSection)
             appendLine()
             appendLine("CURRENT SCREEN JSON:")
             appendLine(screenJson)
             appendLine()
             append("Return EXACTLY ONE valid JSON AgentAction object.")
         }
+    }
+
+    /**
+     * Memformat [LiveCorrectionContext] menjadi blok konteks terstruktur berprioritas tinggi
+     * agar LLM langsung melakukan re-plan dari layar saat ini tanpa mengulang misi dari nol.
+     */
+    fun formatLiveCorrectionContext(context: LiveCorrectionContext): String = buildString {
+        appendLine("${MidFlightInterruptCoordinator.LIVE_VOICE_CORRECTION_MARKER} MID-FLIGHT USER VOICE CORRECTION (HIGHEST PRIORITY):")
+        appendLine("OriginalGoal='${context.originalGoal}'")
+        appendLine("CorrectionInstruction='${context.correctionInstruction}'")
+        context.targetHint?.takeIf { it.isNotBlank() }?.let {
+            appendLine("TargetHint='$it'")
+        }
+        context.cancelledQueuedAction?.takeIf { it.isNotBlank() }?.let {
+            appendLine("CancelledQueuedAction='$it'")
+        }
+        if (context.completedSteps.isNotEmpty()) {
+            appendLine("CompletedStepsSoFar:")
+            context.completedSteps.forEach { step ->
+                appendLine("- $step")
+            }
+        }
+        append("DIRECTIVE: Continue directly from the CURRENT SCREEN without restarting the mission from scratch. Honor the user's latest voice correction immediately.")
     }
 
     fun buildCopilotUserPrompt(

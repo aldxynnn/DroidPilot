@@ -6,6 +6,7 @@ import com.aldxynnnn.droidpilot.core.model.AgentRunMode
 import com.aldxynnnn.droidpilot.core.model.AgentState
 import com.aldxynnnn.droidpilot.core.model.AppSettings
 import com.aldxynnnn.droidpilot.core.model.GuidanceHighlight
+import com.aldxynnnn.droidpilot.core.model.LiveCorrectionContext
 import com.aldxynnnn.droidpilot.core.model.ResearchComparisonReport
 
 /**
@@ -39,6 +40,8 @@ data class AgentRunUiState(
     val zeroTokenSteps: Int = 0,
     val healedSteps: Int = 0,
     val visionSteps: Int = 0,
+    val voiceInterruptCount: Int = 0,
+    val activeCorrection: LiveCorrectionContext? = null,
     val pendingConfirmation: PendingConfirmation? = null,
     val remainingDailyQuota: Int? = null,
     val finalSummary: String? = null,

@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -57,6 +58,7 @@ class MissionControlBridge(
     private val commandHandler: MissionControlCommandHandler,
     private val deviceModelProvider: () -> String = { "Android" },
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val guardianTelemetryEvents: SharedFlow<MissionControlEvent>? = null,
 ) {
 
     private val _status = MutableStateFlow(
@@ -76,6 +78,7 @@ class MissionControlBridge(
 
     private var stateObserverJob: Job? = null
     private var telemetryObserverJob: Job? = null
+    private var guardianObserverJob: Job? = null
 
     @Synchronized
     fun start(port: Int = MissionControlProtocol.DEFAULT_PORT): Result<Int> = runCatching {
@@ -121,6 +124,8 @@ class MissionControlBridge(
         stateObserverJob = null
         telemetryObserverJob?.cancel()
         telemetryObserverJob = null
+        guardianObserverJob?.cancel()
+        guardianObserverJob = null
 
         val socket = serverSocket
         serverSocket = null
@@ -182,6 +187,15 @@ class MissionControlBridge(
         telemetryObserverJob = scope.launch {
             orchestrator.telemetryEvents.collect { event ->
                 broadcastEvent(event)
+            }
+        }
+
+        guardianObserverJob?.cancel()
+        guardianTelemetryEvents?.let { events ->
+            guardianObserverJob = scope.launch {
+                events.collect { event ->
+                    broadcastEvent(event.copy(deviceModel = event.deviceModel ?: deviceModelProvider()))
+                }
             }
         }
     }
@@ -252,7 +266,7 @@ class MissionControlBridge(
             val helloEvent = MissionControlEvent(
                 type = MissionControlEventType.HELLO,
                 deviceModel = deviceModelProvider(),
-                message = "Connected to DroidPilot v2.0 Mission Control Bridge (${MissionControlProtocol.LOOPBACK_BIND_HOST}:${_status.value.port}).",
+                message = "Connected to DroidPilot v3.0 Mission Control Bridge (${MissionControlProtocol.LOOPBACK_BIND_HOST}:${_status.value.port}).",
             )
             activeSession.sendText(MissionControlProtocol.encodeEvent(helloEvent))
 
