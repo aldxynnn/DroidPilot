@@ -64,4 +64,24 @@ class RoutingAgentPlanner(
         question = question,
         screen = screen,
     )
+
+    override suspend fun planResearchNextAction(
+        config: LlmProviderConfig,
+        query: String,
+        screen: CompressedScreen,
+        history: List<StepHistoryItem>,
+        workingMemoryContext: String,
+        currentStep: Int,
+        maxSteps: Int,
+        failureContext: String?,
+    ): LlmPlanResponse = activePlanner().planResearchNextAction(
+        config = config,
+        query = query,
+        screen = screen,
+        history = history,
+        workingMemoryContext = workingMemoryContext,
+        currentStep = currentStep,
+        maxSteps = maxSteps,
+        failureContext = failureContext,
+    )
 }

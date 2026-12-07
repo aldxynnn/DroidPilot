@@ -8,6 +8,8 @@ import com.aldxynnnn.droidpilot.core.agent.recovery.PopupInterceptResult
 import com.aldxynnnn.droidpilot.core.agent.recovery.RecoveryPlan
 import com.aldxynnnn.droidpilot.core.agent.recovery.StartNormalizationDecision
 import com.aldxynnnn.droidpilot.core.agent.recovery.StartStateNormalizer
+import com.aldxynnnn.droidpilot.core.agent.research.ResearchWorkingMemory
+import com.aldxynnnn.droidpilot.core.agent.skills.SkillReplayEngine
 import com.aldxynnnn.droidpilot.core.data.local.dao.ActionStepDao
 import com.aldxynnnn.droidpilot.core.data.local.dao.TaskRunDao
 import com.aldxynnnn.droidpilot.core.data.local.entity.ActionStepEntity
@@ -116,6 +118,7 @@ class AgentOrchestrator(
     private val popupInterceptor: LocalPopupInterceptor = LocalPopupInterceptor(),
     private val actionVerificationEngine: ActionVerificationEngine = ActionVerificationEngine(popupInterceptor),
     private val loadingToleranceDelayMs: Long = if (observeRetryDelayMs == 0L) 0L else ActionVerificationEngine.DEFAULT_LOADING_TOLERANCE_MS,
+    private val skillReplayEngine: SkillReplayEngine? = null,
 ) {
     constructor(
         screenObserver: ScreenObserver,
@@ -127,6 +130,7 @@ class AgentOrchestrator(
         actionStepDao: ActionStepDao,
         scope: CoroutineScope,
         dispatcher: CoroutineDispatcher = Dispatchers.Default,
+        skillReplayEngine: SkillReplayEngine? = null,
     ) : this(
         screenObserver = screenObserver,
         actionExecutor = actionExecutor,
@@ -136,6 +140,7 @@ class AgentOrchestrator(
         persistence = RoomAgentPersistence(taskRunDao, actionStepDao),
         scope = scope,
         dispatcher = dispatcher,
+        skillReplayEngine = skillReplayEngine,
     )
 
     private val _uiState = MutableStateFlow(AgentRunUiState())
@@ -171,6 +176,7 @@ class AgentOrchestrator(
                 when (mode) {
                     AgentRunMode.AUTO_ACT -> executeTaskLoop(trimmedGoal)
                     AgentRunMode.COPILOT_GUIDE -> executeCopilotGuideLoop(trimmedGoal)
+                    AgentRunMode.RESEARCH_COMPARE -> executeResearchCompareLoop(trimmedGoal)
                 }
             }
         }
@@ -179,6 +185,53 @@ class AgentOrchestrator(
     }
 
     fun startCopilotGuide(question: String): Job = startTask(question, AgentRunMode.COPILOT_GUIDE)
+
+    fun startResearchCompare(query: String): Job = startTask(query, AgentRunMode.RESEARCH_COMPARE)
+
+    fun startSkillReplay(
+        skillId: Long,
+        parameters: Map<String, String> = emptyMap(),
+    ): Job {
+        val previousJob = activeJob
+        previousJob?.cancel()
+        pendingConfirmationDeferred?.cancel()
+        pendingConfirmationDeferred = null
+        copilotNextSignal?.cancel()
+        copilotNextSignal = null
+        isPaused.value = false
+
+        val job = scope.launch(dispatcher) {
+            runStartMutex.withLock {
+                previousJob?.join()
+                val engine = skillReplayEngine
+                if (engine == null) {
+                    _uiState.update {
+                        it.copy(
+                            status = AgentState.FAILED,
+                            phase = AgentPhase.FAILED,
+                            errorMessage = "SkillReplayEngine belum dikonfigurasi pada AgentOrchestrator.",
+                        )
+                    }
+                    return@withLock
+                }
+                engine.replay(
+                    skillId = skillId,
+                    parameters = parameters,
+                    onUiStateUpdate = { updater -> _uiState.update(updater) },
+                    awaitIfPaused = { awaitIfPaused() },
+                    awaitUserConfirmation = { action, reason, matchedKeyword, targetLabel ->
+                        awaitUserConfirmation(action, reason, matchedKeyword, targetLabel)
+                    },
+                )
+            }
+        }
+        activeJob = job
+        return job
+    }
+
+    fun dismissResearchComparison() {
+        _uiState.update { it.copy(researchComparison = null) }
+    }
 
     fun requestCopilotRescan() {
         copilotNextSignal?.complete(true)
@@ -1002,6 +1055,362 @@ class AgentOrchestrator(
                         )
                     }
                     return
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            handleCancellation(currentTaskRun)
+            throw cancelled
+        } catch (unexpected: Throwable) {
+            finishTaskWithFailure(
+                taskRun = currentTaskRun,
+                stepCount = currentTaskRun.stepCount,
+                errorMessage = unexpected.message ?: unexpected.javaClass.simpleName,
+            )
+        }
+    }
+
+    private suspend fun executeResearchCompareLoop(query: String) {
+        settingsProvider.ensureInitialized()
+        val initialSettings = settingsProvider.getSettings()
+        val maxSteps = initialSettings.maxSteps
+        val startedAt = clock()
+        val workingMemory = ResearchWorkingMemory(clock = clock)
+
+        var currentTaskRun = TaskRunEntity(
+            goal = "[Research] $query",
+            status = TaskStatus.RUNNING,
+            stepCount = 0,
+            maxSteps = maxSteps,
+            modeUsed = initialSettings.llmConfig.mode,
+            startedAt = startedAt,
+        )
+        val taskRunId = persistence.insertTaskRun(currentTaskRun)
+        currentTaskRun = currentTaskRun.copy(id = taskRunId)
+
+        _uiState.value = AgentRunUiState(
+            taskRunId = taskRunId,
+            goal = query,
+            runMode = AgentRunMode.RESEARCH_COMPARE,
+            status = AgentState.RUNNING,
+            phase = AgentPhase.RESEARCHING,
+            currentStep = 0,
+            maxSteps = maxSteps,
+            lastThought = "Memulai riset lintas aplikasi untuk '$query'...",
+            lastActionSummary = "Research • Mengamati layar awal",
+            remainingDailyQuota = initialSettings.remainingDailyQuota,
+        )
+
+        val history = mutableListOf<StepHistoryItem>()
+        val recentScreenHashes = mutableListOf<String>()
+        val dismissedPopupKeys = mutableSetOf<String>()
+        var currentStep = 0
+        var cachedNextScreen: CompressedScreen? = null
+        var pendingFailureContext: String? = null
+
+        try {
+            while (true) {
+                awaitIfPaused()
+
+                currentStep += 1
+                val stepStartMs = clock()
+                val liveSettings = settingsProvider.getSettings()
+
+                updatePhase(AgentPhase.OBSERVING)
+                val screen = cachedNextScreen?.also { cachedNextScreen = null }
+                    ?: observeScreenWithRetry()
+                if (screen == null) {
+                    finishTaskWithFailure(
+                        taskRun = currentTaskRun,
+                        stepCount = currentStep - 1,
+                        errorMessage = "Tidak dapat membaca layar aktif untuk riset lintas aplikasi.",
+                    )
+                    return
+                }
+
+                // Safety blocklist & step budget tetap berlaku penuh pada mode Research
+                val screenVerdict = safetyEvaluator.evaluateScreen(
+                    screen = screen,
+                    blockedPackages = liveSettings.blockedPackages,
+                    currentStep = currentStep,
+                    maxSteps = maxSteps,
+                    recentScreenHashes = recentScreenHashes,
+                )
+                if (screenVerdict is SafetyVerdict.Block) {
+                    handleScreenSafetyBlock(
+                        screen = screen,
+                        screenVerdict = screenVerdict,
+                        currentTaskRun = currentTaskRun,
+                        taskRunId = taskRunId,
+                        currentStep = currentStep,
+                        maxSteps = maxSteps,
+                        stepStartMs = stepStartMs,
+                    )
+                    return
+                }
+
+                _uiState.update {
+                    it.copy(
+                        currentStep = currentStep,
+                        maxSteps = maxSteps,
+                        phase = AgentPhase.RESEARCHING,
+                    )
+                }
+
+                // Kumpulkan bukti heuristik dari layar aktif jika terlihat produk/harga/rating
+                workingMemory.extractHeuristicFindingFromScreen(screen)
+
+                // Tutup pop-up umum secara lokal (0-token) bila menghalangi riset
+                when (val popupResult = popupInterceptor.inspect(screen, dismissedPopupKeys)) {
+                    is PopupInterceptResult.DismissLocally -> {
+                        dismissedPopupKeys += "${screen.screenHash}:${popupResult.targetNodeId}"
+                        _uiState.update {
+                            it.copy(
+                                phase = AgentPhase.FAST_LOCAL,
+                                lastThought = popupResult.action.thought,
+                                lastActionSummary = "Fast Local • Tutup '${popupResult.matchedLabel}'",
+                            )
+                        }
+                        actionExecutor.execute(popupResult.action)
+                        if (liveSettings.stepDelayMs > 0L) delay(liveSettings.stepDelayMs)
+                        continue
+                    }
+                    is PopupInterceptResult.RequireSafetyPause -> {
+                        val approved = awaitUserConfirmation(
+                            action = popupResult.action,
+                            reason = popupResult.reason,
+                            matchedKeyword = popupResult.matchedKeyword,
+                            targetLabel = popupResult.targetLabel,
+                        )
+                        if (!approved) {
+                            handleConfirmationDenied(
+                                action = popupResult.action,
+                                screen = screen,
+                                targetLabel = popupResult.targetLabel,
+                                currentTaskRun = currentTaskRun,
+                                taskRunId = taskRunId,
+                                currentStep = currentStep,
+                                stepStartMs = stepStartMs,
+                            )
+                            return
+                        }
+                        screen.nodes.forEach { dismissedPopupKeys += "${screen.screenHash}:${it.id}" }
+                    }
+                    PopupInterceptResult.None -> Unit
+                }
+
+                awaitIfPaused()
+
+                updatePhase(AgentPhase.RESEARCHING)
+                val failureContextForStep = pendingFailureContext
+                pendingFailureContext = null
+
+                val planResponse = try {
+                    planner.planResearchNextAction(
+                        config = liveSettings.llmConfig,
+                        query = query,
+                        screen = screen,
+                        history = history,
+                        workingMemoryContext = workingMemory.toPromptContext(),
+                        currentStep = currentStep,
+                        maxSteps = maxSteps,
+                        failureContext = failureContextForStep,
+                    )
+                } catch (quotaError: LlmClientException.QuotaExceededException) {
+                    settingsProvider.updateRemainingDailyQuota(0)
+                    _uiState.update { it.copy(remainingDailyQuota = 0) }
+                    finishTaskWithFailure(
+                        taskRun = currentTaskRun,
+                        stepCount = currentStep - 1,
+                        errorMessage = quotaError.message,
+                    )
+                    return
+                } catch (llmError: LlmClientException) {
+                    finishTaskWithFailure(
+                        taskRun = currentTaskRun,
+                        stepCount = currentStep - 1,
+                        errorMessage = llmError.message,
+                    )
+                    return
+                }
+
+                if (planResponse.remainingDailyQuota != null) {
+                    settingsProvider.updateRemainingDailyQuota(planResponse.remainingDailyQuota)
+                }
+
+                val action = planResponse.action
+                val targetLabel = resolveTargetLabel(screen, action.targetNodeId)
+
+                _uiState.update {
+                    it.copy(
+                        lastThought = action.thought,
+                        lastActionSummary = "Research • ${formatActionSummary(action, targetLabel)}",
+                        remainingDailyQuota = planResponse.remainingDailyQuota ?: it.remainingDailyQuota,
+                    )
+                }
+
+                if (action.action == AgentActionType.DONE) {
+                    val report = workingMemory.parseStructuredReportFromText(query, action.text)
+                        ?: workingMemory.buildComparisonReport(
+                            query = query,
+                            aiSummary = action.text?.trim()?.takeIf { it.isNotEmpty() } ?: action.thought,
+                        )
+                    val summary = report.recommendationSummary
+                    val durationMs = (clock() - stepStartMs).coerceAtLeast(0L)
+                    persistence.insertActionStep(
+                        ActionStepEntity(
+                            taskRunId = taskRunId,
+                            stepNumber = currentStep,
+                            packageName = screen.packageName,
+                            screenHash = screen.screenHash,
+                            thought = action.thought,
+                            actionType = AgentActionType.DONE,
+                            inputText = summary,
+                            safetyStatus = "RESEARCH_COMPARE_DONE",
+                            succeeded = true,
+                            durationMs = durationMs,
+                            createdAt = clock(),
+                        ),
+                    )
+                    persistence.updateTaskRun(
+                        currentTaskRun.copy(
+                            status = TaskStatus.DONE,
+                            summary = summary,
+                            stepCount = currentStep,
+                            finishedAt = clock(),
+                        ),
+                    )
+                    _uiState.update {
+                        it.copy(
+                            status = AgentState.COMPLETED,
+                            phase = AgentPhase.COMPLETED,
+                            currentStep = currentStep,
+                            finalSummary = summary,
+                            researchComparison = report,
+                            pendingConfirmation = null,
+                            activeGuidance = null,
+                        )
+                    }
+                    return
+                }
+
+                if (action.action == AgentActionType.FAIL) {
+                    val reason = action.text?.trim()?.takeIf { it.isNotEmpty() } ?: action.thought
+                    finishTaskWithFailure(
+                        taskRun = currentTaskRun,
+                        stepCount = currentStep,
+                        errorMessage = reason,
+                    )
+                    return
+                }
+
+                // Action Safety Gate tetap berlaku pada setiap klik/ketik selama riset
+                val actionVerdict = if (safetyEvaluator is SafetyGuard) {
+                    safetyEvaluator.evaluateAction(action, screen, liveSettings.blockedPackages)
+                } else {
+                    safetyEvaluator.evaluateAction(action, screen)
+                }
+
+                when (actionVerdict) {
+                    is SafetyVerdict.Block -> {
+                        persistence.updateTaskRun(
+                            currentTaskRun.copy(
+                                status = TaskStatus.BLOCKED_BY_SAFETY,
+                                errorMessage = actionVerdict.reason,
+                                stepCount = currentStep,
+                                finishedAt = clock(),
+                            ),
+                        )
+                        _uiState.update {
+                            it.copy(
+                                status = AgentState.BLOCKED_BY_SAFETY,
+                                phase = AgentPhase.SAFETY_PAUSE,
+                                currentStep = currentStep,
+                                errorMessage = actionVerdict.reason,
+                                pendingConfirmation = null,
+                                activeGuidance = null,
+                            )
+                        }
+                        return
+                    }
+                    is SafetyVerdict.RequireConfirmation -> {
+                        val approved = awaitUserConfirmation(
+                            action = action,
+                            reason = actionVerdict.reason,
+                            matchedKeyword = actionVerdict.matchedKeyword,
+                            targetLabel = targetLabel,
+                        )
+                        if (!approved) {
+                            handleConfirmationDenied(
+                                action = action,
+                                screen = screen,
+                                targetLabel = targetLabel,
+                                currentTaskRun = currentTaskRun,
+                                taskRunId = taskRunId,
+                                currentStep = currentStep,
+                                stepStartMs = stepStartMs,
+                            )
+                            return
+                        }
+                    }
+                    SafetyVerdict.Allow -> Unit
+                }
+
+                awaitIfPaused()
+                val execResult = if (action.action == AgentActionType.ASK_CONFIRMATION) {
+                    Result.success(Unit)
+                } else {
+                    actionExecutor.execute(action)
+                }
+                val succeeded = execResult.isSuccess
+                val errorMsg = execResult.exceptionOrNull()?.message
+
+                persistence.insertActionStep(
+                    ActionStepEntity(
+                        taskRunId = taskRunId,
+                        stepNumber = currentStep,
+                        packageName = screen.packageName,
+                        screenHash = screen.screenHash,
+                        thought = action.thought,
+                        actionType = action.action,
+                        targetNodeId = action.targetNodeId,
+                        targetLabel = targetLabel,
+                        inputText = action.text,
+                        safetyStatus = "RESEARCH_COMPARE",
+                        succeeded = succeeded,
+                        errorMessage = errorMsg,
+                        durationMs = (clock() - stepStartMs).coerceAtLeast(0L),
+                        createdAt = clock(),
+                    ),
+                )
+                currentTaskRun = currentTaskRun.copy(stepCount = currentStep)
+                persistence.updateTaskRun(currentTaskRun)
+
+                recentScreenHashes += screen.screenHash
+                history += StepHistoryItem(
+                    stepNumber = currentStep,
+                    screenHash = screen.screenHash,
+                    packageName = screen.packageName,
+                    thought = action.thought,
+                    action = action.action,
+                    targetNodeId = action.targetNodeId,
+                    text = action.text,
+                    succeeded = succeeded,
+                    errorMessage = errorMsg,
+                )
+
+                if (liveSettings.stepDelayMs > 0L) delay(liveSettings.stepDelayMs)
+
+                if (succeeded && actionVerificationEngine.requiresScreenMutation(action.action)) {
+                    val postScreen = screenObserver.captureScreen()
+                    if (postScreen != null) {
+                        val diff = actionVerificationEngine.diff(screen, postScreen)
+                        cachedNextScreen = postScreen
+                        if (!diff.changed) {
+                            pendingFailureContext = "Previous research navigation action had no effect on ${postScreen.packageName}. Try scrolling or switching source app."
+                        }
+                    }
+                } else if (!succeeded) {
+                    pendingFailureContext = "Previous research action failed: ${errorMsg ?: "unknown"}."
                 }
             }
         } catch (cancelled: CancellationException) {

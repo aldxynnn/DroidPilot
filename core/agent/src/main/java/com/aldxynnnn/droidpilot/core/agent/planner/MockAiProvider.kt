@@ -7,18 +7,27 @@ import com.aldxynnnn.droidpilot.core.model.AgentAction
 import com.aldxynnnn.droidpilot.core.model.AgentActionType
 import com.aldxynnnn.droidpilot.core.model.CompressedScreen
 import com.aldxynnnn.droidpilot.core.model.LlmProviderConfig
+import com.aldxynnnn.droidpilot.core.model.ResearchComparisonReport
+import com.aldxynnnn.droidpilot.core.model.ResearchFinding
 import com.aldxynnnn.droidpilot.core.model.UiNode
 import kotlinx.coroutines.delay
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 /**
  * Provider AI tiruan (offline, 0 kuota API) khusus `BuildConfig.DEBUG` untuk menguji:
- * - Floating Dynamic Pill HUD (Observing / Fast Local / AI Planning / Guiding / Recovering / Safety Pause)
+ * - Floating Dynamic Pill HUD (Observing / Fast Local / AI Planning / Guiding / Researching / Recovering / Safety Pause)
  * - AR Guidance Overlay di Android Emulator
- * - Pop-up Interceptor & Action Verification Diff tanpa membakar kuota LLM.
+ * - Pop-up Interceptor & Action Verification Diff
+ * - **v1.5 Persistent Skill Self-Healing** (menemukan elemen pengganti saat selector lama gagal cocok)
+ * - **v1.5 Cross-App Research Comparison** (3 item perbandingan realistis dengan Top Pick)
+ * tanpa membakar kuota LLM.
  */
 class MockAiProvider(
     private val simulatedLatencyMs: Long = DEFAULT_SIMULATED_LATENCY_MS,
 ) : AgentPlanner {
+
+    private val json = Json { encodeDefaults = true }
 
     override suspend fun planNextAction(
         config: LlmProviderConfig,
@@ -48,6 +57,15 @@ class MockAiProvider(
     ): LlmPlanResponse {
         if (simulatedLatencyMs > 0L) {
             delay(simulatedLatencyMs)
+        }
+
+        // Jalur simulasi Self-Healing v1.5 dari SkillReplayEngine
+        if (!failureContext.isNullOrBlank() && failureContext.contains(SKILL_SELF_HEAL_MARKER)) {
+            return planMockSkillSelfHeal(
+                goal = goal,
+                screen = screen,
+                failureContext = failureContext,
+            )
         }
 
         val attemptedNodeIdsOnCurrentHash = history
@@ -163,6 +181,219 @@ class MockAiProvider(
         }
     }
 
+    /**
+     * Simulasi Cross-App Research Comparison v1.5 tanpa kuota API:
+     * Menghasilkan 3 temuan perbandingan realistis lintas aplikasi lengkap dengan Top Pick,
+     * metrik utama, rating, highlight, dan deepLink/package untuk tombol **Buka Sumber**.
+     */
+    override suspend fun planResearchNextAction(
+        config: LlmProviderConfig,
+        query: String,
+        screen: CompressedScreen,
+        history: List<StepHistoryItem>,
+        workingMemoryContext: String,
+        currentStep: Int,
+        maxSteps: Int,
+        failureContext: String?,
+    ): LlmPlanResponse {
+        if (simulatedLatencyMs > 0L) {
+            delay(simulatedLatencyMs)
+        }
+
+        val report = buildRealisticMockComparison(query = query, currentPackage = screen.packageName)
+        val payloadJson = json.encodeToString(report)
+        return LlmPlanResponse(
+            action = AgentAction(
+                thought = "[MockAI Research] Berhasil membandingkan 3 kandidat lintas aplikasi untuk '$query'. Top Pick: ${report.topPickTitle}.",
+                action = AgentActionType.DONE,
+                text = payloadJson,
+            ),
+            latencyMs = simulatedLatencyMs,
+        )
+    }
+
+    private fun planMockSkillSelfHeal(
+        goal: String,
+        screen: CompressedScreen,
+        failureContext: String,
+    ): LlmPlanResponse {
+        val expectsType = failureContext.contains("expectedAction=TYPE", ignoreCase = true)
+        val requiredInput = REQUIRED_INPUT_REGEX.find(failureContext)?.groupValues?.getOrNull(1)
+
+        if (expectsType) {
+            val editableCandidate = findBestMatchingNode(goal, screen.nodes.filter { it.editable })
+                ?: screen.nodes.firstOrNull { it.editable }
+                ?: screen.nodes.firstOrNull { it.clickable }
+            if (editableCandidate != null) {
+                return LlmPlanResponse(
+                    action = AgentAction(
+                        thought = "[MockAI Self-Heal] Menemukan field input pengganti '${editableCandidate.displayLabel()}' dan memperbarui selector.",
+                        action = AgentActionType.TYPE,
+                        targetNodeId = editableCandidate.id,
+                        text = requiredInput.orEmpty(),
+                    ),
+                    latencyMs = simulatedLatencyMs,
+                )
+            }
+        }
+
+        val clickableCandidate = findBestMatchingNode(goal, screen.nodes)
+            ?: screen.nodes.firstOrNull { it.clickable && (!it.text.isNullOrBlank() || !it.desc.isNullOrBlank()) }
+            ?: screen.nodes.firstOrNull { it.clickable }
+            ?: screen.nodes.firstOrNull()
+
+        return if (clickableCandidate != null) {
+            LlmPlanResponse(
+                action = AgentAction(
+                    thought = "[MockAI Self-Heal] UI berubah; mengganti target ke '${clickableCandidate.displayLabel()}' agar run berikutnya kembali 0-token.",
+                    action = AgentActionType.CLICK,
+                    targetNodeId = clickableCandidate.id,
+                ),
+                latencyMs = simulatedLatencyMs,
+            )
+        } else {
+            LlmPlanResponse(
+                action = AgentAction(
+                    thought = "[MockAI Self-Heal] Tidak ada elemen pengganti yang tersedia di layar ${screen.packageName}.",
+                    action = AgentActionType.FAIL,
+                    text = "Elemen pengganti tidak tersedia pada ${screen.packageName}.",
+                ),
+                latencyMs = simulatedLatencyMs,
+            )
+        }
+    }
+
+    private fun buildRealisticMockComparison(
+        query: String,
+        currentPackage: String,
+    ): ResearchComparisonReport {
+        val cleanQuery = query.trim().ifBlank { "Perbandingan Produk" }
+        val lower = cleanQuery.lowercase()
+        val fallbackPkg = currentPackage.takeIf { it.isNotBlank() && it != "unknown" } ?: "com.android.chrome"
+
+        val findings = when {
+            lower.contains("hotel") || lower.contains("penginapan") || lower.contains("resort") -> listOf(
+                ResearchFinding(
+                    title = "Artotel Suites Bianti",
+                    sourceApp = "Traveloka",
+                    primaryMetric = "Rp 845.000/mlm",
+                    rating = "4.8",
+                    highlights = listOf("Sarapan gratis 2 org", "Kolam renang & pusat kota"),
+                    deepLinkOrPackage = "https://www.google.com/search?q=Artotel+Suites+Bianti",
+                    isTopPick = true,
+                ),
+                ResearchFinding(
+                    title = "Harper Malioboro",
+                    sourceApp = "Tiket.com",
+                    primaryMetric = "Rp 960.000/mlm",
+                    rating = "4.7",
+                    highlights = listOf("5 menit ke Tugu", "Refund fleksibel"),
+                    deepLinkOrPackage = "https://www.google.com/search?q=Harper+Malioboro",
+                ),
+                ResearchFinding(
+                    title = "Swiss-Belboutique",
+                    sourceApp = "Google Maps",
+                    primaryMetric = "Rp 910.000/mlm",
+                    rating = "4.6",
+                    highlights = listOf("Rooftop pool", "Check-in cepat 24 jam"),
+                    deepLinkOrPackage = "com.google.android.apps.maps",
+                ),
+            )
+
+            lower.contains("hp") || lower.contains("phone") || lower.contains("pixel") || lower.contains("samsung") || lower.contains("smartphone") -> listOf(
+                ResearchFinding(
+                    title = "Google Pixel 9 (128GB)",
+                    sourceApp = "Tokopedia",
+                    primaryMetric = "Rp 11.499.000",
+                    rating = "4.9",
+                    highlights = listOf("Kamera flagship AI", "Update OS 7 tahun"),
+                    deepLinkOrPackage = "https://www.google.com/search?q=Google+Pixel+9",
+                    isTopPick = true,
+                ),
+                ResearchFinding(
+                    title = "Samsung Galaxy S25 (256GB)",
+                    sourceApp = "Shopee",
+                    primaryMetric = "Rp 13.999.000",
+                    rating = "4.8",
+                    highlights = listOf("Snapdragon 8 Elite", "Garansi resmi SEIN"),
+                    deepLinkOrPackage = "https://www.google.com/search?q=Samsung+Galaxy+S25",
+                ),
+                ResearchFinding(
+                    title = "Xiaomi 15 (256GB)",
+                    sourceApp = "Blibli",
+                    primaryMetric = "Rp 11.999.000",
+                    rating = "4.7",
+                    highlights = listOf("Lensa Leica Summilux", "Fast charging 90W"),
+                    deepLinkOrPackage = "https://www.google.com/search?q=Xiaomi+15",
+                ),
+            )
+
+            lower.contains("tws") || lower.contains("earbud") || lower.contains("headphone") || lower.contains("audio") -> listOf(
+                ResearchFinding(
+                    title = "Soundcore Liberty 4 NC",
+                    sourceApp = "Tokopedia",
+                    primaryMetric = "Rp 1.099.000",
+                    rating = "4.9",
+                    highlights = listOf("ANC adaptif -50dB", "Baterai hingga 50 jam"),
+                    deepLinkOrPackage = "https://www.google.com/search?q=Soundcore+Liberty+4+NC",
+                    isTopPick = true,
+                ),
+                ResearchFinding(
+                    title = "Sony WF-C700N",
+                    sourceApp = "Shopee",
+                    primaryMetric = "Rp 1.349.000",
+                    rating = "4.8",
+                    highlights = listOf("Suara vokal natural", "Desain ringan IPX4"),
+                    deepLinkOrPackage = "https://www.google.com/search?q=Sony+WF-C700N",
+                ),
+                ResearchFinding(
+                    title = "Galaxy Buds FE",
+                    sourceApp = "Blibli",
+                    primaryMetric = "Rp 1.199.000",
+                    rating = "4.7",
+                    highlights = listOf("Wingtip ergonomis", "Integrasi ekosistem Android"),
+                    deepLinkOrPackage = "https://www.google.com/search?q=Samsung+Galaxy+Buds+FE",
+                ),
+            )
+
+            else -> listOf(
+                ResearchFinding(
+                    title = "$cleanQuery — Best Value",
+                    sourceApp = "Tokopedia",
+                    primaryMetric = "Rp 649.000",
+                    rating = "4.9",
+                    highlights = listOf("Harga termurah", "Official Store • Gratis Ongkir"),
+                    deepLinkOrPackage = "https://www.google.com/search?q=${cleanQuery.replace(" ", "+")}",
+                    isTopPick = true,
+                ),
+                ResearchFinding(
+                    title = "$cleanQuery — Pro Edition",
+                    sourceApp = "Shopee",
+                    primaryMetric = "Rp 789.000",
+                    rating = "4.8",
+                    highlights = listOf("Paket aksesoris lengkap", "Voucher cashback 10%"),
+                    deepLinkOrPackage = "https://www.google.com/search?q=${cleanQuery.replace(" ", "+")}+Pro",
+                ),
+                ResearchFinding(
+                    title = "$cleanQuery — Retail Resmi",
+                    sourceApp = "Chrome / Web",
+                    primaryMetric = "Rp 725.000",
+                    rating = "4.7",
+                    highlights = listOf("Garansi distributor 2 thn", "Stok tersedia hari ini"),
+                    deepLinkOrPackage = fallbackPkg,
+                ),
+            )
+        }
+
+        val top = findings.first()
+        return ResearchComparisonReport(
+            query = cleanQuery,
+            topPickTitle = top.title,
+            recommendationSummary = "Top Pick: ${top.title} (${top.sourceApp}) dengan ${top.primaryMetric} dan rating ★ ${top.rating}. Unggul dalam nilai harga dibanding 2 opsi lainnya.",
+            findings = findings,
+        )
+    }
+
     private fun findBestMatchingNode(query: String, nodes: List<UiNode>): UiNode? {
         val keywords = query.lowercase()
             .split(TOKEN_SPLIT_REGEX)
@@ -176,7 +407,7 @@ class MockAiProvider(
         var bestScore = 0
 
         for (node in nodes) {
-            val label = listOfNotNull(node.text, node.desc).joinToString(" ").lowercase()
+            val label = listOfNotNull(node.text, node.desc, node.resourceId).joinToString(" ").lowercase()
             if (label.isBlank()) continue
             var score = 0
             for (kw in keywords) {
@@ -206,11 +437,14 @@ class MockAiProvider(
 
     companion object {
         const val DEFAULT_SIMULATED_LATENCY_MS = 280L
+        const val SKILL_SELF_HEAL_MARKER = "[SKILL_SELF_HEAL]"
+        private val REQUIRED_INPUT_REGEX = Regex("""Required inputText='([^']*)'""")
         private val TOKEN_SPLIT_REGEX = Regex("[^a-zA-Z0-9]+")
         private val QUERY_STOP_WORDS = setOf(
             "buka", "open", "tolong", "please", "mana", "dimana", "where", "cara", "how",
             "untuk", "yang", "dan", "atau", "lalu", "cek", "lihat", "check", "show", "klik",
             "tap", "ketuk", "tombol", "button", "menu", "layar", "screen", "ini", "itu", "the",
+            "self", "heal", "skill", "find", "replacement", "element", "for", "target", "type",
         )
     }
 }

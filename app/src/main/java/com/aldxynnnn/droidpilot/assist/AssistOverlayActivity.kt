@@ -116,6 +116,10 @@ private val QUICK_ASSIST_CHIPS = listOf(
         command = "Buka Settings, cek status baterai dan sisa penyimpanan internal, lalu laporkan ringkasannya.",
     ),
     QuickAssistChip(
+        label = "Bandingkan TWS ANC",
+        command = "Bandingkan 3 TWS ANC terbaik di bawah 1,5 juta lintas aplikasi dan tentukan Top Pick.",
+    ),
+    QuickAssistChip(
         label = "Kurs USD hari ini",
         command = "Buka Chrome, cari kurs USD ke IDR hari ini, lalu rangkum singkat.",
     ),
@@ -439,7 +443,7 @@ private fun AssistOverlayContent(
                     }
                 }
 
-                // Toggle Auto-Act vs Co-Pilot Guide langsung di Assist Overlay (cocok untuk panduan layar langsung!)
+                // Pemilih Mode: Auto-Act, Co-Pilot AR, & Research Compare langsung di Assist Overlay
                 Surface(
                     color = Color(0xFF0A101E),
                     shape = RoundedCornerShape(12.dp),
@@ -452,38 +456,31 @@ private fun AssistOverlayContent(
                             .padding(3.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        val isAuto = selectedRunMode == AgentRunMode.AUTO_ACT
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(if (isAuto) Color(0xFF172236) else Color.Transparent)
-                                .clickable { selectedRunMode = AgentRunMode.AUTO_ACT }
-                                .padding(vertical = 7.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "Auto-Act",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (isAuto) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isAuto) colors.accentCyan else Color(0xFF94A3B8),
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(if (!isAuto) Color(0xFF172236) else Color.Transparent)
-                                .clickable { selectedRunMode = AgentRunMode.COPILOT_GUIDE }
-                                .padding(vertical = 7.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "Co-Pilot Guide (AR)",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (!isAuto) FontWeight.Bold else FontWeight.Medium,
-                                color = if (!isAuto) colors.accentCyan else Color(0xFF94A3B8),
-                            )
+                        val modes = listOf(
+                            AgentRunMode.AUTO_ACT to "Auto-Act",
+                            AgentRunMode.COPILOT_GUIDE to "Co-Pilot AR",
+                            AgentRunMode.RESEARCH_COMPARE to "Research",
+                        )
+                        modes.forEach { (mode, label) ->
+                            val isSelected = selectedRunMode == mode
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(if (isSelected) Color(0xFF172236) else Color.Transparent)
+                                    .clickable { selectedRunMode = mode }
+                                    .padding(vertical = 7.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSelected) colors.accentCyan else Color(0xFF94A3B8),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }

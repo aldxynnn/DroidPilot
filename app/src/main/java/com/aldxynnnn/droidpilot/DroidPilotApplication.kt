@@ -19,6 +19,7 @@ class DroidPilotApplication : Application() {
         applicationScope.launch {
             container.settingsRepository.ensureInitialized()
             container.database.seedDefaultRoutinesIfEmpty()
+            container.database.seedDefaultSkillsIfEmpty()
         }
     }
 }

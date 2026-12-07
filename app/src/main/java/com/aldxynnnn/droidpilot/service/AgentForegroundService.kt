@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -15,11 +16,15 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.aldxynnnn.droidpilot.DroidPilotApplication
 import com.aldxynnnn.droidpilot.MainActivity
+import com.aldxynnnn.droidpilot.core.accessibility.AgentAccessibilityService
+import com.aldxynnnn.droidpilot.core.accessibility.skills.SkillRecorder
 import com.aldxynnnn.droidpilot.core.agent.AgentOrchestrator
 import com.aldxynnnn.droidpilot.core.agent.AgentRunUiState
 import com.aldxynnnn.droidpilot.core.data.settings.SettingsRepository
+import com.aldxynnnn.droidpilot.core.model.AgentPhase
 import com.aldxynnnn.droidpilot.core.model.AgentRunMode
 import com.aldxynnnn.droidpilot.core.model.AgentState
+import com.aldxynnnn.droidpilot.core.model.ResearchFinding
 import com.aldxynnnn.droidpilot.overlay.ArGuidanceOverlayManager
 import com.aldxynnnn.droidpilot.overlay.FloatingHudManager
 import com.aldxynnnn.droidpilot.voice.VoiceSummarySpeaker
@@ -29,16 +34,20 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 /**
- * ForegroundService yang menjaga eksekusi [AgentOrchestrator] tetap berjalan di latar belakang,
- * menampilkan notifikasi kontrol (dengan tombol STOP), dan mengelola [FloatingHudManager].
+ * ForegroundService yang menjaga eksekusi [AgentOrchestrator] (Auto-Act, Co-Pilot AR, Research Compare,
+ * & Skill Replay) dan mode perekaman Teach-by-Showing [SkillRecorder] tetap berjalan di latar belakang,
+ * menampilkan notifikasi kontrol (dengan tombol STOP), serta mengelola [FloatingHudManager].
  */
 class AgentForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private lateinit var orchestrator: AgentOrchestrator
+    private lateinit var skillRecorder: SkillRecorder
     private lateinit var settingsRepository: SettingsRepository
     private lateinit var voiceSummarySpeaker: VoiceSummarySpeaker
     private lateinit var notificationManager: NotificationManager
@@ -46,12 +55,15 @@ class AgentForegroundService : Service() {
     private lateinit var arGuidanceOverlayManager: ArGuidanceOverlayManager
 
     private var stateObserverJob: Job? = null
+    private var recordingObserverJob: Job? = null
     private var hasSeenActiveState = false
+    private var hasSpokenCompletionForRunId: Long? = null
 
     override fun onCreate() {
         super.onCreate()
         val container = (application as DroidPilotApplication).container
         orchestrator = container.agentOrchestrator
+        skillRecorder = container.skillRecorder
         settingsRepository = container.settingsRepository
         voiceSummarySpeaker = container.voiceSummarySpeaker
         notificationManager = getSystemService(NotificationManager::class.java)
@@ -82,6 +94,19 @@ class AgentForegroundService : Service() {
             onCopilotDone = {
                 orchestrator.finishCopilotGuide()
             },
+            onOpenResearchSource = { finding ->
+                openResearchSource(finding)
+                dismissComparisonAndStop()
+            },
+            onDismissComparison = {
+                dismissComparisonAndStop()
+            },
+            onFinishRecording = {
+                finishSkillRecording()
+            },
+            onCancelRecording = {
+                cancelSkillRecording()
+            },
         )
     }
 
@@ -96,11 +121,63 @@ class AgentForegroundService : Service() {
                 val rawMode = intent.getStringExtra(EXTRA_RUN_MODE)
                 val runMode = enumValues<AgentRunMode>().firstOrNull { it.name == rawMode }
                     ?: AgentRunMode.AUTO_ACT
+                stopRecordingInternals()
                 voiceSummarySpeaker.stop()
                 promoteToForeground(orchestrator.uiState.value)
                 hasSeenActiveState = false
+                hasSpokenCompletionForRunId = null
                 observeOrchestratorState()
                 orchestrator.startTask(goal, runMode)
+            }
+
+            ACTION_START_SKILL_REPLAY -> {
+                val skillId = intent.getLongExtra(EXTRA_SKILL_ID, -1L)
+                if (skillId <= 0L) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                val paramsJson = intent.getStringExtra(EXTRA_SKILL_PARAMS_JSON).orEmpty()
+                val parameters = runCatching {
+                    if (paramsJson.isBlank()) emptyMap() else Json.decodeFromString<Map<String, String>>(paramsJson)
+                }.getOrDefault(emptyMap())
+
+                stopRecordingInternals()
+                voiceSummarySpeaker.stop()
+                promoteToForeground(orchestrator.uiState.value)
+                hasSeenActiveState = false
+                hasSpokenCompletionForRunId = null
+                observeOrchestratorState()
+                orchestrator.startSkillReplay(skillId, parameters)
+            }
+
+            ACTION_START_SKILL_RECORDING -> {
+                voiceSummarySpeaker.stop()
+                orchestrator.cancelTask()
+                arGuidanceOverlayManager.hide()
+                stateObserverJob?.cancel()
+                stateObserverJob = null
+
+                skillRecorder.startRecording()
+                AgentAccessibilityService.setEventListener { event, width, height ->
+                    skillRecorder.onAccessibilityEvent(event, width, height)
+                }
+
+                promoteToForeground(
+                    AgentRunUiState(
+                        status = AgentState.RUNNING,
+                        phase = AgentPhase.RECORDING,
+                        lastActionSummary = "Merekam interaksi Teach-by-Showing...",
+                    ),
+                )
+                observeRecordingState()
+            }
+
+            ACTION_FINISH_SKILL_RECORDING -> {
+                finishSkillRecording()
+            }
+
+            ACTION_CANCEL_SKILL_RECORDING -> {
+                cancelSkillRecording()
             }
 
             ACTION_STOP_TASK -> {
@@ -125,11 +202,63 @@ class AgentForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        stopRecordingInternals()
         stateObserverJob?.cancel()
         arGuidanceOverlayManager.hide()
         floatingHudManager.hide()
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    private fun observeRecordingState() {
+        recordingObserverJob?.cancel()
+        recordingObserverJob = serviceScope.launch {
+            skillRecorder.state.collect { recState ->
+                if (recState.isRecording) {
+                    floatingHudManager.renderRecording(recState)
+                    notificationManager.notify(
+                        NOTIFICATION_ID_ACTIVE,
+                        buildActiveNotification(
+                            AgentRunUiState(
+                                status = AgentState.RUNNING,
+                                phase = AgentPhase.RECORDING,
+                                lastActionSummary = "REC • ${recState.steps.size} langkah — ${recState.lastEventSummary}",
+                            ),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun finishSkillRecording() {
+        val draft = skillRecorder.stopRecordingAndPrepareDraft()
+        stopRecordingInternals()
+        floatingHudManager.hide()
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+
+        if (draft != null) {
+            val openSkillsIntent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(MainActivity.EXTRA_OPEN_TAB, MainActivity.TAB_SKILLS)
+            }
+            runCatching { startActivity(openSkillsIntent) }
+        }
+    }
+
+    private fun cancelSkillRecording() {
+        skillRecorder.cancelRecording()
+        stopRecordingInternals()
+        floatingHudManager.hide()
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun stopRecordingInternals() {
+        AgentAccessibilityService.setEventListener(null)
+        recordingObserverJob?.cancel()
+        recordingObserverJob = null
     }
 
     private fun observeOrchestratorState() {
@@ -159,7 +288,8 @@ class AgentForegroundService : Service() {
                     AgentState.CANCELLED,
                     AgentState.BLOCKED_BY_SAFETY -> {
                         if (hasSeenActiveState) {
-                            if (state.status == AgentState.COMPLETED) {
+                            if (state.status == AgentState.COMPLETED && hasSpokenCompletionForRunId != state.taskRunId) {
+                                hasSpokenCompletionForRunId = state.taskRunId
                                 val voiceEnabled = runCatching {
                                     settingsRepository.getSettings().voiceSummaryEnabled
                                 }.getOrDefault(true)
@@ -170,10 +300,17 @@ class AgentForegroundService : Service() {
                                 }
                             }
                             arGuidanceOverlayManager.hide()
-                            floatingHudManager.hide()
                             postCompletionNotification(state)
-                            ServiceCompat.stopForeground(this@AgentForegroundService, ServiceCompat.STOP_FOREGROUND_REMOVE)
-                            stopSelf()
+
+                            // Untuk mode Research Comparison v1.5, biarkan Floating Comparison Card
+                            // tetap terbuka sampai pengguna menekan Tutup atau Buka Sumber.
+                            if (state.status == AgentState.COMPLETED && state.researchComparison != null) {
+                                floatingHudManager.render(state)
+                            } else {
+                                floatingHudManager.hide()
+                                ServiceCompat.stopForeground(this@AgentForegroundService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                                stopSelf()
+                            }
                         }
                     }
 
@@ -185,10 +322,46 @@ class AgentForegroundService : Service() {
         }
     }
 
+    private fun openResearchSource(finding: ResearchFinding) {
+        val target = finding.deepLinkOrPackage.trim()
+        val intent = when {
+            target.startsWith("http://", ignoreCase = true) || target.startsWith("https://", ignoreCase = true) -> {
+                Intent(Intent.ACTION_VIEW, Uri.parse(target))
+            }
+            target.isNotEmpty() -> {
+                packageManager.getLaunchIntentForPackage(target)
+                    ?: Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse("https://www.google.com/search?q=${Uri.encode("${finding.title} ${finding.sourceApp}")}"),
+                    )
+            }
+            else -> {
+                Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("https://www.google.com/search?q=${Uri.encode("${finding.title} ${finding.sourceApp}")}"),
+                )
+            }
+        }.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { startActivity(intent) }
+    }
+
+    private fun dismissComparisonAndStop() {
+        hasSeenActiveState = false
+        orchestrator.dismissResearchComparison()
+        floatingHudManager.hide()
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
     private fun stopAgentAndService() {
         hasSeenActiveState = false
+        stopRecordingInternals()
+        skillRecorder.cancelRecording()
         voiceSummarySpeaker.stop()
         orchestrator.cancelTask()
+        orchestrator.dismissResearchComparison()
         arGuidanceOverlayManager.hide()
         floatingHudManager.hide()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -236,16 +409,18 @@ class AgentForegroundService : Service() {
         } else {
             "Memulai tugas"
         }
-        val detailText = when (state.status) {
-            AgentState.PAUSED -> "$stepText — Dijeda"
-            AgentState.WAITING_CONFIRMATION -> "$stepText — Safety Pause"
-            AgentState.GUIDING -> "Co-Pilot AR — ${state.activeGuidance?.label ?: "Menyorot target"}"
+        val detailText = when {
+            state.phase == AgentPhase.RECORDING -> state.lastActionSummary.ifBlank { "Merekam Skill..." }
+            state.status == AgentState.PAUSED -> "$stepText — Dijeda"
+            state.status == AgentState.WAITING_CONFIRMATION -> "$stepText — Safety Pause"
+            state.status == AgentState.GUIDING -> "Co-Pilot AR — ${state.activeGuidance?.label ?: "Menyorot target"}"
+            state.runMode == AgentRunMode.RESEARCH_COMPARE -> "Research • ${state.lastActionSummary.ifBlank { "Mengumpulkan perbandingan..." }}"
             else -> "${state.phase.hudLabel} • ${state.lastActionSummary.ifBlank { "Mengamati layar..." }}"
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle("DroidPilot Aktif")
+            .setContentTitle(if (state.phase == AgentPhase.RECORDING) "DroidPilot Recording" else "DroidPilot Aktif")
             .setContentText(detailText)
             .setContentIntent(openAppPendingIntent)
             .setOngoing(true)
@@ -271,7 +446,11 @@ class AgentForegroundService : Service() {
         )
 
         val title = when (state.status) {
-            AgentState.COMPLETED -> "Tugas DroidPilot Selesai"
+            AgentState.COMPLETED -> if (state.researchComparison != null) {
+                "Perbandingan DroidPilot Siap"
+            } else {
+                "Tugas DroidPilot Selesai"
+            }
             AgentState.CANCELLED -> "Tugas DroidPilot Dihentikan"
             AgentState.BLOCKED_BY_SAFETY -> "Tugas Diblokir SafetyGuard"
             else -> "Tugas DroidPilot Gagal"
@@ -318,10 +497,17 @@ class AgentForegroundService : Service() {
         const val RESULT_CHANNEL_ID = "droidpilot_agent_result"
 
         const val ACTION_START_TASK = "com.aldxynnnn.droidpilot.action.START_TASK"
+        const val ACTION_START_SKILL_REPLAY = "com.aldxynnnn.droidpilot.action.START_SKILL_REPLAY"
+        const val ACTION_START_SKILL_RECORDING = "com.aldxynnnn.droidpilot.action.START_SKILL_RECORDING"
+        const val ACTION_FINISH_SKILL_RECORDING = "com.aldxynnnn.droidpilot.action.FINISH_SKILL_RECORDING"
+        const val ACTION_CANCEL_SKILL_RECORDING = "com.aldxynnnn.droidpilot.action.CANCEL_SKILL_RECORDING"
         const val ACTION_STOP_TASK = "com.aldxynnnn.droidpilot.action.STOP_TASK"
         const val ACTION_TOGGLE_PAUSE = "com.aldxynnnn.droidpilot.action.TOGGLE_PAUSE"
+
         const val EXTRA_GOAL = "extra_goal"
         const val EXTRA_RUN_MODE = "extra_run_mode"
+        const val EXTRA_SKILL_ID = "extra_skill_id"
+        const val EXTRA_SKILL_PARAMS_JSON = "extra_skill_params_json"
 
         private const val NOTIFICATION_ID_ACTIVE = 1001
         private const val NOTIFICATION_ID_RESULT = 1002
@@ -343,6 +529,32 @@ class AgentForegroundService : Service() {
 
         fun startCopilotGuide(context: Context, question: String) {
             startTask(context, question, AgentRunMode.COPILOT_GUIDE)
+        }
+
+        fun startResearchCompare(context: Context, query: String) {
+            startTask(context, query, AgentRunMode.RESEARCH_COMPARE)
+        }
+
+        fun startSkillReplay(
+            context: Context,
+            skillId: Long,
+            parameters: Map<String, String> = emptyMap(),
+        ) {
+            val intent = Intent(context, AgentForegroundService::class.java).apply {
+                action = ACTION_START_SKILL_REPLAY
+                putExtra(EXTRA_SKILL_ID, skillId)
+                if (parameters.isNotEmpty()) {
+                    putExtra(EXTRA_SKILL_PARAMS_JSON, Json.encodeToString(parameters))
+                }
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun startSkillRecording(context: Context) {
+            val intent = Intent(context, AgentForegroundService::class.java).apply {
+                action = ACTION_START_SKILL_RECORDING
+            }
+            ContextCompat.startForegroundService(context, intent)
         }
 
         fun stopTask(context: Context) {

@@ -6,12 +6,17 @@ import com.aldxynnnn.droidpilot.core.accessibility.AccessibilityBridge
 import com.aldxynnnn.droidpilot.core.accessibility.ScreenObserver
 import com.aldxynnnn.droidpilot.core.accessibility.UiActionExecutor
 import com.aldxynnnn.droidpilot.core.accessibility.observer.UiTreeObserver
+import com.aldxynnnn.droidpilot.core.accessibility.skills.SkillRecorder
 import com.aldxynnnn.droidpilot.core.agent.AgentOrchestrator
 import com.aldxynnnn.droidpilot.core.agent.AgentPlanner
 import com.aldxynnnn.droidpilot.core.agent.LlmClient
 import com.aldxynnnn.droidpilot.core.agent.LlmConnectionTester
+import com.aldxynnnn.droidpilot.core.agent.RepositoryAgentSettingsProvider
+import com.aldxynnnn.droidpilot.core.agent.RoomAgentPersistence
 import com.aldxynnnn.droidpilot.core.agent.planner.MockAiProvider
 import com.aldxynnnn.droidpilot.core.agent.planner.RoutingAgentPlanner
+import com.aldxynnnn.droidpilot.core.agent.skills.RoomSkillStore
+import com.aldxynnnn.droidpilot.core.agent.skills.SkillReplayEngine
 import com.aldxynnnn.droidpilot.core.data.local.DroidPilotDatabase
 import com.aldxynnnn.droidpilot.core.data.settings.SettingsRepository
 import com.aldxynnnn.droidpilot.core.safety.SafetyGuard
@@ -81,6 +86,25 @@ class AppContainer(context: Context) {
     val actionExecutor: UiActionExecutor
         get() = AccessibilityBridge
 
+    val skillRecorder: SkillRecorder by lazy {
+        SkillRecorder(hostPackageName = appContext.packageName)
+    }
+
+    val skillReplayEngine: SkillReplayEngine by lazy {
+        SkillReplayEngine(
+            screenObserver = screenObserver,
+            actionExecutor = actionExecutor,
+            planner = agentPlanner,
+            safetyEvaluator = safetyGuard,
+            settingsProvider = RepositoryAgentSettingsProvider(settingsRepository),
+            skillStore = RoomSkillStore(database.skillDao()),
+            persistence = RoomAgentPersistence(
+                taskRunDao = database.taskRunDao(),
+                actionStepDao = database.actionStepDao(),
+            ),
+        )
+    }
+
     val agentOrchestrator: AgentOrchestrator by lazy {
         AgentOrchestrator(
             screenObserver = screenObserver,
@@ -91,6 +115,7 @@ class AppContainer(context: Context) {
             taskRunDao = database.taskRunDao(),
             actionStepDao = database.actionStepDao(),
             scope = applicationScope,
+            skillReplayEngine = skillReplayEngine,
         )
     }
 }

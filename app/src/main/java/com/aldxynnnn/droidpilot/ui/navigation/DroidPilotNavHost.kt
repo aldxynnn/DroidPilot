@@ -3,6 +3,7 @@ package com.aldxynnnn.droidpilot.ui.navigation
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Settings
@@ -17,6 +18,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,6 +44,8 @@ import com.aldxynnnn.droidpilot.ui.history.TaskDetailScreen
 import com.aldxynnnn.droidpilot.ui.history.TaskDetailViewModel
 import com.aldxynnnn.droidpilot.ui.settings.SettingsScreen
 import com.aldxynnnn.droidpilot.ui.settings.SettingsViewModel
+import com.aldxynnnn.droidpilot.ui.skills.SkillsScreen
+import com.aldxynnnn.droidpilot.ui.skills.SkillsViewModel
 import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
 import kotlinx.coroutines.launch
 
@@ -50,7 +54,8 @@ enum class TopDestination(
     val label: String,
     val icon: ImageVector,
 ) {
-    COMMAND_HUB("command_hub", "Command Hub", Icons.Rounded.Home),
+    COMMAND_HUB("command_hub", "Hub", Icons.Rounded.Home),
+    SKILLS("skills", "Skills", Icons.Rounded.Bolt),
     HISTORY("history", "History", Icons.Rounded.History),
     SETTINGS("settings", "Settings", Icons.Rounded.Settings),
 }
@@ -58,7 +63,11 @@ enum class TopDestination(
 private const val TASK_DETAIL_ROUTE = "history/{taskRunId}"
 
 @Composable
-fun DroidPilotApp(container: AppContainer) {
+fun DroidPilotApp(
+    container: AppContainer,
+    requestedTab: String? = null,
+    requestedTabTrigger: Int = 0,
+) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
@@ -73,6 +82,17 @@ fun DroidPilotApp(container: AppContainer) {
             }
             launchSingleTop = true
             restoreState = true
+        }
+    }
+
+    LaunchedEffect(requestedTabTrigger) {
+        if (requestedTabTrigger > 0 && !requestedTab.isNullOrBlank()) {
+            val destination = TopDestination.entries.firstOrNull {
+                it.route.equals(requestedTab, ignoreCase = true)
+            }
+            if (destination != null) {
+                navigateTopLevel(destination)
+            }
         }
     }
 
@@ -151,6 +171,25 @@ fun DroidPilotApp(container: AppContainer) {
                     },
                     onOpenTaskDetail = { taskRunId ->
                         navController.navigate("history/$taskRunId")
+                    },
+                )
+            }
+
+            composable(TopDestination.SKILLS.route) {
+                val skillsViewModel: SkillsViewModel = viewModel(
+                    factory = SkillsViewModel.Factory(
+                        appContext = context,
+                        skillDao = container.database.skillDao(),
+                        skillRecorder = container.skillRecorder,
+                        agentOrchestrator = container.agentOrchestrator,
+                    ),
+                )
+                SkillsScreen(
+                    viewModel = skillsViewModel,
+                    onShowMessage = { msg ->
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar(msg)
+                        }
                     },
                 )
             }

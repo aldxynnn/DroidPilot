@@ -37,6 +37,15 @@ class AgentAccessibilityService : AccessibilityService(), ScreenObserver, UiActi
         if (!pkg.isNullOrEmpty()) {
             _latestPackageName.value = pkg
         }
+        if (event != null) {
+            val listener = eventListenerRef.get()
+            if (listener != null) {
+                val metrics = resources.displayMetrics
+                runCatching {
+                    listener.onEvent(event, metrics.widthPixels, metrics.heightPixels)
+                }
+            }
+        }
     }
 
     override fun onInterrupt() {
@@ -100,9 +109,15 @@ class AgentAccessibilityService : AccessibilityService(), ScreenObserver, UiActi
         _isConnected.value = false
     }
 
+    fun interface AccessibilityEventListener {
+        fun onEvent(event: AccessibilityEvent, screenWidth: Int, screenHeight: Int)
+    }
+
     companion object {
         @Volatile
         private var instance: AgentAccessibilityService? = null
+
+        private val eventListenerRef = AtomicReference<AccessibilityEventListener?>(null)
 
         private val _isConnected = MutableStateFlow(false)
         val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
@@ -111,5 +126,9 @@ class AgentAccessibilityService : AccessibilityService(), ScreenObserver, UiActi
         val latestPackageName: StateFlow<String?> = _latestPackageName.asStateFlow()
 
         fun getInstance(): AgentAccessibilityService? = instance
+
+        fun setEventListener(listener: AccessibilityEventListener?) {
+            eventListenerRef.set(listener)
+        }
     }
 }

@@ -980,10 +980,11 @@ private fun ActiveAgentStatusCard(
                         dotSize = 9.dp,
                     )
                     Text(
-                        text = if (agentState.runMode == AgentRunMode.COPILOT_GUIDE) {
-                            "Co-Pilot AR • ${agentState.phase.hudLabel}"
-                        } else {
-                            "${agentState.phase.hudLabel} • Langkah ${agentState.currentStep}/${agentState.maxSteps}"
+                        text = when {
+                            agentState.activeSkillName != null -> "Skill • ${agentState.phase.hudLabel} (${agentState.currentStep}/${agentState.maxSteps})"
+                            agentState.runMode == AgentRunMode.COPILOT_GUIDE -> "Co-Pilot AR • ${agentState.phase.hudLabel}"
+                            agentState.runMode == AgentRunMode.RESEARCH_COMPARE -> "Research • Langkah ${agentState.currentStep}/${agentState.maxSteps}"
+                            else -> "${agentState.phase.hudLabel} • Langkah ${agentState.currentStep}/${agentState.maxSteps}"
                         },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
@@ -1140,7 +1141,7 @@ private fun CommandComposerCard(
                 }
             }
 
-            // Pemilih Mode Eksekusi: Auto-Act vs Co-Pilot Guide (AR Overlay)
+            // Pemilih Mode Eksekusi: Auto-Act, Co-Pilot AR, & Research Compare v1.5
             Surface(
                 color = colors.deepSurface,
                 shape = RoundedCornerShape(14.dp),
@@ -1153,38 +1154,31 @@ private fun CommandComposerCard(
                         .padding(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    val isAutoAct = selectedRunMode == AgentRunMode.AUTO_ACT
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (isAutoAct) colors.elevatedSurface else Color.Transparent)
-                            .clickable(enabled = !isAgentActive) { onRunModeSelected(AgentRunMode.AUTO_ACT) }
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "Auto-Act",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (isAutoAct) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isAutoAct) colors.accentCyan else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (!isAutoAct) colors.elevatedSurface else Color.Transparent)
-                            .clickable(enabled = !isAgentActive) { onRunModeSelected(AgentRunMode.COPILOT_GUIDE) }
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "Co-Pilot Guide (AR)",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (!isAutoAct) FontWeight.Bold else FontWeight.Medium,
-                            color = if (!isAutoAct) colors.accentCyan else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    val modes = listOf(
+                        AgentRunMode.AUTO_ACT to "Auto-Act",
+                        AgentRunMode.COPILOT_GUIDE to "Co-Pilot AR",
+                        AgentRunMode.RESEARCH_COMPARE to "Research",
+                    )
+                    modes.forEach { (mode, label) ->
+                        val isSelected = selectedRunMode == mode
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isSelected) colors.elevatedSurface else Color.Transparent)
+                                .clickable(enabled = !isAgentActive) { onRunModeSelected(mode) }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) colors.accentCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
@@ -1210,10 +1204,13 @@ private fun CommandComposerCard(
                 ),
                 placeholder = {
                     Text(
-                        text = if (selectedRunMode == AgentRunMode.COPILOT_GUIDE) {
-                            "Contoh: Di mana menu baterai atau penyimpanan di layar ini?"
-                        } else {
-                            "Contoh: Buka Settings, cek sisa penyimpanan internal, lalu laporkan hasilnya."
+                        text = when (selectedRunMode) {
+                            AgentRunMode.COPILOT_GUIDE ->
+                                "Contoh: Di mana menu baterai atau penyimpanan di layar ini?"
+                            AgentRunMode.RESEARCH_COMPARE ->
+                                "Contoh: Bandingkan TWS ANC terbaik di bawah 1,5 juta lintas aplikasi."
+                            AgentRunMode.AUTO_ACT ->
+                                "Contoh: Buka Settings, cek sisa penyimpanan internal, lalu laporkan hasilnya."
                         },
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                     )
@@ -1284,6 +1281,7 @@ private fun CommandComposerCard(
                             text = when {
                                 isAgentActive -> "Agen Sedang Berjalan..."
                                 selectedRunMode == AgentRunMode.COPILOT_GUIDE -> "Pandu Layar (AR)"
+                                selectedRunMode == AgentRunMode.RESEARCH_COMPARE -> "Riset & Bandingkan"
                                 else -> "Jalankan"
                             },
                             style = MaterialTheme.typography.titleSmall,

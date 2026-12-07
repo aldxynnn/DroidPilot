@@ -137,6 +137,7 @@ object UiTreeCompressor {
                 role = candidate.role,
                 text = candidate.text,
                 desc = candidate.desc,
+                resourceId = candidate.viewIdResourceName,
                 clickable = candidate.clickable,
                 editable = candidate.editable,
                 scrollable = candidate.scrollable,

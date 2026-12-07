@@ -36,11 +36,13 @@ data class AgentAction(
  * Mode eksekusi DroidPilot:
  * - [AUTO_ACT]: Agen otonom mengeksekusi aksi di perangkat secara otomatis.
  * - [COPILOT_GUIDE]: Mode panduan langsung — membaca layar, menjawab pengguna, dan menyorot target via AR Overlay.
+ * - [RESEARCH_COMPARE]: Agen riset lintas aplikasi yang mengumpulkan temuan dan menampilkan kartu perbandingan.
  */
 @Serializable
 enum class AgentRunMode {
     AUTO_ACT,
     COPILOT_GUIDE,
+    RESEARCH_COMPARE,
 }
 
 /**
@@ -52,6 +54,8 @@ enum class AgentPhase(val hudLabel: String) {
     FAST_LOCAL("Fast Local"),
     AI_PLANNING("AI Planning"),
     GUIDING("Guiding"),
+    RESEARCHING("Researching"),
+    RECORDING("Recording"),
     RECOVERING("Recovering"),
     SAFETY_PAUSE("Safety Pause"),
     PAUSED("Paused"),

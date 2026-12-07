@@ -56,6 +56,17 @@ RULES:
 4. If a specific UI element should be highlighted with an AR box, set "targetNodeId" to its exact id from "nodes" and action to "CLICK". If no single element needs highlighting (e.g. purely answering a question), set "targetNodeId" to null and action to "DONE".
 5. Never wrap JSON in markdown code fences or add extra commentary."""
 
+    const val RESEARCH_SYSTEM_PROMPT = """You are DroidPilot Research & Comparison Agent, a cross-app Android product and information researcher.
+Your goal is to browse relevant apps or screens, collect 2 to 3 comparable options, and finish with a structured JSON comparison report inside "text" when returning action "DONE".
+
+RULES:
+1. Output ONLY valid raw JSON matching this schema:
+   {"thought": string, "action": "OPEN_APP"|"CLICK"|"TYPE"|"SCROLL_DOWN"|"SCROLL_UP"|"BACK"|"HOME"|"WAIT"|"ASK_CONFIRMATION"|"DONE"|"FAIL", "targetNodeId": int|null, "text": string|null, "requiresConfirmation": boolean}
+2. Never click payment, checkout, purchase, or transfer buttons. Research is strictly read-only browsing.
+3. When you have gathered enough comparison items (or when ready to summarize findings), return action "DONE" with "text" set to a compact JSON string matching:
+   {"topPickTitle":"...","recommendationSummary":"...","findings":[{"title":"...","sourceApp":"...","primaryMetric":"...","rating":"4.9","highlights":["...","..."],"deepLinkOrPackage":"com.example.app","isTopPick":true}]}
+4. Never wrap the outer AgentAction JSON in markdown code fences."""
+
     @OptIn(ExperimentalSerializationApi::class)
     private val compactJson = Json {
         encodeDefaults = false
@@ -135,6 +146,30 @@ RULES:
             appendLine(screenJson)
             appendLine()
             append("Answer concisely in \"text\", provide a short AR tooltip in \"thought\", and set \"targetNodeId\" to the best matching element (or null if none). Return ONLY raw JSON.")
+        }
+    }
+
+    fun buildResearchUserPrompt(
+        query: String,
+        screen: CompressedScreen,
+        history: List<StepHistoryItem>,
+        workingMemoryContext: String,
+        currentStep: Int,
+        maxSteps: Int,
+        failureContext: String? = null,
+    ): String {
+        val basePrompt = buildUserPrompt(
+            goal = "[CROSS-APP RESEARCH & COMPARE] $query",
+            screen = screen,
+            history = history,
+            currentStep = currentStep,
+            maxSteps = maxSteps,
+            failureContext = failureContext,
+        )
+        return buildString {
+            appendLine(workingMemoryContext)
+            appendLine()
+            append(basePrompt)
         }
     }
 }

@@ -11,6 +11,7 @@ data class UiNode(
     val role: String,
     val text: String? = null,
     val desc: String? = null,
+    val resourceId: String? = null,
     val clickable: Boolean = false,
     val editable: Boolean = false,
     val scrollable: Boolean = false,

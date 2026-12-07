@@ -102,6 +102,25 @@ interface AgentPlanner {
         currentStep = 1,
         maxSteps = 1,
     )
+
+    suspend fun planResearchNextAction(
+        config: LlmProviderConfig,
+        query: String,
+        screen: CompressedScreen,
+        history: List<StepHistoryItem>,
+        workingMemoryContext: String,
+        currentStep: Int,
+        maxSteps: Int,
+        failureContext: String? = null,
+    ): LlmPlanResponse = planNextActionWithContext(
+        config = config,
+        goal = "[RESEARCH COMPARE] $query\n$workingMemoryContext",
+        screen = screen,
+        history = history,
+        currentStep = currentStep,
+        maxSteps = maxSteps,
+        failureContext = failureContext,
+    )
 }
 
 /**
@@ -210,6 +229,68 @@ class LlmClient(
                 config = config,
                 systemPrompt = PromptBuilder.COPILOT_SYSTEM_PROMPT,
                 userPrompt = PromptBuilder.buildCopilotUserPrompt(question, screen),
+            )
+        }
+    }
+
+    override suspend fun planResearchNextAction(
+        config: LlmProviderConfig,
+        query: String,
+        screen: CompressedScreen,
+        history: List<StepHistoryItem>,
+        workingMemoryContext: String,
+        currentStep: Int,
+        maxSteps: Int,
+        failureContext: String?,
+    ): LlmPlanResponse = withContext(Dispatchers.IO) {
+        when (config.mode) {
+            LlmMode.MANAGED_PROXY -> {
+                val researchGoal = buildString {
+                    append("[RESEARCH COMPARE MODE] Collect and compare options for: ")
+                    append(query.trim())
+                    append(". When ready, return DONE with 'text' as compact JSON: ")
+                    append("""{"topPickTitle":"...","recommendationSummary":"...","findings":[{"title":"...","sourceApp":"...","primaryMetric":"...","rating":"4.9","highlights":["..."],"deepLinkOrPackage":"...","isTopPick":true}]}""")
+                    if (workingMemoryContext.isNotBlank()) {
+                        append("\n").append(workingMemoryContext.take(650))
+                    }
+                    if (!failureContext.isNullOrBlank()) {
+                        append("\n[").append(failureContext.take(350)).append("]")
+                    }
+                }
+                planViaManagedProxy(
+                    config = config,
+                    goal = researchGoal.take(1_850),
+                    screen = screen,
+                    history = history,
+                    currentStep = currentStep,
+                    maxSteps = maxSteps,
+                )
+            }
+            LlmMode.BYOK_GEMINI -> planViaGemini(
+                config = config,
+                systemPrompt = PromptBuilder.RESEARCH_SYSTEM_PROMPT,
+                userPrompt = PromptBuilder.buildResearchUserPrompt(
+                    query = query,
+                    screen = screen,
+                    history = history,
+                    workingMemoryContext = workingMemoryContext,
+                    currentStep = currentStep,
+                    maxSteps = maxSteps,
+                    failureContext = failureContext,
+                ),
+            )
+            LlmMode.BYOK_OPENAI_COMPATIBLE -> planViaOpenAiCompatible(
+                config = config,
+                systemPrompt = PromptBuilder.RESEARCH_SYSTEM_PROMPT,
+                userPrompt = PromptBuilder.buildResearchUserPrompt(
+                    query = query,
+                    screen = screen,
+                    history = history,
+                    workingMemoryContext = workingMemoryContext,
+                    currentStep = currentStep,
+                    maxSteps = maxSteps,
+                    failureContext = failureContext,
+                ),
             )
         }
     }

@@ -23,21 +23,28 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import com.aldxynnnn.droidpilot.core.accessibility.skills.SkillRecordingState
 import com.aldxynnnn.droidpilot.core.agent.AgentRunUiState
 import com.aldxynnnn.droidpilot.core.agent.PendingConfirmation
 import com.aldxynnnn.droidpilot.core.model.AgentPhase
 import com.aldxynnnn.droidpilot.core.model.AgentRunMode
 import com.aldxynnnn.droidpilot.core.model.AgentState
+import com.aldxynnnn.droidpilot.core.model.ResearchComparisonReport
+import com.aldxynnnn.droidpilot.core.model.ResearchFinding
 import kotlin.math.roundToInt
 
 /**
  * Mengelola **Floating Dynamic Pill HUD** menggunakan [WindowManager] (`TYPE_APPLICATION_OVERLAY`).
  *
- * Desain *color-disciplined* (palet netral modern + satu warna aksen tegas `#38BDF8`):
- * - Menampilkan fase real-time: `Observing`, `Fast Local`, `AI Planning`, `Guiding`, `Recovering`, `Safety Pause`
- * - Menampilkan kartu panduan Co-Pilot saat `AgentState.GUIDING` (dengan tombol Pindai Ulang & Selesai)
- * - Menampilkan kartu Safety Gate saat `AgentState.WAITING_CONFIRMATION`.
+ * Desain *Tactile Flagship* (obsidian `#111318` + satu warna aksen tegas `#38BDF8`):
+ * - Menampilkan fase real-time: `Observing`, `Fast Local`, `AI Planning`, `Guiding`, `Researching`, `Recording`, `Recovering`, `Safety Pause`
+ * - Menampilkan kartu panduan Co-Pilot saat `AgentState.GUIDING`
+ * - Menampilkan kartu Safety Gate saat `AgentState.WAITING_CONFIRMATION`
+ * - **v1.5 Skill Recording Pill**: merekam interaksi Teach-by-Showing dengan tombol Simpan & Batal
+ * - **v1.5 Floating Comparison Card**: menampilkan hasil riset lintas aplikasi dengan label *Top Pick*,
+ *   ringkasan perbandingan, serta tombol **Buka Sumber** dan **Tutup**.
  */
 class FloatingHudManager(
     context: Context,
@@ -47,6 +54,10 @@ class FloatingHudManager(
     private val onDeny: () -> Unit,
     private val onCopilotRescan: () -> Unit = {},
     private val onCopilotDone: () -> Unit = onStop,
+    private val onOpenResearchSource: (ResearchFinding) -> Unit = {},
+    private val onDismissComparison: () -> Unit = onStop,
+    private val onFinishRecording: () -> Unit = {},
+    private val onCancelRecording: () -> Unit = onStop,
 ) {
     private val appContext = context.applicationContext
     private val windowManager = appContext.getSystemService(WindowManager::class.java)
@@ -55,6 +66,10 @@ class FloatingHudManager(
     private var rootContainer: LinearLayout? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var isAttached = false
+
+    private var isRecordingMode = false
+    private var activeComparisonReport: ResearchComparisonReport? = null
+    private var selectedFindingIndex: Int = 0
 
     private lateinit var pillRow: LinearLayout
     private lateinit var pulseOrbContainer: FrameLayout
@@ -82,12 +97,23 @@ class FloatingHudManager(
     private lateinit var confirmContinueButton: Button
     private lateinit var confirmCancelButton: Button
 
+    private lateinit var comparisonCard: LinearLayout
+    private lateinit var comparisonHeaderText: TextView
+    private lateinit var comparisonQueryText: TextView
+    private lateinit var comparisonItemsContainer: LinearLayout
+    private lateinit var comparisonSummaryText: TextView
+    private lateinit var comparisonCloseButton: Button
+    private lateinit var comparisonOpenSourceButton: Button
+
     fun render(state: AgentRunUiState) {
         runOnMain {
+            isRecordingMode = false
+            val hasComparisonCard = state.status == AgentState.COMPLETED && state.researchComparison != null
             val shouldShow = state.status == AgentState.RUNNING ||
                 state.status == AgentState.GUIDING ||
                 state.status == AgentState.PAUSED ||
-                state.status == AgentState.WAITING_CONFIRMATION
+                state.status == AgentState.WAITING_CONFIRMATION ||
+                hasComparisonCard
 
             if (!shouldShow || !Settings.canDrawOverlays(appContext)) {
                 hideInternal()
@@ -97,15 +123,80 @@ class FloatingHudManager(
             ensureAttached()
             if (!isAttached) return@runOnMain
 
-            bindPill(state)
+            bindPill(state, hasComparisonCard)
             bindGuidanceCard(state)
             bindConfirmation(state)
+            bindComparisonCard(state.researchComparison.takeIf { hasComparisonCard })
+            updateLayoutSafely()
+        }
+    }
+
+    /**
+     * Menampilkan Dynamic Pill HUD dalam mode **Teach-by-Showing Skill Recording**.
+     */
+    fun renderRecording(recordingState: SkillRecordingState) {
+        runOnMain {
+            if (!recordingState.isRecording || !Settings.canDrawOverlays(appContext)) {
+                if (isRecordingMode) {
+                    isRecordingMode = false
+                    hideInternal()
+                }
+                return@runOnMain
+            }
+
+            isRecordingMode = true
+            ensureAttached()
+            if (!isAttached) return@runOnMain
+
+            guidanceCard.visibility = View.GONE
+            confirmationCard.visibility = View.GONE
+            comparisonCard.visibility = View.GONE
+
+            val style = resolvePhaseVisual(AgentPhase.RECORDING)
+            phaseBadgeText.text = "REC"
+            phaseBadgeText.setTextColor(style.textColor)
+            phaseBadgeText.background = roundedRect(
+                fillColor = style.chipBgColor,
+                strokeColor = style.chipBorderColor,
+                strokeWidthPx = dp(1),
+                radiusPx = dp(999).toFloat(),
+            )
+
+            stepBadgeText.text = "${recordingState.steps.size}x"
+            statusText.text = recordingState.lastEventSummary
+                .ifBlank { "Rekam interaksi Anda di aplikasi target..." }
+
+            pulseDotView.background = circleDrawable(style.dotColor)
+            pulseHaloView.background = circleDrawable(style.dotColor)
+            startPulseAnimation()
+
+            pauseResumeButton.visibility = View.VISIBLE
+            pauseResumeButton.text = "Simpan"
+            pauseResumeButton.background = roundedRect(
+                fillColor = COLOR_ACCENT_SOLID_BTN,
+                strokeColor = COLOR_ACCENT_BORDER,
+                strokeWidthPx = dp(1),
+                radiusPx = dp(999).toFloat(),
+            )
+
+            stopButton.text = "Batal"
+            stopButton.background = roundedRect(
+                fillColor = COLOR_DANGER_BTN,
+                strokeColor = COLOR_DANGER_BTN_BORDER,
+                strokeWidthPx = dp(1),
+                radiusPx = dp(999).toFloat(),
+            )
+
             updateLayoutSafely()
         }
     }
 
     fun hide() {
-        runOnMain { hideInternal() }
+        runOnMain {
+            isRecordingMode = false
+            activeComparisonReport = null
+            hideInternal()
+        }
     }
 
     private fun runOnMain(block: () -> Unit) {
@@ -169,11 +260,15 @@ class FloatingHudManager(
         isAttached = false
     }
 
-    private fun bindPill(state: AgentRunUiState) {
-        val phase = resolveDisplayPhase(state)
+    private fun bindPill(state: AgentRunUiState, hasComparisonCard: Boolean) {
+        val phase = resolveDisplayPhase(state, hasComparisonCard)
         val phaseStyle = resolvePhaseVisual(phase)
 
-        phaseBadgeText.text = phase.hudLabel
+        phaseBadgeText.text = when {
+            hasComparisonCard -> "Top Pick"
+            state.activeSkillName != null && phase == AgentPhase.FAST_LOCAL -> "0-Token"
+            else -> phase.hudLabel
+        }
         phaseBadgeText.setTextColor(phaseStyle.textColor)
         phaseBadgeText.background = roundedRect(
             fillColor = phaseStyle.chipBgColor,
@@ -183,15 +278,21 @@ class FloatingHudManager(
         )
 
         stepBadgeText.text = when {
+            hasComparisonCard -> "${state.researchComparison?.findings?.size ?: 0} opsi"
             state.runMode == AgentRunMode.COPILOT_GUIDE -> "AR"
+            state.runMode == AgentRunMode.RESEARCH_COMPARE -> "Riset"
             state.currentStep <= 0 -> "0/${state.maxSteps}"
             else -> "${state.currentStep}/${state.maxSteps}"
         }
 
-        statusText.text = when (state.status) {
-            AgentState.PAUSED -> "Dijeda"
-            AgentState.WAITING_CONFIRMATION -> "Menunggu persetujuan"
-            AgentState.GUIDING -> state.activeGuidance?.label
+        statusText.text = when {
+            hasComparisonCard -> state.researchComparison?.topPickTitle
+                ?.takeIf { it.isNotBlank() }
+                ?.let { "Rekomendasi: $it" }
+                ?: "Perbandingan selesai"
+            state.status == AgentState.PAUSED -> "Dijeda"
+            state.status == AgentState.WAITING_CONFIRMATION -> "Menunggu persetujuan"
+            state.status == AgentState.GUIDING -> state.activeGuidance?.label
                 ?.takeIf { it.isNotBlank() }
                 ?: "Sorotan AR aktif"
             else -> state.lastActionSummary
@@ -209,19 +310,54 @@ class FloatingHudManager(
             stopPulseAnimation()
         }
 
-        when (state.status) {
-            AgentState.WAITING_CONFIRMATION -> {
-                pauseResumeButton.visibility = View.GONE
-                stopButton.text = "STOP"
-            }
-            AgentState.GUIDING -> {
+        pauseResumeButton.background = roundedRect(
+            fillColor = COLOR_SURFACE_ELEVATED,
+            strokeColor = COLOR_BORDER_SUBTLE,
+            strokeWidthPx = dp(1),
+            radiusPx = dp(999).toFloat(),
+        )
+
+        when {
+            hasComparisonCard -> {
                 pauseResumeButton.visibility = View.GONE
                 stopButton.text = "Tutup"
+                stopButton.background = roundedRect(
+                    fillColor = COLOR_SURFACE_ELEVATED,
+                    strokeColor = COLOR_BORDER_SUBTLE,
+                    strokeWidthPx = dp(1),
+                    radiusPx = dp(999).toFloat(),
+                )
+            }
+            state.status == AgentState.WAITING_CONFIRMATION -> {
+                pauseResumeButton.visibility = View.GONE
+                stopButton.text = "STOP"
+                stopButton.background = roundedRect(
+                    fillColor = COLOR_DANGER_BTN,
+                    strokeColor = COLOR_DANGER_BTN_BORDER,
+                    strokeWidthPx = dp(1),
+                    radiusPx = dp(999).toFloat(),
+                )
+            }
+            state.status == AgentState.GUIDING -> {
+                pauseResumeButton.visibility = View.GONE
+                stopButton.text = "Tutup"
+                stopButton.background = roundedRect(
+                    fillColor = COLOR_DANGER_BTN,
+                    strokeColor = COLOR_DANGER_BTN_BORDER,
+                    strokeWidthPx = dp(1),
+                    radiusPx = dp(999).toFloat(),
+                )
             }
             else -> {
                 pauseResumeButton.visibility = View.VISIBLE
                 pauseResumeButton.text = if (state.status == AgentState.PAUSED) "Lanjut" else "Jeda"
                 stopButton.text = "STOP"
+                stopButton.background = roundedRect(
+                    fillColor = COLOR_DANGER_BTN,
+                    strokeColor = COLOR_DANGER_BTN_BORDER,
+                    strokeWidthPx = dp(1),
+                    radiusPx = dp(999).toFloat(),
+                )
             }
         }
     }
@@ -260,7 +396,205 @@ class FloatingHudManager(
         }
     }
 
-    private fun resolveDisplayPhase(state: AgentRunUiState): AgentPhase {
+    private fun bindComparisonCard(report: ResearchComparisonReport?) {
+        if (report == null) {
+            activeComparisonReport = null
+            comparisonCard.visibility = View.GONE
+            return
+        }
+
+        val isNewReport = activeComparisonReport?.generatedAt != report.generatedAt ||
+            activeComparisonReport?.query != report.query
+        activeComparisonReport = report
+        if (isNewReport) {
+            val topIdx = report.findings.indexOfFirst { it.isTopPick }.coerceAtLeast(0)
+            selectedFindingIndex = topIdx
+        }
+
+        val wasHidden = comparisonCard.visibility != View.VISIBLE
+        comparisonCard.visibility = View.VISIBLE
+        if (wasHidden) {
+            comparisonCard.alpha = 0f
+            comparisonCard.translationY = -dp(8).toFloat()
+            comparisonCard.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(200L)
+                .start()
+        }
+
+        comparisonHeaderText.text = "CROSS-APP RESEARCH • PERBANDINGAN"
+        comparisonQueryText.text = report.query.ifBlank { "Hasil Riset & Perbandingan" }
+        comparisonSummaryText.text = report.recommendationSummary
+
+        renderComparisonRows(report)
+    }
+
+    private fun renderComparisonRows(report: ResearchComparisonReport) {
+        comparisonItemsContainer.removeAllViews()
+        val findings = report.findings.take(4)
+
+        if (findings.isEmpty()) {
+            val emptyView = TextView(appContext).apply {
+                text = "Belum ada item perbandingan terstruktur."
+                setTextColor(COLOR_TEXT_SECONDARY)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setPadding(dp(8), dp(6), dp(8), dp(6))
+            }
+            comparisonItemsContainer.addView(emptyView)
+            comparisonOpenSourceButton.isEnabled = false
+            comparisonOpenSourceButton.alpha = 0.5f
+            return
+        }
+
+        if (selectedFindingIndex !in findings.indices) {
+            selectedFindingIndex = 0
+        }
+
+        findings.forEachIndexed { index, finding ->
+            val isSelected = index == selectedFindingIndex
+            val rowCard = LinearLayout(appContext).apply {
+                orientation = LinearLayout.VERTICAL
+                background = roundedRect(
+                    fillColor = if (isSelected) COLOR_ACCENT_BG else COLOR_DEEP_SURFACE,
+                    strokeColor = when {
+                        isSelected -> COLOR_ACCENT
+                        finding.isTopPick -> COLOR_ACCENT_BORDER
+                        else -> COLOR_BORDER_SUBTLE
+                    },
+                    strokeWidthPx = dp(1),
+                    radiusPx = dp(12).toFloat(),
+                )
+                setPadding(dp(11), dp(9), dp(11), dp(9))
+                isClickable = true
+                setOnClickListener { view ->
+                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    selectedFindingIndex = index
+                    renderComparisonRows(report)
+                }
+            }
+
+            // Baris atas: Title + badge Top Pick / Metric
+            val topLine = LinearLayout(appContext).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+
+            val titleTv = TextView(appContext).apply {
+                text = finding.title
+                setTextColor(COLOR_TEXT_PRIMARY)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                typeface = Typeface.DEFAULT_BOLD
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            topLine.addView(
+                titleTv,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+            )
+
+            if (finding.isTopPick) {
+                val topPickBadge = TextView(appContext).apply {
+                    text = "★ TOP PICK"
+                    setTextColor(COLOR_ACCENT_TEXT)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    background = roundedRect(
+                        fillColor = COLOR_ACCENT_BG,
+                        strokeColor = COLOR_ACCENT_BORDER,
+                        strokeWidthPx = dp(1),
+                        radiusPx = dp(999).toFloat(),
+                    )
+                    setPadding(dp(7), dp(2), dp(7), dp(2))
+                }
+                topLine.addView(
+                    topPickBadge,
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply { marginStart = dp(6) },
+                )
+            }
+
+            // Baris kedua: Source App + Rating + Primary Metric
+            val metaLine = LinearLayout(appContext).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(4), 0, 0)
+            }
+
+            val sourceAndRating = buildString {
+                append(finding.sourceApp)
+                if (!finding.rating.isNullOrBlank()) {
+                    append(" • ★ ").append(finding.rating)
+                }
+            }
+            val metaTv = TextView(appContext).apply {
+                text = sourceAndRating
+                setTextColor(COLOR_TEXT_SECONDARY)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            val metricTv = TextView(appContext).apply {
+                text = finding.primaryMetric
+                setTextColor(COLOR_ACCENT)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                typeface = Typeface.DEFAULT_BOLD
+                maxLines = 1
+            }
+
+            metaLine.addView(
+                metaTv,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+            )
+            metaLine.addView(
+                metricTv,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { marginStart = dp(8) },
+            )
+
+            rowCard.addView(topLine)
+            rowCard.addView(metaLine)
+
+            if (finding.highlights.isNotEmpty()) {
+                val highlightsTv = TextView(appContext).apply {
+                    text = finding.highlights.take(2).joinToString(" • ")
+                    setTextColor(COLOR_TEXT_SECONDARY)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                    maxLines = 2
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(0, dp(3), 0, 0)
+                }
+                rowCard.addView(highlightsTv)
+            }
+
+            comparisonItemsContainer.addView(
+                rowCard,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    if (index > 0) topMargin = dp(6)
+                },
+            )
+        }
+
+        val activeFinding = findings[selectedFindingIndex]
+        val hasTarget = activeFinding.deepLinkOrPackage.isNotBlank()
+        comparisonOpenSourceButton.isEnabled = true
+        comparisonOpenSourceButton.alpha = 1f
+        comparisonOpenSourceButton.text = if (hasTarget) {
+            "Buka Sumber"
+        } else {
+            "Cari Sumber"
+        }
+    }
+
+    private fun resolveDisplayPhase(state: AgentRunUiState, hasComparisonCard: Boolean): AgentPhase {
+        if (hasComparisonCard) return AgentPhase.RESEARCHING
         return when (state.status) {
             AgentState.WAITING_CONFIRMATION -> AgentPhase.SAFETY_PAUSE
             AgentState.PAUSED -> AgentPhase.PAUSED
@@ -291,11 +625,18 @@ class FloatingHudManager(
         )
         AgentPhase.AI_PLANNING,
         AgentPhase.GUIDING,
+        AgentPhase.RESEARCHING,
         -> PhaseVisual(
             dotColor = COLOR_ACCENT,
             textColor = COLOR_ACCENT_TEXT,
             chipBgColor = COLOR_ACCENT_BG,
             chipBorderColor = COLOR_ACCENT_BORDER,
+        )
+        AgentPhase.RECORDING -> PhaseVisual(
+            dotColor = COLOR_RECORDING_DOT,
+            textColor = COLOR_RECORDING_TEXT,
+            chipBgColor = COLOR_RECORDING_BG,
+            chipBorderColor = COLOR_RECORDING_BORDER,
         )
         AgentPhase.RECOVERING -> PhaseVisual(
             dotColor = COLOR_SEMANTIC_WARN,
@@ -462,7 +803,13 @@ class FloatingHudManager(
             bgColor = COLOR_SURFACE_ELEVATED,
             strokeColor = COLOR_BORDER_SUBTLE,
             hapticKind = HapticKind.TAP,
-            onClick = onPauseResume,
+            onClick = {
+                if (isRecordingMode) {
+                    onFinishRecording()
+                } else {
+                    onPauseResume()
+                }
+            },
         )
 
         stopButton = createPillButton(
@@ -470,7 +817,13 @@ class FloatingHudManager(
             bgColor = COLOR_DANGER_BTN,
             strokeColor = COLOR_DANGER_BTN_BORDER,
             hapticKind = HapticKind.STOP,
-            onClick = onStop,
+            onClick = {
+                when {
+                    isRecordingMode -> onCancelRecording()
+                    activeComparisonReport != null -> onDismissComparison()
+                    else -> onStop()
+                }
+            },
         )
 
         pillRow.addView(
@@ -499,7 +852,10 @@ class FloatingHudManager(
         )
 
         attachDragListener(pillRow)
-        val maxPillWidth = (appContext.resources.displayMetrics.widthPixels * 0.94f).roundToInt()
+        val screenWidth = appContext.resources.displayMetrics.widthPixels
+        val maxPillWidth = (screenWidth * 0.94f).roundToInt()
+        val cardWidth = (screenWidth * 0.92f).roundToInt().coerceAtMost(dp(356))
+
         root.addView(
             pillRow,
             LinearLayout.LayoutParams(maxPillWidth, LinearLayout.LayoutParams.WRAP_CONTENT),
@@ -509,20 +865,27 @@ class FloatingHudManager(
         guidanceCard = buildGuidanceCard()
         root.addView(
             guidanceCard,
-            LinearLayout.LayoutParams(
-                (appContext.resources.displayMetrics.widthPixels * 0.90f).roundToInt().coerceAtMost(dp(340)),
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(8) },
+            LinearLayout.LayoutParams(cardWidth, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            },
         )
 
         // Kartu Konfirmasi Safety Gate
         confirmationCard = buildConfirmationCard()
         root.addView(
             confirmationCard,
-            LinearLayout.LayoutParams(
-                (appContext.resources.displayMetrics.widthPixels * 0.90f).roundToInt().coerceAtMost(dp(340)),
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(8) },
+            LinearLayout.LayoutParams(cardWidth, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            },
+        )
+
+        // Kartu Floating Comparison Card v1.5 (Cross-App Research)
+        comparisonCard = buildComparisonCard()
+        root.addView(
+            comparisonCard,
+            LinearLayout.LayoutParams(cardWidth, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            },
         )
 
         return root
@@ -718,6 +1081,125 @@ class FloatingHudManager(
         return card
     }
 
+    /**
+     * Membangun **Floating Comparison Card** bergaya Tactile Flagship (`#111318` + aksen `#38BDF8`)
+     * dengan label *Top Pick*, daftar perbandingan ringkas, serta tombol **Buka Sumber** & **Tutup**.
+     */
+    private fun buildComparisonCard(): LinearLayout {
+        val card = LinearLayout(appContext).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            background = roundedRect(
+                fillColor = COLOR_OBSIDIAN_CARD,
+                strokeColor = COLOR_ACCENT_BORDER,
+                strokeWidthPx = dp(1),
+                radiusPx = dp(18).toFloat(),
+            )
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            elevation = dp(16).toFloat()
+        }
+
+        comparisonHeaderText = TextView(appContext).apply {
+            setTextColor(COLOR_ACCENT)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.06f
+        }
+
+        comparisonQueryText = TextView(appContext).apply {
+            setTextColor(COLOR_TEXT_PRIMARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.DEFAULT_BOLD
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, dp(4), 0, dp(8))
+        }
+
+        comparisonItemsContainer = LinearLayout(appContext).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        val itemsScrollView = ScrollView(appContext).apply {
+            isVerticalScrollBarEnabled = false
+            addView(
+                comparisonItemsContainer,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
+
+        comparisonSummaryText = TextView(appContext).apply {
+            setTextColor(COLOR_TEXT_SECONDARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setLineSpacing(dp(2).toFloat(), 1f)
+            background = roundedRect(
+                fillColor = COLOR_DEEP_SURFACE,
+                strokeColor = COLOR_BORDER_SUBTLE,
+                strokeWidthPx = dp(1),
+                radiusPx = dp(10).toFloat(),
+            )
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+        }
+
+        val actionRow = LinearLayout(appContext).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, dp(10), 0, 0)
+        }
+
+        comparisonCloseButton = createPillButton(
+            label = "Tutup",
+            bgColor = COLOR_SURFACE_ELEVATED,
+            strokeColor = COLOR_BORDER_SUBTLE,
+            hapticKind = HapticKind.TAP,
+            onClick = onDismissComparison,
+        )
+
+        comparisonOpenSourceButton = createPillButton(
+            label = "Buka Sumber",
+            bgColor = COLOR_ACCENT_SOLID_BTN,
+            strokeColor = COLOR_ACCENT,
+            hapticKind = HapticKind.CONFIRM,
+            onClick = {
+                val findings = activeComparisonReport?.findings.orEmpty()
+                val chosen = findings.getOrNull(selectedFindingIndex) ?: activeComparisonReport?.topPick
+                if (chosen != null) {
+                    onOpenResearchSource(chosen)
+                }
+            },
+        )
+
+        actionRow.addView(
+            comparisonCloseButton,
+            LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(8) },
+        )
+        actionRow.addView(
+            comparisonOpenSourceButton,
+            LinearLayout.LayoutParams(0, dp(38), 1.3f),
+        )
+
+        card.addView(comparisonHeaderText)
+        card.addView(comparisonQueryText)
+        card.addView(
+            itemsScrollView,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        card.addView(
+            comparisonSummaryText,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) },
+        )
+        card.addView(actionRow)
+        return card
+    }
+
     private enum class HapticKind {
         TAP,
         CONFIRM,
@@ -834,8 +1316,9 @@ class FloatingHudManager(
     }
 
     companion object {
-        // Color-disciplined neutral obsidian surface + single bold sky-blue accent (#38BDF8)
+        // Tactile Flagship obsidian surface (#111318) + bold sky-blue accent (#38BDF8)
         private val COLOR_PILL_BG = Color.parseColor("#F2111318")
+        private val COLOR_OBSIDIAN_CARD = Color.parseColor("#FA111318")
         private val COLOR_CARD_BG = Color.parseColor("#F7151820")
         private val COLOR_SURFACE_ELEVATED = Color.parseColor("#1D222D")
         private val COLOR_DEEP_SURFACE = Color.parseColor("#0D1016")
@@ -844,12 +1327,18 @@ class FloatingHudManager(
         private val COLOR_TEXT_PRIMARY = Color.parseColor("#F8FAFC")
         private val COLOR_TEXT_SECONDARY = Color.parseColor("#94A3B8")
 
-        // Single primary accent (AI Planning / Guiding)
+        // Single primary accent (AI Planning / Guiding / Research / Top Pick)
         private val COLOR_ACCENT = Color.parseColor("#38BDF8")
         private val COLOR_ACCENT_TEXT = Color.parseColor("#7DD3FC")
         private val COLOR_ACCENT_BG = Color.parseColor("#14283A")
-        private val COLOR_ACCENT_BORDER = Color.parseColor("#4D38BDF8")
+        private val COLOR_ACCENT_BORDER = Color.parseColor("#6638BDF8")
         private val COLOR_ACCENT_SOLID_BTN = Color.parseColor("#0284C7")
+
+        // Recording indicator (REC)
+        private val COLOR_RECORDING_DOT = Color.parseColor("#EF4444")
+        private val COLOR_RECORDING_TEXT = Color.parseColor("#FCA5A5")
+        private val COLOR_RECORDING_BG = Color.parseColor("#351015")
+        private val COLOR_RECORDING_BORDER = Color.parseColor("#66EF4444")
 
         // Restrained semantic indicators (Fast Local / Recovering & Safety Pause / Stop)
         private val COLOR_SEMANTIC_FAST = Color.parseColor("#10B981")
