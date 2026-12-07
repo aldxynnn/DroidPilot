@@ -55,7 +55,7 @@ class AgentForegroundService : Service() {
     private lateinit var voiceSummarySpeaker: VoiceSummarySpeaker
     private lateinit var liveVoiceSessionController: LiveVoiceSessionController
     private lateinit var screenGuardianMonitor: ScreenGuardianMonitor
-    private lateinit var notificationManager: NotificationManager
+    private var notificationManager: NotificationManager? = null
     private lateinit var floatingHudManager: FloatingHudManager
     private lateinit var arGuidanceOverlayManager: ArGuidanceOverlayManager
 
@@ -133,6 +133,8 @@ class AgentForegroundService : Service() {
             ACTION_START_TASK -> {
                 val goal = intent.getStringExtra(EXTRA_GOAL)?.trim().orEmpty()
                 if (goal.isEmpty()) {
+                    promoteToForeground(orchestrator.uiState.value)
+                    ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                     stopSelf()
                     return START_NOT_STICKY
                 }
@@ -151,6 +153,8 @@ class AgentForegroundService : Service() {
             ACTION_START_SKILL_REPLAY -> {
                 val skillId = intent.getLongExtra(EXTRA_SKILL_ID, -1L)
                 if (skillId <= 0L) {
+                    promoteToForeground(orchestrator.uiState.value)
+                    ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                     stopSelf()
                     return START_NOT_STICKY
                 }
@@ -211,6 +215,8 @@ class AgentForegroundService : Service() {
             }
 
             else -> {
+                promoteToForeground(orchestrator.uiState.value)
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
         }
@@ -267,16 +273,18 @@ class AgentForegroundService : Service() {
             skillRecorder.state.collect { recState ->
                 if (recState.isRecording) {
                     floatingHudManager.renderRecording(recState)
-                    notificationManager.notify(
-                        NOTIFICATION_ID_ACTIVE,
-                        buildActiveNotification(
-                            AgentRunUiState(
-                                status = AgentState.RUNNING,
-                                phase = AgentPhase.RECORDING,
-                                lastActionSummary = "REC • ${recState.steps.size} langkah — ${recState.lastEventSummary}",
+                    runCatching {
+                        notificationManager?.notify(
+                            NOTIFICATION_ID_ACTIVE,
+                            buildActiveNotification(
+                                AgentRunUiState(
+                                    status = AgentState.RUNNING,
+                                    phase = AgentPhase.RECORDING,
+                                    lastActionSummary = "REC • ${recState.steps.size} langkah — ${recState.lastEventSummary}",
+                                ),
                             ),
-                        ),
-                    )
+                        )
+                    }
                 }
             }
         }
@@ -322,10 +330,12 @@ class AgentForegroundService : Service() {
                     AgentState.PAUSED,
                     AgentState.WAITING_CONFIRMATION -> {
                         hasSeenActiveState = true
-                        notificationManager.notify(
-                            NOTIFICATION_ID_ACTIVE,
-                            buildActiveNotification(state),
-                        )
+                        runCatching {
+                            notificationManager?.notify(
+                                NOTIFICATION_ID_ACTIVE,
+                                buildActiveNotification(state),
+                            )
+                        }
                         floatingHudManager.render(state)
                         if (state.status == AgentState.GUIDING) {
                             arGuidanceOverlayManager.render(state.activeGuidance)
@@ -426,12 +436,14 @@ class AgentForegroundService : Service() {
         } else {
             0
         }
-        ServiceCompat.startForeground(
-            this,
-            NOTIFICATION_ID_ACTIVE,
-            notification,
-            foregroundType,
-        )
+        runCatching {
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID_ACTIVE,
+                notification,
+                foregroundType,
+            )
+        }
     }
 
     private fun buildActiveNotification(state: AgentRunUiState): Notification {
@@ -520,11 +532,12 @@ class AgentForegroundService : Service() {
             .build()
 
         runCatching {
-            notificationManager.notify(NOTIFICATION_ID_RESULT, notification)
+            notificationManager?.notify(NOTIFICATION_ID_RESULT, notification)
         }
     }
 
     private fun ensureNotificationChannels() {
+        val manager = notificationManager ?: return
         val activeChannel = NotificationChannel(
             CHANNEL_ID,
             "DroidPilot Agen Aktif",
@@ -539,8 +552,8 @@ class AgentForegroundService : Service() {
         ).apply {
             description = "Ringkasan hasil akhir atau peringatan tugas DroidPilot."
         }
-        notificationManager.createNotificationChannel(activeChannel)
-        notificationManager.createNotificationChannel(resultChannel)
+        manager.createNotificationChannel(activeChannel)
+        manager.createNotificationChannel(resultChannel)
     }
 
     companion object {
@@ -575,7 +588,7 @@ class AgentForegroundService : Service() {
                 putExtra(EXTRA_GOAL, goal)
                 putExtra(EXTRA_RUN_MODE, mode.name)
             }
-            ContextCompat.startForegroundService(context, intent)
+            runCatching { ContextCompat.startForegroundService(context, intent) }
         }
 
         fun startCopilotGuide(context: Context, question: String) {
@@ -598,14 +611,14 @@ class AgentForegroundService : Service() {
                     putExtra(EXTRA_SKILL_PARAMS_JSON, Json.encodeToString(parameters))
                 }
             }
-            ContextCompat.startForegroundService(context, intent)
+            runCatching { ContextCompat.startForegroundService(context, intent) }
         }
 
         fun startSkillRecording(context: Context) {
             val intent = Intent(context, AgentForegroundService::class.java).apply {
                 action = ACTION_START_SKILL_RECORDING
             }
-            ContextCompat.startForegroundService(context, intent)
+            runCatching { ContextCompat.startForegroundService(context, intent) }
         }
 
         fun stopTask(context: Context) {

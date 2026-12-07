@@ -135,4 +135,38 @@ class SkillJsonCodecTest {
         assertTrue(reimported.isSuccess)
         assertEquals(withSteps.steps.size, reimported.getOrThrow().second.size)
     }
+
+    @Test
+    fun `SkillWithSteps extracts deduplicated ordered parameterKeys from step parameterKey and template placeholders`() {
+        val multiParamSkill = SkillWithSteps(
+            skill = SkillEntity(
+                id = 99L,
+                name = "Kirim Pesan ({{penerima}})",
+                description = "Multi parameter test",
+                targetPackage = "com.whatsapp",
+            ),
+            steps = listOf(
+                SkillStepEntity(
+                    id = 1L,
+                    skillId = 99L,
+                    orderIndex = 0,
+                    actionType = AgentActionType.TYPE,
+                    semanticSelectorJson = SkillJsonCodec.encodeSelector(SemanticSelector(packageName = "com.whatsapp")),
+                    inputText = "{{ penerima }}",
+                    parameterKey = "penerima",
+                ),
+                SkillStepEntity(
+                    id = 2L,
+                    skillId = 99L,
+                    orderIndex = 1,
+                    actionType = AgentActionType.TYPE,
+                    semanticSelectorJson = SkillJsonCodec.encodeSelector(SemanticSelector(packageName = "com.whatsapp")),
+                    inputText = "Halo {{penerima}}, {{ pesan }} ({{catatan}})",
+                    parameterKey = null,
+                ),
+            ),
+        )
+
+        assertEquals(listOf("penerima", "pesan", "catatan"), multiParamSkill.parameterKeys)
+    }
 }

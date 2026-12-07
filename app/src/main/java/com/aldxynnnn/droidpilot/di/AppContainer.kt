@@ -2,6 +2,7 @@ package com.aldxynnnn.droidpilot.di
 
 import android.content.Context
 import android.os.Build
+import android.util.Log
 import com.aldxynnnn.droidpilot.BuildConfig
 import com.aldxynnnn.droidpilot.bridge.MissionControlBridge
 import com.aldxynnnn.droidpilot.bridge.MissionControlCommandHandler
@@ -38,6 +39,7 @@ import com.aldxynnnn.droidpilot.service.AgentForegroundService
 import com.aldxynnnn.droidpilot.voice.AndroidLiveVoiceInputAdapter
 import com.aldxynnnn.droidpilot.voice.AndroidVoiceAcknowledgmentAdapter
 import com.aldxynnnn.droidpilot.voice.VoiceSummarySpeaker
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -51,7 +53,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
-    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val appScopeExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e("DroidPilotContainer", "Uncaught coroutine error in AppContainer", throwable)
+    }
+    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + appScopeExceptionHandler)
     private val useMockAiFlag = AtomicBoolean(false)
 
     val database: DroidPilotDatabase by lazy {

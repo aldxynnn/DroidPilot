@@ -11,6 +11,8 @@ import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.TextPaint
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -148,7 +150,7 @@ class ArGuidanceOverlayManager(
             color = COLOR_ACCENT
         }
 
-        private val tooltipTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val tooltipTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_TOOLTIP_TEXT
             textSize = spF(12.5f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -188,6 +190,7 @@ class ArGuidanceOverlayManager(
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
+            if (width <= 0 || height <= 0) return
             val current = guidance ?: return
             if (!current.hasValidBounds) return
 
@@ -251,12 +254,21 @@ class ArGuidanceOverlayManager(
             val dotRadius = dpF(3.5f)
             val dotGap = dpF(7f)
 
-            val textWidth = tooltipTextPaint.measureText(label)
+            val maxTooltipW = (width - dpF(24f)).coerceAtLeast(dpF(64f))
+            val chromeW = paddingH * 2f + dotRadius * 2f + dotGap
+            val maxTextW = (maxTooltipW - chromeW).coerceAtLeast(dpF(24f))
+            val displayLabel = TextUtils.ellipsize(
+                label,
+                tooltipTextPaint,
+                maxTextW,
+                TextUtils.TruncateAt.END,
+            ).toString()
+
+            val textWidth = tooltipTextPaint.measureText(displayLabel)
             val fm = tooltipTextPaint.fontMetrics
             val textHeight = fm.descent - fm.ascent
 
-            val tooltipW = (paddingH * 2f + dotRadius * 2f + dotGap + textWidth)
-                .coerceAtMost(width - dpF(24f))
+            val tooltipW = (chromeW + textWidth).coerceAtMost(maxTooltipW)
             val tooltipH = paddingV * 2f + textHeight
 
             val margin = dpF(12f)
@@ -266,10 +278,11 @@ class ArGuidanceOverlayManager(
 
             val topClearance = dpF(96f) // hindari bertabrakan dengan Dynamic Pill HUD di bagian atas
             val placeAbove = rect.top - gap - tooltipH >= topClearance
+            val maxTooltipTop = (height - margin - tooltipH).coerceAtLeast(margin)
             val tooltipTop = if (placeAbove) {
-                rect.top - gap - tooltipH
+                (rect.top - gap - tooltipH).coerceIn(margin, maxTooltipTop)
             } else {
-                (rect.bottom + gap).coerceAtMost(height - margin - tooltipH)
+                (rect.bottom + gap).coerceIn(margin, maxTooltipTop)
             }
 
             tooltipRect.set(clampedLeft, tooltipTop, clampedLeft + tooltipW, tooltipTop + tooltipH)
@@ -284,7 +297,7 @@ class ArGuidanceOverlayManager(
 
             val textX = dotCx + dotRadius + dotGap
             val textBaseline = tooltipRect.centerY() - (fm.ascent + fm.descent) / 2f
-            canvas.drawText(label, textX, textBaseline, tooltipTextPaint)
+            canvas.drawText(displayLabel, textX, textBaseline, tooltipTextPaint)
         }
 
         private fun dpF(value: Float): Float = TypedValue.applyDimension(

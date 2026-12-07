@@ -38,7 +38,8 @@ data class SemanticSelector(
  * Utilitas auto-parameterization untuk variabel dinamis `{{var}}` pada Skill.
  */
 object SkillParameterUtils {
-    private val PLACEHOLDER_REGEX = Regex("""\{\{\s*([a-zA-Z0-9_]+)\s*}}""")
+    internal const val PLACEHOLDER_PATTERN = """\{\{\s*([a-zA-Z0-9_]+)\s*\}\}"""
+    private val PLACEHOLDER_REGEX = Regex(PLACEHOLDER_PATTERN)
 
     /**
      * Mengekstrak daftar nama parameter unik (berurutan sesuai kemunculan) dari teks template.

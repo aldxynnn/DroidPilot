@@ -17,6 +17,7 @@ import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
@@ -90,7 +91,10 @@ class MissionControlBridge(
         stop()
 
         val loopbackAddress = InetAddress.getByName(MissionControlProtocol.LOOPBACK_BIND_HOST)
-        val socket = ServerSocket(port, 16, loopbackAddress)
+        val socket = ServerSocket().apply {
+            reuseAddress = true
+            bind(InetSocketAddress(loopbackAddress, port), 16)
+        }
         val actualPort = socket.localPort
         val token = _status.value.sessionToken.ifBlank { MissionControlProtocol.generateSessionToken() }
         serverSocket = socket
@@ -148,8 +152,13 @@ class MissionControlBridge(
     @Synchronized
     fun regenerateToken(): String {
         val freshToken = MissionControlProtocol.generateSessionToken()
-        clients.forEach { it.closeQuietly() }
+        val staleClients = clients.toList()
         clients.clear()
+        if (staleClients.isNotEmpty()) {
+            ioExecutor.execute {
+                staleClients.forEach { it.closeQuietly() }
+            }
+        }
         _status.update {
             it.copy(
                 sessionToken = freshToken,

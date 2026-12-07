@@ -361,6 +361,15 @@ class FloatingHudManager(
         pulseAnimator?.cancel()
         pulseAnimator = null
 
+        if (isAttached) {
+            runCatching {
+                guidanceCard.animate().cancel()
+                confirmationCard.animate().cancel()
+                comparisonCard.animate().cancel()
+                guardianAlertCard.animate().cancel()
+            }
+        }
+
         val wm = windowManager
         val container = rootContainer
         if (isAttached && wm != null && container != null) {
@@ -998,7 +1007,7 @@ class FloatingHudManager(
         )
 
         attachDragListener(pillRow)
-        val screenWidth = appContext.resources.displayMetrics.widthPixels
+        val screenWidth = appContext.resources.displayMetrics.widthPixels.coerceAtLeast(dp(280))
         val maxPillWidth = (screenWidth * 0.94f).roundToInt()
         val cardWidth = (screenWidth * 0.92f).roundToInt().coerceAtMost(dp(356))
 

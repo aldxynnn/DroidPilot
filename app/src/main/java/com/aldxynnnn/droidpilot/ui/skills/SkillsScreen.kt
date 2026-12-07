@@ -632,7 +632,13 @@ private fun SkillParameterInputDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 Text(
                     text = "Skill '${skillWithSteps.skill.name}' menggunakan variabel dinamis. Masukkan nilai untuk dijalankan:",
                     style = MaterialTheme.typography.bodySmall,
@@ -902,6 +908,7 @@ private fun ImportSkillJsonDialog(
                         text = "Tempel dokumen JSON DroidPilot Skill:",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
                     )
                     TextButton(
                         onClick = {
@@ -959,13 +966,19 @@ private fun ImportSkillJsonDialog(
 }
 
 private fun copyToClipboard(context: Context, label: String, text: String) {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+    runCatching {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+    }
 }
 
 private fun readFromClipboard(context: Context): String? {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return null
-    return clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+    return runCatching {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return null
+        val clip = clipboard.primaryClip ?: return null
+        if (clip.itemCount <= 0) return null
+        clip.getItemAt(0)?.coerceToText(context)?.toString()
+    }.getOrNull()
 }
 
 private fun minimizeAppToBackground(context: Context) {

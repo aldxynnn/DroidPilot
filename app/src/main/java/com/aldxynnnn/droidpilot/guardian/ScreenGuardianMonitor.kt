@@ -123,19 +123,23 @@ class ScreenGuardianMonitor(
         }
 
         scope.launch {
-            val homeResult = actionExecutor.execute(
-                AgentAction(
-                    thought = "Screen Guardian: kembali aman ke layar beranda.",
-                    action = AgentActionType.HOME,
-                ),
-            )
-            if (homeResult.isFailure) {
+            val homeResult = runCatching {
                 actionExecutor.execute(
                     AgentAction(
-                        thought = "Screen Guardian: fallback kembali satu layar.",
-                        action = AgentActionType.BACK,
+                        thought = "Screen Guardian: kembali aman ke layar beranda.",
+                        action = AgentActionType.HOME,
                     ),
                 )
+            }.getOrElse { Result.failure(it) }
+            if (homeResult.isFailure) {
+                runCatching {
+                    actionExecutor.execute(
+                        AgentAction(
+                            thought = "Screen Guardian: fallback kembali satu layar.",
+                            action = AgentActionType.BACK,
+                        ),
+                    )
+                }
             }
         }
         onSpeakSafetyNotice("Kembali ke layar aman.")
@@ -179,11 +183,13 @@ class ScreenGuardianMonitor(
 
         scope.launch {
             val screen = runCatching { screenObserver.captureScreen() }.getOrNull() ?: return@launch
-            val alert = engine.inspectScreen(
-                screen = screen,
-                previousPackageName = previousNonInstallerPackage.get(),
-                nowMs = now,
-            )
+            val alert = runCatching {
+                engine.inspectScreen(
+                    screen = screen,
+                    previousPackageName = previousNonInstallerPackage.get(),
+                    nowMs = now,
+                )
+            }.getOrNull()
             if (alert != null) {
                 val existing = _status.value.activeAlert
                 if (existing?.screenHash != alert.screenHash || existing.threatType != alert.threatType) {

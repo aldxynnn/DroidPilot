@@ -151,10 +151,12 @@ fun TaskDetailScreen(
                                 isError = run.summary.isNullOrBlank(),
                                 text = finalResultText,
                                 onCopyClick = {
-                                    val clipboard = context.getSystemService(ClipboardManager::class.java)
-                                    clipboard?.setPrimaryClip(
-                                        ClipData.newPlainText("DroidPilot Result", finalResultText),
-                                    )
+                                    runCatching {
+                                        val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                        clipboard?.setPrimaryClip(
+                                            ClipData.newPlainText("DroidPilot Result", finalResultText),
+                                        )
+                                    }
                                     onShowMessage("Hasil akhir disalin ke clipboard.")
                                 },
                             )

@@ -328,6 +328,72 @@ class MissionControlV3ProtocolTest {
         )
     }
 
+    @Test
+    fun `MissionControlBridge supports rapid stop-restart on same port and safe token rotation`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val orchestrator = AgentOrchestrator(
+            screenObserver = object : ScreenObserver {
+                override fun captureScreen(): CompressedScreen = CompressedScreen(
+                    packageName = "com.android.settings",
+                    timestamp = 1_740_000_000_000L,
+                    screenHash = "settings-1",
+                    nodes = emptyList(),
+                )
+            },
+            actionExecutor = object : UiActionExecutor {
+                override suspend fun execute(action: AgentAction): Result<Unit> = Result.success(Unit)
+            },
+            planner = MockAiProvider(simulatedLatencyMs = 0L),
+            safetyEvaluator = SafetyGuard(),
+            settingsProvider = object : AgentSettingsProvider {
+                override suspend fun ensureInitialized() = Unit
+                override suspend fun getSettings(): AppSettings = AppSettings(stepDelayMs = 0L)
+                override suspend fun updateRemainingDailyQuota(remaining: Int?) = Unit
+            },
+            persistence = object : AgentPersistence {
+                override suspend fun insertTaskRun(taskRun: TaskRunEntity): Long = 1L
+                override suspend fun updateTaskRun(taskRun: TaskRunEntity) = Unit
+                override suspend fun insertActionStep(step: ActionStepEntity): Long = 1L
+            },
+            scope = scope,
+            observeRetryDelayMs = 0L,
+            loadingToleranceDelayMs = 0L,
+        )
+        val bridge = MissionControlBridge(
+            orchestrator = orchestrator,
+            commandHandler = object : MissionControlCommandHandler {
+                override fun currentUiState(): AgentRunUiState = orchestrator.uiState.value
+                override fun startMission(goal: String, mode: AgentRunMode): Result<String> = Result.success("ok")
+                override fun pauseMission(): Result<String> = Result.success("ok")
+                override fun resumeMission(): Result<String> = Result.success("ok")
+                override fun stopMission(): Result<String> = Result.success("ok")
+                override fun resolveSafetyGate(approved: Boolean): Result<String> = Result.success("ok")
+                override suspend fun importSkillJson(rawJson: String): Result<String> = Result.success("ok")
+            },
+            scope = scope,
+        )
+
+        try {
+            val port = bridge.start(port = 0).getOrThrow()
+            assertTrue(bridge.status.value.isRunning)
+            val initialToken = bridge.status.value.sessionToken
+
+            val rotatedToken = bridge.regenerateToken()
+            assertTrue(rotatedToken.length >= 32)
+            assertFalse(initialToken == rotatedToken)
+
+            bridge.stop()
+            assertFalse(bridge.status.value.isRunning)
+
+            val reboundPort = bridge.start(port = port).getOrThrow()
+            assertEquals(port, reboundPort)
+            assertTrue(bridge.status.value.isRunning)
+        } finally {
+            bridge.stop()
+            scope.cancel()
+        }
+    }
+
     private fun decodeNextEvent(input: BufferedInputStream): MissionControlEvent {
         val frame = MissionControlProtocol.readFrame(input)!!
         return MissionControlProtocol.json.decodeFromString(String(frame.payload, StandardCharsets.UTF_8))

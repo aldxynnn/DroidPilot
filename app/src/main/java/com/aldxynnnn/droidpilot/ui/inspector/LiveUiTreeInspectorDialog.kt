@@ -294,9 +294,16 @@ fun LiveUiTreeInspectorDialog(
                     OutlinedButton(
                         onClick = {
                             val jsonText = formattedJson ?: return@OutlinedButton
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            clipboard.setPrimaryClip(ClipData.newPlainText("CompressedScreen JSON", jsonText))
-                            statusMessage = "JSON CompressedScreen disalin ke clipboard."
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            val copied = runCatching {
+                                clipboard?.setPrimaryClip(ClipData.newPlainText("CompressedScreen JSON", jsonText))
+                                clipboard != null
+                            }.getOrDefault(false)
+                            statusMessage = if (copied) {
+                                "JSON CompressedScreen disalin ke clipboard."
+                            } else {
+                                "Clipboard tidak tersedia."
+                            }
                         },
                         enabled = formattedJson != null,
                     ) {
