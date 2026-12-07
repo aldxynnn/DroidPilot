@@ -25,7 +25,7 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run Android unit tests
-        run: ./gradlew testDebugUnitTest --stacktrace
+        run: ./gradlew :core:model:test testDebugUnitTest --stacktrace
 
   proxy-typecheck:
     runs-on: ubuntu-latest

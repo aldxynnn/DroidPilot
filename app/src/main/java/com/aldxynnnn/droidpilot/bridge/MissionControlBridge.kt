@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
+import java.net.BindException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -24,6 +25,8 @@ import java.net.SocketException
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 
 /**
  * Status reaktif dari server WebSocket lokal [MissionControlBridge] untuk ditampilkan di SettingsScreen.
@@ -77,6 +80,11 @@ class MissionControlBridge(
     @Volatile
     private var serverSocket: ServerSocket? = null
 
+    @Volatile
+    private var acceptThread: Thread? = null
+
+    private var acceptFuture: Future<*>? = null
+
     private var stateObserverJob: Job? = null
     private var telemetryObserverJob: Job? = null
     private var guardianObserverJob: Job? = null
@@ -91,10 +99,7 @@ class MissionControlBridge(
         stop()
 
         val loopbackAddress = InetAddress.getByName(MissionControlProtocol.LOOPBACK_BIND_HOST)
-        val socket = ServerSocket().apply {
-            reuseAddress = true
-            bind(InetSocketAddress(loopbackAddress, port), 16)
-        }
+        val socket = bindLoopbackServerSocket(loopbackAddress, port)
         val actualPort = socket.localPort
         val token = _status.value.sessionToken.ifBlank { MissionControlProtocol.generateSessionToken() }
         serverSocket = socket
@@ -110,7 +115,7 @@ class MissionControlBridge(
 
         startOrchestratorObservers()
 
-        ioExecutor.execute { acceptLoop(socket) }
+        acceptFuture = ioExecutor.submit { acceptLoop(socket) }
         actualPort
     }.onFailure { err ->
         _status.update {
@@ -133,10 +138,14 @@ class MissionControlBridge(
 
         val socket = serverSocket
         serverSocket = null
+        val pendingAccept = acceptFuture
+        acceptFuture = null
         runCatching { socket?.close() }
 
         clients.forEach { it.closeQuietly() }
         clients.clear()
+
+        awaitAcceptLoopExit(pendingAccept)
 
         _status.update {
             it.copy(
@@ -209,16 +218,66 @@ class MissionControlBridge(
         }
     }
 
-    private fun acceptLoop(socket: ServerSocket) {
-        while (!socket.isClosed) {
-            val clientSocket = try {
-                socket.accept()
-            } catch (_: SocketException) {
-                break
-            } catch (_: Throwable) {
-                break
+    private fun bindLoopbackServerSocket(loopbackAddress: InetAddress, port: Int): ServerSocket {
+        var lastBindError: BindException? = null
+        val maxAttempts = if (port == 0) 1 else BIND_RETRY_ATTEMPTS
+        for (attempt in 0 until maxAttempts) {
+            val candidate = ServerSocket()
+            try {
+                candidate.reuseAddress = true
+                candidate.bind(InetSocketAddress(loopbackAddress, port), 16)
+                return candidate
+            } catch (err: BindException) {
+                runCatching { candidate.close() }
+                lastBindError = err
+                if (attempt + 1 < maxAttempts) {
+                    try {
+                        Thread.sleep(BIND_RETRY_DELAY_MS)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw err
+                    }
+                }
+            } catch (err: Throwable) {
+                runCatching { candidate.close() }
+                throw err
             }
-            ioExecutor.execute { handleClientConnection(clientSocket) }
+        }
+        throw lastBindError ?: BindException("Gagal bind port $port di ${loopbackAddress.hostAddress}.")
+    }
+
+    private fun awaitAcceptLoopExit(pendingAccept: Future<*>?) {
+        if (pendingAccept == null || Thread.currentThread() === acceptThread) return
+        try {
+            pendingAccept.get(ACCEPT_STOP_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } catch (_: Throwable) {
+            // Bounded wait ensures stop() never hangs if accept thread shutdown is delayed
+        }
+    }
+
+    private fun acceptLoop(socket: ServerSocket) {
+        acceptThread = Thread.currentThread()
+        try {
+            while (!socket.isClosed) {
+                val clientSocket = try {
+                    socket.accept()
+                } catch (_: SocketException) {
+                    break
+                } catch (_: Throwable) {
+                    break
+                }
+                if (socket.isClosed || serverSocket !== socket) {
+                    runCatching { clientSocket.close() }
+                    break
+                }
+                ioExecutor.execute { handleClientConnection(clientSocket) }
+            }
+        } finally {
+            if (acceptThread === Thread.currentThread()) {
+                acceptThread = null
+            }
         }
     }
 
@@ -429,5 +488,8 @@ class MissionControlBridge(
     companion object {
         private const val HANDSHAKE_TIMEOUT_MS = 5_000
         private const val MAX_HANDSHAKE_BYTES = 16_384
+        private const val ACCEPT_STOP_TIMEOUT_MS = 1_000L
+        private const val BIND_RETRY_ATTEMPTS = 10
+        private const val BIND_RETRY_DELAY_MS = 25L
     }
 }

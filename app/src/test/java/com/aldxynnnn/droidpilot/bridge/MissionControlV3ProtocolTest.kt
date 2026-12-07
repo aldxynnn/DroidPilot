@@ -382,12 +382,14 @@ class MissionControlV3ProtocolTest {
             assertTrue(rotatedToken.length >= 32)
             assertFalse(initialToken == rotatedToken)
 
-            bridge.stop()
-            assertFalse(bridge.status.value.isRunning)
+            repeat(3) {
+                bridge.stop()
+                assertFalse(bridge.status.value.isRunning)
 
-            val reboundPort = bridge.start(port = port).getOrThrow()
-            assertEquals(port, reboundPort)
-            assertTrue(bridge.status.value.isRunning)
+                val reboundPort = bridge.start(port = port).getOrThrow()
+                assertEquals(port, reboundPort)
+                assertTrue(bridge.status.value.isRunning)
+            }
         } finally {
             bridge.stop()
             scope.cancel()
