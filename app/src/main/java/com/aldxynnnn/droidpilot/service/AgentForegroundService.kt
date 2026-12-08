@@ -141,13 +141,20 @@ class AgentForegroundService : Service() {
                 val rawMode = intent.getStringExtra(EXTRA_RUN_MODE)
                 val runMode = enumValues<AgentRunMode>().firstOrNull { it.name == rawMode }
                     ?: AgentRunMode.AUTO_ACT
+                val correlationId = intent.getStringExtra(EXTRA_CORRELATION_ID)?.trim()?.takeIf { it.isNotEmpty() }
+                val emitMeshArtifact = intent.getBooleanExtra(EXTRA_EMIT_MESH_ARTIFACT, correlationId != null)
                 stopRecordingInternals()
                 voiceSummarySpeaker.stop()
                 promoteToForeground(orchestrator.uiState.value)
                 hasSeenActiveState = false
                 hasSpokenCompletionForRunId = null
                 observeOrchestratorState()
-                orchestrator.startTask(goal, runMode)
+                orchestrator.startTask(
+                    goal = goal,
+                    mode = runMode,
+                    correlationId = correlationId,
+                    emitMeshArtifact = emitMeshArtifact,
+                )
             }
 
             ACTION_START_SKILL_REPLAY -> {
@@ -162,6 +169,8 @@ class AgentForegroundService : Service() {
                 val parameters = runCatching {
                     if (paramsJson.isBlank()) emptyMap() else Json.decodeFromString<Map<String, String>>(paramsJson)
                 }.getOrDefault(emptyMap())
+                val correlationId = intent.getStringExtra(EXTRA_CORRELATION_ID)?.trim()?.takeIf { it.isNotEmpty() }
+                val emitMeshArtifact = intent.getBooleanExtra(EXTRA_EMIT_MESH_ARTIFACT, correlationId != null)
 
                 stopRecordingInternals()
                 voiceSummarySpeaker.stop()
@@ -169,7 +178,12 @@ class AgentForegroundService : Service() {
                 hasSeenActiveState = false
                 hasSpokenCompletionForRunId = null
                 observeOrchestratorState()
-                orchestrator.startSkillReplay(skillId, parameters)
+                orchestrator.startSkillReplay(
+                    skillId = skillId,
+                    parameters = parameters,
+                    correlationId = correlationId,
+                    emitMeshArtifact = emitMeshArtifact,
+                )
             }
 
             ACTION_START_SKILL_RECORDING -> {
@@ -572,6 +586,8 @@ class AgentForegroundService : Service() {
         const val EXTRA_RUN_MODE = "extra_run_mode"
         const val EXTRA_SKILL_ID = "extra_skill_id"
         const val EXTRA_SKILL_PARAMS_JSON = "extra_skill_params_json"
+        const val EXTRA_CORRELATION_ID = "extra_correlation_id"
+        const val EXTRA_EMIT_MESH_ARTIFACT = "extra_emit_mesh_artifact"
 
         private const val NOTIFICATION_ID_ACTIVE = 1001
         private const val NOTIFICATION_ID_RESULT = 1002
@@ -582,11 +598,19 @@ class AgentForegroundService : Service() {
             context: Context,
             goal: String,
             mode: AgentRunMode = AgentRunMode.AUTO_ACT,
+            correlationId: String? = null,
+            emitMeshArtifact: Boolean = correlationId != null,
         ) {
             val intent = Intent(context, AgentForegroundService::class.java).apply {
                 action = ACTION_START_TASK
                 putExtra(EXTRA_GOAL, goal)
                 putExtra(EXTRA_RUN_MODE, mode.name)
+                correlationId?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                    putExtra(EXTRA_CORRELATION_ID, it)
+                }
+                if (emitMeshArtifact) {
+                    putExtra(EXTRA_EMIT_MESH_ARTIFACT, true)
+                }
             }
             runCatching { ContextCompat.startForegroundService(context, intent) }
         }
@@ -603,12 +627,20 @@ class AgentForegroundService : Service() {
             context: Context,
             skillId: Long,
             parameters: Map<String, String> = emptyMap(),
+            correlationId: String? = null,
+            emitMeshArtifact: Boolean = correlationId != null,
         ) {
             val intent = Intent(context, AgentForegroundService::class.java).apply {
                 action = ACTION_START_SKILL_REPLAY
                 putExtra(EXTRA_SKILL_ID, skillId)
                 if (parameters.isNotEmpty()) {
                     putExtra(EXTRA_SKILL_PARAMS_JSON, Json.encodeToString(parameters))
+                }
+                correlationId?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                    putExtra(EXTRA_CORRELATION_ID, it)
+                }
+                if (emitMeshArtifact) {
+                    putExtra(EXTRA_EMIT_MESH_ARTIFACT, true)
                 }
             }
             runCatching { ContextCompat.startForegroundService(context, intent) }

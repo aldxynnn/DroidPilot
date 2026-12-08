@@ -3,6 +3,7 @@ package com.aldxynnnn.droidpilot.core.agent
 import com.aldxynnnn.droidpilot.core.accessibility.ScreenObserver
 import com.aldxynnnn.droidpilot.core.accessibility.UiActionExecutor
 import com.aldxynnnn.droidpilot.core.accessibility.vision.VisionScreenCapturer
+import com.aldxynnnn.droidpilot.core.agent.mesh.MeshArtifactFactory
 import com.aldxynnnn.droidpilot.core.agent.recovery.ActionVerificationEngine
 import com.aldxynnnn.droidpilot.core.agent.recovery.LocalPopupInterceptor
 import com.aldxynnnn.droidpilot.core.agent.recovery.PopupInterceptResult
@@ -33,6 +34,7 @@ import com.aldxynnnn.droidpilot.core.model.MissionControlEvent
 import com.aldxynnnn.droidpilot.core.model.MissionControlEventType
 import com.aldxynnnn.droidpilot.core.model.MissionControlMetrics
 import com.aldxynnnn.droidpilot.core.model.SafetyVerdict
+import com.aldxynnnn.droidpilot.core.model.SkillReplayResult
 import com.aldxynnnn.droidpilot.core.model.StepTelemetrySource
 import com.aldxynnnn.droidpilot.core.model.TaskStatus
 import com.aldxynnnn.droidpilot.core.model.VoiceInterruptPayload
@@ -200,9 +202,15 @@ class AgentOrchestrator(
 
     private val activeHistorySnapshot = AtomicReference<List<StepHistoryItem>>(emptyList())
 
-    fun startTask(goal: String, mode: AgentRunMode = AgentRunMode.AUTO_ACT): Job {
+    fun startTask(
+        goal: String,
+        mode: AgentRunMode = AgentRunMode.AUTO_ACT,
+        correlationId: String? = null,
+        emitMeshArtifact: Boolean = correlationId != null,
+    ): Job {
         val trimmedGoal = goal.trim()
         require(trimmedGoal.isNotEmpty()) { "Tujuan tugas tidak boleh kosong." }
+        val normalizedCorrelationId = correlationId?.trim()?.takeIf { it.isNotEmpty() }
 
         val previousJob = activeJob
         previousJob?.cancel()
@@ -213,13 +221,65 @@ class AgentOrchestrator(
         isPaused.value = false
 
         val job = scope.launch(dispatcher) {
-            runStartMutex.withLock {
-                previousJob?.join()
-                when (mode) {
-                    AgentRunMode.AUTO_ACT -> executeTaskLoop(trimmedGoal)
-                    AgentRunMode.COPILOT_GUIDE -> executeCopilotGuideLoop(trimmedGoal)
-                    AgentRunMode.RESEARCH_COMPARE -> executeResearchCompareLoop(trimmedGoal)
+            val startedAt = clock()
+            var emittedInsideLock = false
+            try {
+                runStartMutex.withLock {
+                    previousJob?.join()
+                    activeHistorySnapshot.set(emptyList())
+                    var cancelledInRun = false
+                    try {
+                        when (mode) {
+                            AgentRunMode.AUTO_ACT -> executeTaskLoop(trimmedGoal)
+                            AgentRunMode.COPILOT_GUIDE -> executeCopilotGuideLoop(trimmedGoal)
+                            AgentRunMode.RESEARCH_COMPARE -> executeResearchCompareLoop(trimmedGoal)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        cancelledInRun = true
+                        throw cancelled
+                    } finally {
+                        if (emitMeshArtifact) {
+                            emittedInsideLock = true
+                            withContext(NonCancellable) {
+                                _telemetryEvents.tryEmit(
+                                    MeshArtifactFactory.fromMissionOutcome(
+                                        correlationId = normalizedCorrelationId,
+                                        goal = trimmedGoal,
+                                        mode = mode,
+                                        startedAtMs = startedAt,
+                                        finishedAtMs = clock(),
+                                        cancelled = cancelledInRun,
+                                        finalState = _uiState.value,
+                                        stepHistory = activeHistorySnapshot.get(),
+                                    ),
+                                )
+                            }
+                        }
+                    }
                 }
+            } catch (cancelled: CancellationException) {
+                if (emitMeshArtifact && !emittedInsideLock) {
+                    withContext(NonCancellable) {
+                        _telemetryEvents.tryEmit(
+                            MeshArtifactFactory.fromMissionOutcome(
+                                correlationId = normalizedCorrelationId,
+                                goal = trimmedGoal,
+                                mode = mode,
+                                startedAtMs = startedAt,
+                                finishedAtMs = clock(),
+                                cancelled = true,
+                                finalState = AgentRunUiState(
+                                    goal = trimmedGoal,
+                                    runMode = mode,
+                                    status = AgentState.CANCELLED,
+                                    errorMessage = "Misi dibatalkan sebelum dimulai.",
+                                ),
+                                stepHistory = emptyList(),
+                            ),
+                        )
+                    }
+                }
+                throw cancelled
             }
         }
         activeJob = job
@@ -233,7 +293,11 @@ class AgentOrchestrator(
     fun startSkillReplay(
         skillId: Long,
         parameters: Map<String, String> = emptyMap(),
+        correlationId: String? = null,
+        emitMeshArtifact: Boolean = correlationId != null,
     ): Job {
+        val normalizedCorrelationId = correlationId?.trim()?.takeIf { it.isNotEmpty() }
+
         val previousJob = activeJob
         previousJob?.cancel()
         pendingConfirmationDeferred?.cancel()
@@ -243,29 +307,90 @@ class AgentOrchestrator(
         isPaused.value = false
 
         val job = scope.launch(dispatcher) {
-            runStartMutex.withLock {
-                previousJob?.join()
-                val engine = skillReplayEngine
-                if (engine == null) {
-                    _uiState.update {
-                        it.copy(
-                            status = AgentState.FAILED,
-                            phase = AgentPhase.FAILED,
-                            errorMessage = "SkillReplayEngine belum dikonfigurasi pada AgentOrchestrator.",
+            val startedAt = clock()
+            var emittedInsideLock = false
+            try {
+                runStartMutex.withLock {
+                    previousJob?.join()
+                    val stepSummaries = mutableListOf<String>()
+                    var replayResult: SkillReplayResult? = null
+                    var cancelledInRun = false
+                    try {
+                        val engine = skillReplayEngine
+                        if (engine == null) {
+                            _uiState.update {
+                                it.copy(
+                                    status = AgentState.FAILED,
+                                    phase = AgentPhase.FAILED,
+                                    errorMessage = "SkillReplayEngine belum dikonfigurasi pada AgentOrchestrator.",
+                                )
+                            }
+                        } else {
+                            replayResult = engine.replay(
+                                skillId = skillId,
+                                parameters = parameters,
+                                onUiStateUpdate = { updater -> _uiState.update(updater) },
+                                awaitIfPaused = { awaitIfPaused() },
+                                awaitUserConfirmation = { action, reason, matchedKeyword, targetLabel ->
+                                    awaitUserConfirmation(action, reason, matchedKeyword, targetLabel)
+                                },
+                                onTelemetryEvent = { event ->
+                                    if (event.type == MissionControlEventType.STEP_LOG) {
+                                        val actionName = event.actionType?.name ?: "STEP"
+                                        val label = event.targetLabel?.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
+                                        val source = event.stepSource?.name ?: StepTelemetrySource.ZERO_TOKEN.name
+                                        val stepNum = event.stepNumber ?: (stepSummaries.size + 1)
+                                        val failSuffix = if (event.succeeded == false) " [FAILED]" else ""
+                                        stepSummaries += "Step $stepNum [$source]: $actionName$label$failSuffix"
+                                    }
+                                    _telemetryEvents.tryEmit(event)
+                                },
+                            )
+                        }
+                    } catch (cancelled: CancellationException) {
+                        cancelledInRun = true
+                        throw cancelled
+                    } finally {
+                        if (emitMeshArtifact) {
+                            emittedInsideLock = true
+                            withContext(NonCancellable) {
+                                _telemetryEvents.tryEmit(
+                                    MeshArtifactFactory.fromSkillReplayOutcome(
+                                        correlationId = normalizedCorrelationId,
+                                        skillId = skillId,
+                                        startedAtMs = startedAt,
+                                        finishedAtMs = clock(),
+                                        cancelled = cancelledInRun,
+                                        replayResult = replayResult,
+                                        finalState = _uiState.value,
+                                        stepSummaries = stepSummaries.toList(),
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                if (emitMeshArtifact && !emittedInsideLock) {
+                    withContext(NonCancellable) {
+                        _telemetryEvents.tryEmit(
+                            MeshArtifactFactory.fromSkillReplayOutcome(
+                                correlationId = normalizedCorrelationId,
+                                skillId = skillId,
+                                startedAtMs = startedAt,
+                                finishedAtMs = clock(),
+                                cancelled = true,
+                                replayResult = null,
+                                finalState = AgentRunUiState(
+                                    status = AgentState.CANCELLED,
+                                    errorMessage = "Skill replay dibatalkan sebelum dimulai.",
+                                ),
+                                stepSummaries = emptyList(),
+                            ),
                         )
                     }
-                    return@withLock
                 }
-                engine.replay(
-                    skillId = skillId,
-                    parameters = parameters,
-                    onUiStateUpdate = { updater -> _uiState.update(updater) },
-                    awaitIfPaused = { awaitIfPaused() },
-                    awaitUserConfirmation = { action, reason, matchedKeyword, targetLabel ->
-                        awaitUserConfirmation(action, reason, matchedKeyword, targetLabel)
-                    },
-                    onTelemetryEvent = { event -> _telemetryEvents.tryEmit(event) },
-                )
+                throw cancelled
             }
         }
         activeJob = job

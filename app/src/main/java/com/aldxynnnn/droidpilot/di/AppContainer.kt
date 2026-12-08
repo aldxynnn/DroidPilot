@@ -33,6 +33,8 @@ import com.aldxynnnn.droidpilot.core.data.local.DroidPilotDatabase
 import com.aldxynnnn.droidpilot.core.data.settings.SettingsRepository
 import com.aldxynnnn.droidpilot.core.data.skills.SkillJsonCodec
 import com.aldxynnnn.droidpilot.core.model.AgentRunMode
+import com.aldxynnnn.droidpilot.core.model.MeshHandshakePayload
+import com.aldxynnnn.droidpilot.core.model.MeshSkillSummary
 import com.aldxynnnn.droidpilot.core.safety.SafetyGuard
 import com.aldxynnnn.droidpilot.guardian.ScreenGuardianMonitor
 import com.aldxynnnn.droidpilot.service.AgentForegroundService
@@ -44,6 +46,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
@@ -222,8 +225,21 @@ class AppContainer(context: Context) {
             commandHandler = object : MissionControlCommandHandler {
                 override fun currentUiState(): AgentRunUiState = agentOrchestrator.uiState.value
 
-                override fun startMission(goal: String, mode: AgentRunMode): Result<String> = runCatching {
-                    AgentForegroundService.startTask(appContext, goal, mode)
+                override fun startMission(goal: String, mode: AgentRunMode): Result<String> =
+                    startMission(goal = goal, mode = mode, correlationId = null)
+
+                override fun startMission(
+                    goal: String,
+                    mode: AgentRunMode,
+                    correlationId: String?,
+                ): Result<String> = runCatching {
+                    AgentForegroundService.startTask(
+                        context = appContext,
+                        goal = goal,
+                        mode = mode,
+                        correlationId = correlationId,
+                        emitMeshArtifact = true,
+                    )
                     "Misi '${goal.take(64)}' dimulai (${mode.name})."
                 }
 
@@ -278,6 +294,51 @@ class AppContainer(context: Context) {
                         }
                         else -> throw IllegalArgumentException("Aksi Guardian tidak dikenali: $action")
                     }
+                }
+
+                override suspend fun getMeshHandshake(): MeshHandshakePayload {
+                    val skills = runCatching {
+                        database.skillDao().observeAllSkillsWithSteps().first()
+                    }.getOrDefault(emptyList()).map { entry ->
+                        MeshSkillSummary(
+                            id = entry.skill.id,
+                            name = entry.skill.name,
+                            parameterKeys = entry.parameterKeys,
+                        )
+                    }
+                    return MeshHandshakePayload(
+                        device = MissionControlProtocol.MESH_SOURCE_DEVICE_ANDROID,
+                        appVersion = MissionControlProtocol.APP_VERSION,
+                        protocolVersion = MissionControlProtocol.MESH_PROTOCOL_VERSION,
+                        accessibilityReady = AgentAccessibilityService.isConnected.value,
+                        guardianEnabled = screenGuardianMonitor.status.value.isEnabled,
+                        availableSkills = skills,
+                    )
+                }
+
+                override suspend fun runSkill(
+                    skillId: Long?,
+                    skillName: String?,
+                    parameters: Map<String, String>,
+                    correlationId: String?,
+                ): Result<String> = runCatching {
+                    val allSkills = database.skillDao().observeAllSkillsWithSteps().first()
+                    val target = MissionControlProtocol.resolveSkillForExecution(
+                        skills = allSkills,
+                        skillId = skillId,
+                        skillName = skillName,
+                        idSelector = { it.skill.id },
+                        nameSelector = { it.skill.name },
+                    )
+                    AgentForegroundService.startSkillReplay(
+                        context = appContext,
+                        skillId = target.skill.id,
+                        parameters = parameters,
+                        correlationId = correlationId,
+                        emitMeshArtifact = true,
+                    )
+                    val paramInfo = if (parameters.isEmpty()) "" else " (${parameters.size} parameter)"
+                    "Skill '${target.skill.name}' (#${target.skill.id}) dimulai$paramInfo."
                 }
             },
             deviceModelProvider = { "${Build.MANUFACTURER} ${Build.MODEL}".trim() },

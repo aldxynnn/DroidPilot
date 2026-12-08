@@ -5,6 +5,13 @@ import com.aldxynnnn.droidpilot.core.model.GuardianAlert
 import com.aldxynnnn.droidpilot.core.model.GuardianAlertPayload
 import com.aldxynnnn.droidpilot.core.model.GuardianSeverity
 import com.aldxynnnn.droidpilot.core.model.GuardianThreatType
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import java.util.Collections
 
 /**
@@ -17,6 +24,41 @@ object GuardianSanitizer {
     )
     private val NUMERIC_SECRET_REGEX = Regex("""\b\d{4,19}\b""")
     private val GROUPED_CARD_REGEX = Regex("""\b(?:\d{4}[\s-]){3}\d{4}\b""")
+    private val CAMEL_SPLIT_REGEX = Regex("""([a-z0-9])([A-Z])""")
+    private val NON_ALNUM_REGEX = Regex("""[^a-z0-9]+""")
+    private val SENSITIVE_KEY_TOKENS = setOf(
+        "otp",
+        "pin",
+        "cvv",
+        "cvc",
+        "passcode",
+        "password",
+        "secret",
+        "cardnumber",
+        "kodeverifikasi",
+        "koderahasia",
+    )
+    private val SAFE_NUMERIC_JSON_KEYS = setOf(
+        "taskRunId",
+        "skillId",
+        "id",
+        "totalSteps",
+        "completedSteps",
+        "zeroTokenSteps",
+        "healedByAiSteps",
+        "healedSteps",
+        "visionFallbackSteps",
+        "visionSteps",
+        "currentStep",
+        "maxSteps",
+        "durationMs",
+        "generatedAt",
+        "timestampMs",
+        "timestamp",
+        "stepNumber",
+        "orderIndex",
+    )
+    private val jsonCodec = Json { ignoreUnknownKeys = true }
 
     fun sanitizeMetadata(raw: String): String {
         return raw
@@ -24,6 +66,60 @@ object GuardianSanitizer {
             .replace(LABELED_SECRET_REGEX, "$1 [REDACTED]")
             .replace(NUMERIC_SECRET_REGEX, "[REDACTED]")
             .trim()
+    }
+
+    /**
+     * Menyanitasi seluruh nilai string, key sensitif (`otp`/`pin`/`cvv`/`cardNumber`, dll.),
+     * serta angka rahasia tak terduga di dalam string JSON sambil mempertahankan struktur JSON valid
+     * dan field metrik numerik yang aman.
+     */
+    fun sanitizeJson(rawJson: String): String {
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty()) return "{}"
+        val parsed = runCatching { jsonCodec.parseToJsonElement(trimmed) }.getOrNull()
+            ?: return jsonCodec.encodeToString(
+                JsonObject.serializer(),
+                JsonObject(mapOf("raw" to JsonPrimitive(sanitizeMetadata(trimmed)))),
+            )
+        val sanitized = sanitizeJsonElement(parsed, parentKey = null)
+        return jsonCodec.encodeToString(JsonElement.serializer(), sanitized)
+    }
+
+    private fun sanitizeJsonElement(element: JsonElement, parentKey: String?): JsonElement {
+        if (isSensitiveJsonKey(parentKey)) {
+            return JsonPrimitive("[REDACTED]")
+        }
+        return when (element) {
+            is JsonNull -> element
+            is JsonObject -> JsonObject(
+                element.entries.associate { (key, value) ->
+                    key to sanitizeJsonElement(value, parentKey = key)
+                },
+            )
+            is JsonArray -> JsonArray(
+                element.map { item -> sanitizeJsonElement(item, parentKey = parentKey) },
+            )
+            is JsonPrimitive -> {
+                when {
+                    element.isString -> JsonPrimitive(sanitizeMetadata(element.content))
+                    element.booleanOrNull != null -> element
+                    parentKey != null && parentKey in SAFE_NUMERIC_JSON_KEYS -> element
+                    NUMERIC_SECRET_REGEX.containsMatchIn(element.content) -> JsonPrimitive("[REDACTED]")
+                    else -> element
+                }
+            }
+        }
+    }
+
+    private fun isSensitiveJsonKey(key: String?): Boolean {
+        if (key.isNullOrBlank()) return false
+        val normalized = key.replace(CAMEL_SPLIT_REGEX, "$1_$2").lowercase()
+        val compact = normalized.replace(NON_ALNUM_REGEX, "")
+        if (compact in SENSITIVE_KEY_TOKENS) return true
+        val tokens = normalized.split(NON_ALNUM_REGEX).filter { it.isNotEmpty() }
+        return tokens.any { it in SENSITIVE_KEY_TOKENS } ||
+            (tokens.contains("card") && tokens.contains("number")) ||
+            (tokens.contains("kode") && (tokens.contains("verifikasi") || tokens.contains("rahasia")))
     }
 
     fun toSafeTelemetryPayload(

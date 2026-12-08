@@ -2,12 +2,15 @@ package com.aldxynnnn.droidpilot.bridge
 
 import com.aldxynnnn.droidpilot.core.agent.AgentRunUiState
 import com.aldxynnnn.droidpilot.core.agent.guardian.GuardianSanitizer
+import com.aldxynnnn.droidpilot.core.agent.mesh.MeshArtifactFactory
 import com.aldxynnnn.droidpilot.core.model.AgentPhase
 import com.aldxynnnn.droidpilot.core.model.AgentRunMode
 import com.aldxynnnn.droidpilot.core.model.AgentState
 import com.aldxynnnn.droidpilot.core.model.BrainGraphNode
 import com.aldxynnnn.droidpilot.core.model.GuardianAlert
 import com.aldxynnnn.droidpilot.core.model.LiveCorrectionContext
+import com.aldxynnnn.droidpilot.core.model.MeshArtifactStatus
+import com.aldxynnnn.droidpilot.core.model.MeshHandshakePayload
 import com.aldxynnnn.droidpilot.core.model.MissionControlCommand
 import com.aldxynnnn.droidpilot.core.model.MissionControlCommandType
 import com.aldxynnnn.droidpilot.core.model.MissionControlEvent
@@ -39,6 +42,11 @@ data class WebSocketFrame(
 interface MissionControlCommandHandler {
     fun currentUiState(): AgentRunUiState
     fun startMission(goal: String, mode: AgentRunMode): Result<String>
+    fun startMission(
+        goal: String,
+        mode: AgentRunMode,
+        correlationId: String?,
+    ): Result<String> = startMission(goal, mode)
     fun pauseMission(): Result<String>
     fun resumeMission(): Result<String>
     fun stopMission(): Result<String>
@@ -48,6 +56,14 @@ interface MissionControlCommandHandler {
         Result.failure(UnsupportedOperationException("Voice interrupt belum dikonfigurasi."))
     fun resolveGuardianAction(action: String): Result<String> =
         Result.failure(UnsupportedOperationException("Screen Guardian belum dikonfigurasi."))
+    suspend fun getMeshHandshake(): MeshHandshakePayload = MeshHandshakePayload()
+    suspend fun runSkill(
+        skillId: Long? = null,
+        skillName: String? = null,
+        parameters: Map<String, String> = emptyMap(),
+        correlationId: String? = null,
+    ): Result<String> =
+        Result.failure(UnsupportedOperationException("Remote RUN_SKILL belum dikonfigurasi."))
 }
 
 /**
@@ -59,6 +75,9 @@ object MissionControlProtocol {
     /** WAJIB loopback saja agar bridge tidak pernah terekspos ke jaringan Wi-Fi lokal. */
     const val LOOPBACK_BIND_HOST = "127.0.0.1"
     const val DEFAULT_PORT = 8765
+    const val APP_VERSION = MeshArtifactFactory.APP_VERSION
+    const val MESH_PROTOCOL_VERSION = MeshArtifactFactory.PROTOCOL_VERSION
+    const val MESH_SOURCE_DEVICE_ANDROID = MeshArtifactFactory.SOURCE_DEVICE_ANDROID
     const val MAX_FRAME_PAYLOAD_BYTES = 262_144 // 256 KB
     const val OPCODE_TEXT = 0x1
     const val OPCODE_CLOSE = 0x8
@@ -147,12 +166,15 @@ object MissionControlProtocol {
     }
 
     /**
-     * Mengeksekusi perintah terstruktur dari Web Mission Control dengan validasi keamanan ketat.
+     * Mengeksekusi perintah terstruktur dari Web Mission Control / GhostOS Mesh dengan validasi keamanan ketat.
      */
     suspend fun dispatchCommand(
         command: MissionControlCommand,
         handler: MissionControlCommandHandler,
+        deviceModel: String = "Android",
     ): MissionControlEvent {
+        val cleanCorrelationId = command.correlationId?.trim()?.takeIf { it.isNotEmpty() }
+
         if (command.type == MissionControlCommandType.PING) {
             return MissionControlEvent(
                 type = MissionControlEventType.PONG,
@@ -160,6 +182,18 @@ object MissionControlProtocol {
                 accepted = true,
                 message = "pong",
                 requestId = command.requestId,
+                correlationId = cleanCorrelationId,
+            )
+        }
+
+        if (command.type == MissionControlCommandType.PING_MESH) {
+            val handshake = runCatching { handler.getMeshHandshake() }
+                .getOrElse { MeshHandshakePayload() }
+            return createMeshHandshakeEvent(
+                handshake = handshake,
+                deviceModel = deviceModel,
+                requestId = command.requestId,
+                correlationId = cleanCorrelationId,
             )
         }
 
@@ -169,7 +203,29 @@ object MissionControlProtocol {
                 if (goal.isEmpty()) {
                     Result.failure(IllegalArgumentException("Field 'goal' wajib diisi untuk START_MISSION."))
                 } else {
-                    handler.startMission(goal, command.mode)
+                    handler.startMission(goal, command.mode, cleanCorrelationId)
+                }
+            }
+
+            MissionControlCommandType.RUN_SKILL -> {
+                val requestedId = command.skillId
+                val requestedName = command.skillName?.trim()?.takeIf { it.isNotEmpty() }
+                when {
+                    requestedId != null && requestedId <= 0L ->
+                        Result.failure(IllegalArgumentException("Field 'skillId' harus bernilai > 0 untuk RUN_SKILL."))
+                    requestedId == null && requestedName == null ->
+                        Result.failure(IllegalArgumentException("Field 'skillId' atau 'skillName' wajib diisi untuk RUN_SKILL."))
+                    else -> {
+                        val normalizedParams = command.parameters.entries
+                            .mapNotNull { (k, v) -> k.trim().takeIf { it.isNotEmpty() }?.to(v) }
+                            .toMap()
+                        handler.runSkill(
+                            skillId = requestedId,
+                            skillName = requestedName,
+                            parameters = normalizedParams,
+                            correlationId = cleanCorrelationId,
+                        )
+                    }
                 }
             }
 
@@ -230,7 +286,9 @@ object MissionControlProtocol {
                 }
             }
 
-            MissionControlCommandType.PING -> Result.success("pong")
+            MissionControlCommandType.PING,
+            MissionControlCommandType.PING_MESH,
+            -> Result.success("pong")
         }
 
         return MissionControlEvent(
@@ -239,8 +297,103 @@ object MissionControlProtocol {
             accepted = outcome.isSuccess,
             message = outcome.getOrNull() ?: outcome.exceptionOrNull()?.message ?: "Perintah ditolak.",
             requestId = command.requestId,
+            correlationId = cleanCorrelationId,
         )
     }
+
+    /**
+     * Memilih skill target dari katalog berdasarkan `skillId` (prioritas utama) atau `skillName`
+     * (exact case-insensitive terlebih dahulu, lalu fallback substring).
+     */
+    fun <T> resolveSkillForExecution(
+        skills: List<T>,
+        skillId: Long?,
+        skillName: String?,
+        idSelector: (T) -> Long,
+        nameSelector: (T) -> String,
+    ): T {
+        if (skillId != null) {
+            require(skillId > 0L) { "Field 'skillId' harus bernilai > 0." }
+            return skills.firstOrNull { idSelector(it) == skillId }
+                ?: throw NoSuchElementException("Skill dengan id=$skillId tidak ditemukan.")
+        }
+        val query = skillName?.trim().orEmpty()
+        require(query.isNotEmpty()) { "Field 'skillId' atau 'skillName' wajib diisi." }
+        return skills.firstOrNull { nameSelector(it).trim().equals(query, ignoreCase = true) }
+            ?: skills.firstOrNull { nameSelector(it).contains(query, ignoreCase = true) }
+            ?: throw NoSuchElementException("Skill '$query' tidak ditemukan.")
+    }
+
+    /**
+     * Membuat event `MESH_HANDSHAKE` (protokol v3.1) sebagai balasan perintah `PING_MESH`.
+     */
+    fun createMeshHandshakeEvent(
+        handshake: MeshHandshakePayload,
+        deviceModel: String = "Android",
+        requestId: String? = null,
+        correlationId: String? = null,
+        timestamp: Long = System.currentTimeMillis(),
+    ): MissionControlEvent {
+        val normalized = handshake.copy(
+            device = MESH_SOURCE_DEVICE_ANDROID,
+            appVersion = APP_VERSION,
+            protocolVersion = MESH_PROTOCOL_VERSION,
+        )
+        return MissionControlEvent(
+            type = MissionControlEventType.MESH_HANDSHAKE,
+            timestamp = timestamp,
+            appVersion = APP_VERSION,
+            deviceModel = deviceModel,
+            command = MissionControlCommandType.PING_MESH,
+            accepted = true,
+            message = "Mesh handshake ready (protocol v$MESH_PROTOCOL_VERSION).",
+            requestId = requestId,
+            protocolVersion = MESH_PROTOCOL_VERSION,
+            correlationId = correlationId?.trim()?.takeIf { it.isNotEmpty() },
+            meshHandshake = normalized,
+        )
+    }
+
+    /**
+     * Membuat event `MESH_ARTIFACT` tersanitasi (zero-leak via [GuardianSanitizer])
+     * untuk konsumsi orkestrator lintas perangkat GhostOS.
+     */
+    fun createMeshArtifactEvent(
+        correlationId: String?,
+        mode: String,
+        status: MeshArtifactStatus,
+        summary: String,
+        structuredPayloadJson: String,
+        deviceModel: String = "Android",
+        timestampMs: Long = System.currentTimeMillis(),
+        taskRunId: Long? = null,
+        goal: String? = null,
+        runMode: AgentRunMode? = null,
+        metrics: MissionControlMetrics? = null,
+    ): MissionControlEvent = MeshArtifactFactory.createArtifactEvent(
+        correlationId = correlationId,
+        mode = mode,
+        status = status,
+        summary = summary,
+        structuredPayloadJson = structuredPayloadJson,
+        timestampMs = timestampMs,
+        deviceModel = deviceModel,
+        taskRunId = taskRunId,
+        goal = goal,
+        runMode = runMode,
+        metrics = metrics,
+    )
+
+    /**
+     * Sanitasi ulang defense-in-depth pada batas WebSocket untuk event `MESH_ARTIFACT`.
+     */
+    fun sanitizeMeshArtifactEvent(
+        event: MissionControlEvent,
+        deviceModel: String = "Android",
+    ): MissionControlEvent = MeshArtifactFactory.sanitizeArtifactEvent(
+        event = event,
+        fallbackDeviceModel = deviceModel,
+    )
 
     /**
      * Memetakan [AgentRunUiState] live menjadi event JSON real-time untuk Live AI Brain Graph.

@@ -204,7 +204,19 @@ class MissionControlBridge(
         telemetryObserverJob?.cancel()
         telemetryObserverJob = scope.launch {
             orchestrator.telemetryEvents.collect { event ->
-                broadcastEvent(event)
+                val outgoing = when (event.type) {
+                    MissionControlEventType.MESH_ARTIFACT ->
+                        MissionControlProtocol.sanitizeMeshArtifactEvent(
+                            event = event,
+                            deviceModel = deviceModelProvider(),
+                        )
+                    else -> if (event.deviceModel == null) {
+                        event.copy(deviceModel = deviceModelProvider())
+                    } else {
+                        event
+                    }
+                }
+                broadcastEvent(outgoing)
             }
         }
 
@@ -334,6 +346,7 @@ class MissionControlBridge(
             val helloEvent = MissionControlEvent(
                 type = MissionControlEventType.HELLO,
                 deviceModel = deviceModelProvider(),
+                protocolVersion = MissionControlProtocol.MESH_PROTOCOL_VERSION,
                 message = "Connected to DroidPilot v3.0 Mission Control Bridge (${MissionControlProtocol.LOOPBACK_BIND_HOST}:${_status.value.port}).",
             )
             activeSession.sendText(MissionControlProtocol.encodeEvent(helloEvent))
@@ -353,8 +366,12 @@ class MissionControlBridge(
                         val parsed = MissionControlProtocol.decodeCommand(rawJson)
                         parsed.onSuccess { cmd ->
                             scope.launch {
-                                val ack = MissionControlProtocol.dispatchCommand(cmd, commandHandler)
-                                activeSession.sendText(MissionControlProtocol.encodeEvent(ack))
+                                val response = MissionControlProtocol.dispatchCommand(
+                                    command = cmd,
+                                    handler = commandHandler,
+                                    deviceModel = deviceModelProvider(),
+                                )
+                                activeSession.sendText(MissionControlProtocol.encodeEvent(response))
                             }
                         }.onFailure { err ->
                             val ack = MissionControlEvent(
