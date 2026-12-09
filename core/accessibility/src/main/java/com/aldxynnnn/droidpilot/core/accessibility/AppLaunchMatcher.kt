@@ -12,6 +12,36 @@ data class LaunchableApp(
 )
 
 /**
+ * Exception keamanan ketika aksi `OPEN_APP` (baik melalui package name langsung maupun
+ * resolusi label dari [AppLaunchMatcher]) mengarah ke paket di App Blocklist SafetyGuard.
+ */
+class BlockedPackageLaunchException(
+    val packageName: String,
+    override val message: String,
+) : SecurityException(message)
+
+/**
+ * Hasil resolusi target peluncuran `OPEN_APP` yang telah divalidasi terhadap blocklist keamanan.
+ */
+sealed interface OpenAppResolution {
+    data class LaunchPackage(
+        val packageName: String,
+        val activityName: String? = null,
+    ) : OpenAppResolution
+
+    data class LaunchSettings(
+        val packageName: String,
+    ) : OpenAppResolution
+
+    data class Blocked(
+        val packageName: String,
+        val reason: String,
+    ) : OpenAppResolution
+
+    data object NotFound : OpenAppResolution
+}
+
+/**
  * Pencocokan nama aplikasi dan package name (case-insensitive + sinonim bilingual ID/EN)
  * untuk aksi `OPEN_APP`.
  */
@@ -54,6 +84,70 @@ object AppLaunchMatcher {
         val normalized = normalize(rawQuery)
         return normalized == "settings" || normalized == "pengaturan" || normalized == "setelan"
     }
+
+    /**
+     * Meresolve target `OPEN_APP` (package name langsung, pencocokan label [findBestMatch], atau alias Settings)
+     * dan **wajib** memvalidasi package name hasil resolusi terhadap [isPackageBlocked] SEBELUM
+     * `startActivity` dipanggil.
+     */
+    fun resolveLaunchTarget(
+        rawQuery: String,
+        directPackageResolver: (String) -> String?,
+        launchableAppsProvider: () -> List<LaunchableApp>,
+        isPackageBlocked: (String) -> Boolean,
+        settingsPackageResolver: () -> String? = { DEFAULT_SETTINGS_PACKAGE },
+    ): OpenAppResolution {
+        val query = rawQuery.trim()
+        if (query.isEmpty()) return OpenAppResolution.NotFound
+
+        if (isPackageBlocked(query)) {
+            return OpenAppResolution.Blocked(
+                packageName = query,
+                reason = "Peluncuran aplikasi '$query' diblokir oleh App Blocklist SafetyGuard.",
+            )
+        }
+
+        val directResolvedPackage = directPackageResolver(query)?.trim()?.takeIf { it.isNotEmpty() }
+        if (directResolvedPackage != null) {
+            if (isPackageBlocked(directResolvedPackage)) {
+                return OpenAppResolution.Blocked(
+                    packageName = directResolvedPackage,
+                    reason = "Peluncuran aplikasi '$query' ($directResolvedPackage) diblokir oleh App Blocklist SafetyGuard.",
+                )
+            }
+            return OpenAppResolution.LaunchPackage(packageName = directResolvedPackage)
+        }
+
+        val matched = findBestMatch(launchableAppsProvider(), query)
+        if (matched != null) {
+            if (isPackageBlocked(matched.packageName)) {
+                return OpenAppResolution.Blocked(
+                    packageName = matched.packageName,
+                    reason = "Aplikasi '$query' (${matched.packageName}) berada di App Blocklist SafetyGuard dan dilarang diluncurkan.",
+                )
+            }
+            return OpenAppResolution.LaunchPackage(
+                packageName = matched.packageName,
+                activityName = matched.activityName,
+            )
+        }
+
+        if (isSettingsAlias(query)) {
+            val settingsPkg = settingsPackageResolver()?.trim()?.takeIf { it.isNotEmpty() }
+                ?: DEFAULT_SETTINGS_PACKAGE
+            if (isPackageBlocked(settingsPkg)) {
+                return OpenAppResolution.Blocked(
+                    packageName = settingsPkg,
+                    reason = "Aplikasi '$query' ($settingsPkg) berada di App Blocklist SafetyGuard dan dilarang diluncurkan.",
+                )
+            }
+            return OpenAppResolution.LaunchSettings(packageName = settingsPkg)
+        }
+
+        return OpenAppResolution.NotFound
+    }
+
+    private const val DEFAULT_SETTINGS_PACKAGE = "com.android.settings"
 
     fun findBestMatch(apps: List<LaunchableApp>, rawQuery: String): LaunchableApp? {
         val variants = expandQueryVariants(rawQuery)

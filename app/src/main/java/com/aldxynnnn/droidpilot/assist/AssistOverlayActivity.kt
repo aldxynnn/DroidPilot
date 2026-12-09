@@ -156,7 +156,7 @@ class AssistOverlayActivity : ComponentActivity() {
                     onBeforeListen = { container.voiceSummarySpeaker.stop() },
                     onSubmitCommand = { goal, mode ->
                         AgentForegroundService.startTask(this, goal, mode)
-                        finish()
+                            .onSuccess { finish() }
                     },
                     onDismiss = { finish() },
                 )
@@ -176,7 +176,7 @@ private fun AssistOverlayContent(
     launchTrigger: Int,
     settings: AppSettings,
     onBeforeListen: () -> Unit,
-    onSubmitCommand: (String, AgentRunMode) -> Unit,
+    onSubmitCommand: (String, AgentRunMode) -> Result<Unit>,
     onDismiss: () -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -269,7 +269,9 @@ private fun AssistOverlayContent(
             else -> {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 voiceController.cancel()
-                onSubmitCommand(candidate, selectedRunMode)
+                onSubmitCommand(candidate, selectedRunMode).onFailure { err ->
+                    localWarning = "Gagal memulai layanan agen: ${err.message ?: err.javaClass.simpleName}"
+                }
             }
         }
     }

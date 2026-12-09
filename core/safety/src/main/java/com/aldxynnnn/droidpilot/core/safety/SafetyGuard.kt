@@ -5,6 +5,7 @@ import com.aldxynnnn.droidpilot.core.model.AgentActionType
 import com.aldxynnnn.droidpilot.core.model.CompressedScreen
 import com.aldxynnnn.droidpilot.core.model.DefaultSafetyConfig
 import com.aldxynnnn.droidpilot.core.model.SafetyVerdict
+import com.aldxynnnn.droidpilot.core.model.SetOfMarkItem
 
 /**
  * Firewall deterministik tiga lapis yang mengevaluasi layar dan aksi sebelum eksekusi:
@@ -56,6 +57,15 @@ class SafetyGuard(
         return SafetyVerdict.Allow
     }
 
+    fun isPackageBlocked(
+        packageName: String?,
+        blockedPackages: Set<String> = emptySet(),
+    ): Boolean {
+        val normalized = packageName?.trim()?.lowercase().orEmpty()
+        if (normalized.isEmpty()) return false
+        return normalized in buildEffectiveBlocklist(blockedPackages)
+    }
+
     override fun evaluateAction(
         action: AgentAction,
         screen: CompressedScreen,
@@ -69,13 +79,25 @@ class SafetyGuard(
         action: AgentAction,
         screen: CompressedScreen,
         blockedPackages: Set<String>,
+        visionMarks: List<SetOfMarkItem> = emptyList(),
+        resolvedPackageName: String? = null,
     ): SafetyVerdict {
         if (action.action == AgentActionType.OPEN_APP) {
-            val requestedTarget = action.text?.trim()?.lowercase().orEmpty()
-            if (requestedTarget.isNotEmpty() && requestedTarget in buildEffectiveBlocklist(blockedPackages)) {
+            val effectiveBlocklist = buildEffectiveBlocklist(blockedPackages)
+            val requestedTarget = action.text?.trim().orEmpty()
+            val normalizedRequested = requestedTarget.lowercase()
+            if (normalizedRequested.isNotEmpty() && normalizedRequested in effectiveBlocklist) {
                 return SafetyVerdict.Block(
                     reason = "Target aplikasi '${action.text}' berada di App Blocklist keamanan.",
-                    blockedPackage = action.text?.trim(),
+                    blockedPackage = requestedTarget,
+                )
+            }
+            val resolvedTarget = resolvedPackageName?.trim().orEmpty()
+            val normalizedResolved = resolvedTarget.lowercase()
+            if (normalizedResolved.isNotEmpty() && normalizedResolved in effectiveBlocklist) {
+                return SafetyVerdict.Block(
+                    reason = "Target aplikasi '${action.text ?: resolvedTarget}' ($resolvedTarget) berada di App Blocklist keamanan.",
+                    blockedPackage = resolvedTarget,
                 )
             }
         }
@@ -87,13 +109,18 @@ class SafetyGuard(
         }
 
         if (action.action == AgentActionType.CLICK) {
-            val targetNode = action.targetNodeId?.let { targetId ->
-                screen.nodes.firstOrNull { it.id == targetId }
+            val targetNode = if (!action.isSyntheticMark) {
+                action.targetNodeId?.let { targetId ->
+                    screen.nodes.firstOrNull { it.id == targetId }
+                }
+            } else {
+                null
             }
+
             if (targetNode != null) {
                 val matchedKeyword = findSensitiveKeyword(
-                    text = targetNode.text,
-                    desc = targetNode.desc,
+                    targetNode.text,
+                    targetNode.desc,
                 )
                 if (matchedKeyword != null) {
                     val label = targetNode.text?.takeIf { it.isNotBlank() }
@@ -105,9 +132,63 @@ class SafetyGuard(
                     )
                 }
             }
+
+            val matchedVisionMark = resolveVisionMark(action, visionMarks)
+            val visionLabel = action.targetMarkLabel?.trim()?.takeIf { it.isNotEmpty() }
+                ?: matchedVisionMark?.label?.trim()?.takeIf { it.isNotEmpty() }
+
+            if (visionLabel != null) {
+                val matchedKeyword = findSensitiveKeyword(visionLabel)
+                if (matchedKeyword != null) {
+                    return SafetyVerdict.RequireConfirmation(
+                        reason = "Target visual '$visionLabel' mengandung kata sensitif '$matchedKeyword'. Konfirmasi pengguna diperlukan sebelum klik.",
+                        matchedKeyword = matchedKeyword,
+                    )
+                }
+            }
+
+            val contextKeyword = findSensitiveKeyword(action.text, action.thought)
+            if (contextKeyword != null) {
+                val label = visionLabel
+                    ?: targetNode?.text?.takeIf { it.isNotBlank() }
+                    ?: targetNode?.desc?.takeIf { it.isNotBlank() }
+                    ?: action.targetMarkId?.let { "marker [$it]" }
+                    ?: action.targetNodeId?.let { "node #$it" }
+                    ?: "target visual"
+                return SafetyVerdict.RequireConfirmation(
+                    reason = "Konteks klik pada '$label' mengandung kata sensitif '$contextKeyword'. Konfirmasi pengguna diperlukan sebelum klik.",
+                    matchedKeyword = contextKeyword,
+                )
+            }
         }
 
         return SafetyVerdict.Allow
+    }
+
+    private fun resolveVisionMark(
+        action: AgentAction,
+        visionMarks: List<SetOfMarkItem>,
+    ): SetOfMarkItem? {
+        if (visionMarks.isEmpty()) return null
+        action.targetMarkId?.let { markId ->
+            visionMarks.firstOrNull { it.markId == markId }?.let { return it }
+        }
+        action.targetNodeId?.let { nodeId ->
+            visionMarks.firstOrNull { it.sourceNodeId == nodeId }?.let { return it }
+            if (action.isSyntheticMark) {
+                visionMarks.firstOrNull { it.markId == nodeId }?.let { return it }
+            }
+        }
+        val tapX = action.tapX
+        val tapY = action.tapY
+        if (tapX != null && tapY != null && tapX >= 0 && tapY >= 0) {
+            visionMarks.firstOrNull { mark ->
+                mark.hasValidBounds &&
+                    tapX in mark.bounds[0]..mark.bounds[2] &&
+                    tapY in mark.bounds[1]..mark.bounds[3]
+            }?.let { return it }
+        }
+        return null
     }
 
     private fun buildEffectiveBlocklist(customBlockedPackages: Set<String>): Set<String> {
@@ -123,10 +204,12 @@ class SafetyGuard(
         }
     }
 
-    private fun findSensitiveKeyword(text: String?, desc: String?): String? {
-        val candidates = listOfNotNull(text, desc)
+    private fun findSensitiveKeyword(vararg rawValues: String?): String? {
+        val candidates = rawValues.asSequence()
+            .filterNotNull()
             .map { normalizeWhitespace(it) }
             .filter { it.isNotEmpty() }
+            .toList()
 
         if (candidates.isEmpty()) return null
 

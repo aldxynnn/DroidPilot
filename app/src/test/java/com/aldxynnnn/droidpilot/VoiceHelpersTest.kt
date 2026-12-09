@@ -1,6 +1,8 @@
 package com.aldxynnnn.droidpilot
 
 import android.speech.SpeechRecognizer
+import com.aldxynnnn.droidpilot.core.model.AgentState
+import com.aldxynnnn.droidpilot.overlay.HudVoiceButtonPolicy
 import com.aldxynnnn.droidpilot.voice.VoiceInputController
 import com.aldxynnnn.droidpilot.voice.VoiceSummarySpeaker
 import org.junit.Assert.assertEquals
@@ -46,5 +48,56 @@ class VoiceHelpersTest {
         val clipped = VoiceSummarySpeaker.formatSpokenSummary(longText, maxChars = 70)
         assertTrue(clipped.length <= 70)
         assertTrue(clipped.endsWith("."))
+    }
+
+    @Test
+    fun `HudVoiceButtonPolicy keeps Kirim label while listening and hides button when liveVoiceBargeInEnabled is false`() {
+        val listeningRunning = HudVoiceButtonPolicy.resolve(
+            isVoiceBargeInEnabled = true,
+            isVoiceBargeInListening = true,
+            status = AgentState.RUNNING,
+            hasComparisonCard = false,
+            isRecordingMode = false,
+        )
+        assertTrue(listeningRunning.visible)
+        assertEquals("Kirim", listeningRunning.label)
+
+        val listeningWaitingConfirm = HudVoiceButtonPolicy.resolve(
+            isVoiceBargeInEnabled = true,
+            isVoiceBargeInListening = true,
+            status = AgentState.WAITING_CONFIRMATION,
+            hasComparisonCard = false,
+            isRecordingMode = false,
+        )
+        assertTrue(listeningWaitingConfirm.visible)
+        assertEquals("Kirim", listeningWaitingConfirm.label)
+
+        val idleRunning = HudVoiceButtonPolicy.resolve(
+            isVoiceBargeInEnabled = true,
+            isVoiceBargeInListening = false,
+            status = AgentState.RUNNING,
+            hasComparisonCard = false,
+            isRecordingMode = false,
+        )
+        assertTrue(idleRunning.visible)
+        assertEquals("Potong", idleRunning.label)
+
+        val disabledInSettings = HudVoiceButtonPolicy.resolve(
+            isVoiceBargeInEnabled = false,
+            isVoiceBargeInListening = false,
+            status = AgentState.RUNNING,
+            hasComparisonCard = false,
+            isRecordingMode = false,
+        )
+        assertFalse(disabledInSettings.visible)
+
+        val guidingMode = HudVoiceButtonPolicy.resolve(
+            isVoiceBargeInEnabled = true,
+            isVoiceBargeInListening = false,
+            status = AgentState.GUIDING,
+            hasComparisonCard = false,
+            isRecordingMode = false,
+        )
+        assertFalse(guidingMode.visible)
     }
 }

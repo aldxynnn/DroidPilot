@@ -14,18 +14,20 @@ class UiTreeObserver(
 
     override fun captureScreen(): CompressedScreen? = delegate.captureScreen()
 
+    override fun captureScreenReadOnly(): CompressedScreen? = delegate.captureScreenReadOnly()
+
     fun captureCompactJson(): Pair<CompressedScreen, String>? {
         val screen = captureScreen() ?: return null
         return screen to CompactScreenSerializer.toCompactJson(screen)
     }
 
     fun capturePrettySnapshotJson(): Pair<CompressedScreen, String>? {
-        val screen = captureScreen() ?: return null
+        val screen = captureScreenReadOnly() ?: return null
         return screen to CompactScreenSerializer.toPrettySnapshotJson(screen)
     }
 
     fun currentActivePackageName(): String? {
-        return AgentAccessibilityService.getInstance()?.captureScreen()?.packageName
+        return AgentAccessibilityService.getInstance()?.captureScreenReadOnly()?.packageName
             ?: AgentAccessibilityService.latestPackageName.value
     }
 }

@@ -6,7 +6,11 @@ import com.aldxynnnn.droidpilot.core.model.ConnectionTestResult
 import com.aldxynnnn.droidpilot.core.model.LlmMode
 import com.aldxynnnn.droidpilot.core.model.LlmProviderConfig
 import com.aldxynnnn.droidpilot.core.model.UiNode
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -20,8 +24,13 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class LlmClientTest {
 
@@ -735,5 +744,66 @@ class LlmClientTest {
         assertEquals("http://10.0.2.2:11434/v1/chat/completions", capturedUrl)
         assertNull(capturedAuthHeader)
         assertEquals(AgentActionType.DONE, plan.action.action)
+    }
+
+    @Test
+    fun `cancelling coroutine aborts hanging OkHttp call immediately instead of blocking for 60s readTimeout`() = runBlocking {
+        val connectionAccepted = CountDownLatch(1)
+        val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+        val acceptThread = Thread {
+            runCatching {
+                server.accept().use { socket ->
+                    connectionAccepted.countDown()
+                    // Tahan koneksi tanpa merespons untuk mensimulasikan server hang
+                    socket.getInputStream().read()
+                    Thread.sleep(10_000L)
+                }
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+
+        try {
+            val okHttp = OkHttpClient.Builder()
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(60, TimeUnit.SECONDS)
+                .build()
+            val client = LlmClient(okHttp)
+            val caughtCancellation = AtomicBoolean(false)
+
+            val job = launch(Dispatchers.IO) {
+                try {
+                    client.planNextAction(
+                        config = LlmProviderConfig(
+                            mode = LlmMode.MANAGED_PROXY,
+                            proxyUrl = "http://127.0.0.1:${server.localPort}",
+                            deviceId = "cancel-test",
+                        ),
+                        goal = "Tes Emergency Stop",
+                        screen = sampleScreen,
+                        history = emptyList(),
+                        currentStep = 1,
+                        maxSteps = 5,
+                    )
+                } catch (_: CancellationException) {
+                    caughtCancellation.set(true)
+                }
+            }
+
+            assertTrue("Expected OkHttp request to reach local socket", connectionAccepted.await(3, TimeUnit.SECONDS))
+            val cancelStartMs = System.currentTimeMillis()
+            job.cancel()
+            withTimeout(2_000L) {
+                job.join()
+            }
+            val elapsedMs = System.currentTimeMillis() - cancelStartMs
+
+            assertTrue("Coroutine should observe CancellationException on Emergency Stop", caughtCancellation.get())
+            assertTrue("Emergency Stop must abort immediately, took ${elapsedMs}ms", elapsedMs < 2_000L)
+        } finally {
+            runCatching { server.close() }
+            acceptThread.interrupt()
+        }
     }
 }

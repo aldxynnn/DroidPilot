@@ -1,13 +1,16 @@
 package com.aldxynnnn.droidpilot.voice
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import androidx.core.content.ContextCompat
 import com.aldxynnnn.droidpilot.core.agent.voice.LiveVoiceInputPort
 import com.aldxynnnn.droidpilot.core.agent.voice.VoiceAcknowledgmentPort
 
@@ -22,6 +25,7 @@ class AndroidLiveVoiceInputAdapter(
     private val mainHandler = Handler(Looper.getMainLooper())
     private var speechRecognizer: SpeechRecognizer? = null
     private var lastPartialText: String = ""
+    private var activeSessionToken: Long = 0L
 
     override fun isAvailable(): Boolean = SpeechRecognizer.isRecognitionAvailable(appContext)
 
@@ -34,6 +38,16 @@ class AndroidLiveVoiceInputAdapter(
         runOnMain {
             destroyInternal()
             lastPartialText = ""
+
+            val hasAudioPermission = ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.RECORD_AUDIO,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!hasAudioPermission) {
+                onError("Izin mikrofon (RECORD_AUDIO) diperlukan.")
+                return@runOnMain
+            }
+
             val recognizer = runCatching {
                 SpeechRecognizer.createSpeechRecognizer(appContext)
             }.getOrNull()
@@ -43,6 +57,7 @@ class AndroidLiveVoiceInputAdapter(
                 return@runOnMain
             }
 
+            val sessionToken = ++activeSessionToken
             speechRecognizer = recognizer
             recognizer.setRecognitionListener(
                 object : RecognitionListener {
@@ -54,6 +69,7 @@ class AndroidLiveVoiceInputAdapter(
                     override fun onEvent(eventType: Int, params: Bundle?) = Unit
 
                     override fun onPartialResults(partialResults: Bundle?) {
+                        if (activeSessionToken != sessionToken) return
                         val partial = partialResults
                             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                             ?.firstOrNull()
@@ -66,6 +82,8 @@ class AndroidLiveVoiceInputAdapter(
                     }
 
                     override fun onResults(results: Bundle?) {
+                        if (activeSessionToken != sessionToken) return
+                        activeSessionToken++
                         val recognized = results
                             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                             ?.firstOrNull()
@@ -81,6 +99,8 @@ class AndroidLiveVoiceInputAdapter(
                     }
 
                     override fun onError(error: Int) {
+                        if (activeSessionToken != sessionToken) return
+                        activeSessionToken++
                         val fallback = lastPartialText.trim()
                         destroyInternal()
                         if (fallback.isNotEmpty() &&
@@ -106,8 +126,11 @@ class AndroidLiveVoiceInputAdapter(
             runCatching {
                 recognizer.startListening(intent)
             }.onFailure { err ->
-                destroyInternal()
-                onError(err.message ?: "Tidak dapat memulai mikrofon koreksi suara.")
+                if (activeSessionToken == sessionToken) {
+                    activeSessionToken++
+                    destroyInternal()
+                    onError(err.message ?: "Tidak dapat memulai mikrofon koreksi suara.")
+                }
             }
         }
     }
@@ -120,6 +143,7 @@ class AndroidLiveVoiceInputAdapter(
 
     override fun cancelListening() {
         runOnMain {
+            activeSessionToken++
             destroyInternal()
         }
     }

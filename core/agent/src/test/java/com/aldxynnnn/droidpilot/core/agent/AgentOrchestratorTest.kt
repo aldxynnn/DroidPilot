@@ -1,5 +1,6 @@
 package com.aldxynnnn.droidpilot.core.agent
 
+import com.aldxynnnn.droidpilot.core.accessibility.BlockedPackageLaunchException
 import com.aldxynnnn.droidpilot.core.accessibility.ScreenObserver
 import com.aldxynnnn.droidpilot.core.accessibility.UiActionExecutor
 import com.aldxynnnn.droidpilot.core.data.local.entity.ActionStepEntity
@@ -471,6 +472,47 @@ class AgentOrchestratorTest {
             assertEquals(0, orchestrator.uiState.value.remainingDailyQuota)
             assertEquals(listOf<Int?>(0), settings.quotaUpdates)
             assertTrue(orchestrator.uiState.value.errorMessage?.contains("BYOK") == true)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `OPEN_APP blocked by ActionExecutor post-resolution guard immediately transitions to BLOCKED_BY_SAFETY`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val persistence = FakePersistence()
+            val observer = FakeScreenObserver { screen(pkg = "com.android.launcher3", hash = "launcher") }
+            val executor = FakeActionExecutor { action ->
+                if (action.action == AgentActionType.OPEN_APP) {
+                    Result.failure(
+                        BlockedPackageLaunchException(
+                            packageName = "id.dana",
+                            message = "Aplikasi 'DANA' (id.dana) berada di App Blocklist SafetyGuard dan dilarang diluncurkan.",
+                        ),
+                    )
+                } else {
+                    Result.success(Unit)
+                }
+            }
+            val planner = ScriptedPlanner {
+                LlmPlanResponse(
+                    action = AgentAction(
+                        thought = "Buka aplikasi dompet DANA",
+                        action = AgentActionType.OPEN_APP,
+                        text = "DANA",
+                    ),
+                )
+            }
+
+            val orchestrator = createOrchestrator(scope, observer, executor, planner, persistence = persistence)
+            orchestrator.startTask("Cek saldo DANA").join()
+
+            assertEquals(AgentState.BLOCKED_BY_SAFETY, orchestrator.uiState.value.status)
+            assertTrue(orchestrator.uiState.value.errorMessage?.contains("id.dana") == true)
+            assertEquals(TaskStatus.BLOCKED_BY_SAFETY, persistence.taskRuns.values.single().status)
+            assertEquals("BLOCKED_BY_SAFETY", persistence.steps.single().safetyStatus)
+            assertEquals(1, planner.calls)
         } finally {
             scope.cancel()
         }

@@ -5,6 +5,7 @@ import com.aldxynnnn.droidpilot.core.model.AgentActionType
 import com.aldxynnnn.droidpilot.core.model.CompressedScreen
 import com.aldxynnnn.droidpilot.core.model.DefaultSafetyConfig
 import com.aldxynnnn.droidpilot.core.model.SafetyVerdict
+import com.aldxynnnn.droidpilot.core.model.SetOfMarkItem
 import com.aldxynnnn.droidpilot.core.model.UiNode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -320,5 +321,112 @@ class SafetyGuardTest {
 
         assertTrue(verdict is SafetyVerdict.Block)
         assertEquals("id.dana", (verdict as SafetyVerdict.Block).blockedPackage)
+    }
+
+    @Test
+    fun `blocks OPEN_APP when resolvedPackageName matches blocklist even if query text is app label`() {
+        val action = AgentAction(
+            thought = "Buka dompet digital",
+            action = AgentActionType.OPEN_APP,
+            text = "DANA",
+        )
+
+        val verdict = safetyGuard.evaluateAction(
+            action = action,
+            screen = sampleScreen(packageName = "com.android.launcher3"),
+            blockedPackages = emptySet(),
+            resolvedPackageName = "id.dana",
+        )
+
+        assertTrue(verdict is SafetyVerdict.Block)
+        assertEquals("id.dana", (verdict as SafetyVerdict.Block).blockedPackage)
+        assertTrue(safetyGuard.isPackageBlocked("ID.DANA"))
+    }
+
+    @Test
+    fun `sensitive keyword gate inspects Vision Set-of-Mark label and action thought for synthetic marks without node collision`() {
+        val screenWithBenignNode1 = sampleScreen(
+            packageName = "com.example.webview",
+            nodes = listOf(
+                UiNode(id = 1, role = "Button", text = "Kembali", clickable = true, bounds = listOf(0, 0, 120, 120)),
+            ),
+        )
+
+        val sensitiveLabelMark = SetOfMarkItem(
+            markId = 1,
+            bounds = listOf(500, 1800, 1020, 1940),
+            label = "Bayar Sekarang",
+            sourceNodeId = null,
+            isSyntheticGrid = true,
+        )
+        val clickByVisionLabel = AgentAction(
+            thought = "Tap marker [1]",
+            action = AgentActionType.CLICK,
+            targetNodeId = null,
+            tapX = 760,
+            tapY = 1870,
+            targetMarkId = 1,
+            targetMarkLabel = "Bayar Sekarang",
+            isSyntheticMark = true,
+        )
+
+        val verdictFromMarkLabel = safetyGuard.evaluateAction(
+            action = clickByVisionLabel,
+            screen = screenWithBenignNode1,
+            blockedPackages = emptySet(),
+            visionMarks = listOf(sensitiveLabelMark),
+        )
+        assertTrue("Expected RequireConfirmation for Vision mark label", verdictFromMarkLabel is SafetyVerdict.RequireConfirmation)
+        assertEquals("bayar", (verdictFromMarkLabel as SafetyVerdict.RequireConfirmation).matchedKeyword)
+
+        // Grid mark sintetis dengan label generik, namun thought VLM menyebutkan aksi sensitif
+        val genericGridMark = SetOfMarkItem(
+            markId = 7,
+            bounds = listOf(500, 1800, 1020, 1940),
+            label = "Region R4C2",
+            sourceNodeId = null,
+            isSyntheticGrid = true,
+        )
+        val clickByThoughtContext = AgentAction(
+            thought = "Klik tombol Hapus Akun pada marker [7]",
+            action = AgentActionType.CLICK,
+            targetNodeId = null,
+            tapX = 760,
+            tapY = 1870,
+            targetMarkId = 7,
+            targetMarkLabel = "Region R4C2",
+            isSyntheticMark = true,
+        )
+
+        val verdictFromThought = safetyGuard.evaluateAction(
+            action = clickByThoughtContext,
+            screen = screenWithBenignNode1,
+            blockedPackages = emptySet(),
+            visionMarks = listOf(genericGridMark),
+        )
+        assertTrue("Expected RequireConfirmation for sensitive thought context on Vision click", verdictFromThought is SafetyVerdict.RequireConfirmation)
+        assertEquals("hapus", (verdictFromThought as SafetyVerdict.RequireConfirmation).matchedKeyword)
+
+        // Synthetic mark tidak boleh bertabrakan dengan node Accessibility ber-ID sama yang sensitif
+        val screenWithSensitiveNode1 = sampleScreen(
+            packageName = "com.example.webview",
+            nodes = listOf(
+                UiNode(id = 1, role = "Button", text = "Bayar Sekarang", clickable = true),
+            ),
+        )
+        val benignSyntheticMark = AgentAction(
+            thought = "Ketuk tab spesifikasi produk",
+            action = AgentActionType.CLICK,
+            targetNodeId = 1,
+            tapX = 200,
+            tapY = 400,
+            targetMarkId = 1,
+            targetMarkLabel = "Spesifikasi",
+            isSyntheticMark = true,
+        )
+        assertEquals(
+            SafetyVerdict.Allow,
+            safetyGuard.evaluateAction(benignSyntheticMark, screenWithSensitiveNode1, emptySet()),
+        )
     }
 }

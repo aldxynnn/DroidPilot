@@ -8,6 +8,7 @@ import com.aldxynnnn.droidpilot.core.model.LlmProviderConfig
 import com.aldxynnnn.droidpilot.core.model.VisionCapturePayload
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -23,10 +24,13 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
@@ -35,6 +39,8 @@ import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 data class LlmPlanResponse(
     val action: AgentAction,
@@ -673,7 +679,7 @@ class LlmClient(
         return executeHttpWithRetry(requestBuilder.build())
     }
 
-    private fun testManagedProxy(config: LlmProviderConfig): ConnectionTestResult {
+    private suspend fun testManagedProxy(config: LlmProviderConfig): ConnectionTestResult {
         val normalizedUrl = try {
             validateProxyUrl(config.proxyUrl)
         } catch (e: LlmClientException.ConfigurationException) {
@@ -704,7 +710,7 @@ class LlmClient(
         }
     }
 
-    private fun testGemini(config: LlmProviderConfig): ConnectionTestResult {
+    private suspend fun testGemini(config: LlmProviderConfig): ConnectionTestResult {
         val apiKey = config.apiKey.trim()
         if (apiKey.isBlank()) {
             return ConnectionTestResult.Failure("API Key Google Gemini belum diisi")
@@ -734,7 +740,7 @@ class LlmClient(
         }
     }
 
-    private fun testOpenAiCompatible(config: LlmProviderConfig): ConnectionTestResult {
+    private suspend fun testOpenAiCompatible(config: LlmProviderConfig): ConnectionTestResult {
         val baseUrl = config.baseUrl.trim().trimEnd('/')
         if (!isValidHttpUrl(baseUrl)) {
             return ConnectionTestResult.Failure("Base URL harus diawali http:// atau https://")
@@ -946,27 +952,63 @@ class LlmClient(
         return (obj["error"] as? JsonPrimitive)?.contentOrNull == "daily_quota_exceeded"
     }
 
-    private fun executeHttp(request: Request): HttpCallResult {
+    private suspend fun executeHttp(request: Request): HttpCallResult {
         val startNanos = System.nanoTime()
         return try {
-            client.newCall(request).execute().use { response ->
-                val latencyMs = ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(1L)
-                val remaining = response.header("X-RateLimit-Remaining")?.toIntOrNull()
-                val retryAfterHeader = response.header("Retry-After")
-                val bodyString = response.body?.string().orEmpty()
-                HttpCallResult(
-                    statusCode = response.code,
-                    body = bodyString,
-                    remainingQuota = remaining,
-                    latencyMs = latencyMs,
-                    retryAfterHeader = retryAfterHeader,
+            suspendCancellableCoroutine { continuation ->
+                val call = client.newCall(request)
+                continuation.invokeOnCancellation {
+                    runCatching { call.cancel() }
+                }
+                call.enqueue(
+                    object : Callback {
+                        override fun onFailure(call: Call, e: IOException) {
+                            if (continuation.isActive) {
+                                continuation.resumeWithException(
+                                    LlmClientException.NetworkException(
+                                        friendlyNetworkErrorMessage(e),
+                                        e,
+                                    ),
+                                )
+                            }
+                        }
+
+                        override fun onResponse(call: Call, response: Response) {
+                            try {
+                                response.use { res ->
+                                    val latencyMs = ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(1L)
+                                    val remaining = res.header("X-RateLimit-Remaining")?.toIntOrNull()
+                                    val retryAfterHeader = res.header("Retry-After")
+                                    val bodyString = res.body?.string().orEmpty()
+                                    val result = HttpCallResult(
+                                        statusCode = res.code,
+                                        body = bodyString,
+                                        remainingQuota = remaining,
+                                        latencyMs = latencyMs,
+                                        retryAfterHeader = retryAfterHeader,
+                                    )
+                                    if (continuation.isActive) {
+                                        continuation.resume(result)
+                                    }
+                                }
+                            } catch (e: IOException) {
+                                if (continuation.isActive) {
+                                    continuation.resumeWithException(
+                                        LlmClientException.NetworkException(
+                                            friendlyNetworkErrorMessage(e),
+                                            e,
+                                        ),
+                                    )
+                                }
+                            } catch (t: Throwable) {
+                                if (continuation.isActive) {
+                                    continuation.resumeWithException(t)
+                                }
+                            }
+                        }
+                    },
                 )
             }
-        } catch (e: IOException) {
-            throw LlmClientException.NetworkException(
-                friendlyNetworkErrorMessage(e),
-                e,
-            )
         } catch (e: IllegalArgumentException) {
             throw LlmClientException.ConfigurationException(
                 "Alamat URL server tidak valid. Periksa format URL di Settings.",
@@ -974,22 +1016,17 @@ class LlmClient(
         }
     }
 
-    private inline fun executePing(
+    private suspend fun executePing(
         request: Request,
         onResponse: (code: Int, latencyMs: Long, remainingQuota: Int?, body: String) -> ConnectionTestResult,
     ): ConnectionTestResult {
-        val startNanos = System.nanoTime()
         return try {
-            client.newCall(request).execute().use { response ->
-                val latencyMs = ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(1L)
-                val remaining = response.header("X-RateLimit-Remaining")?.toIntOrNull()
-                val body = response.body?.string().orEmpty()
-                onResponse(response.code, latencyMs, remaining, body)
-            }
-        } catch (e: IOException) {
-            ConnectionTestResult.Failure(friendlyNetworkErrorMessage(e))
-        } catch (e: IllegalArgumentException) {
-            ConnectionTestResult.Failure("Alamat URL server tidak valid. Periksa format URL di Settings.")
+            val result = executeHttp(request)
+            onResponse(result.statusCode, result.latencyMs, result.remainingQuota, result.body)
+        } catch (e: LlmClientException.NetworkException) {
+            ConnectionTestResult.Failure(e.message)
+        } catch (e: LlmClientException.ConfigurationException) {
+            ConnectionTestResult.Failure(e.message)
         }
     }
 

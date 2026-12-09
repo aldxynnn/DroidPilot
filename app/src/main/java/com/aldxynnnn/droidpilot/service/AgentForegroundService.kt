@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -28,8 +29,10 @@ import com.aldxynnnn.droidpilot.core.model.AgentRunMode
 import com.aldxynnnn.droidpilot.core.model.AgentState
 import com.aldxynnnn.droidpilot.core.model.ResearchFinding
 import com.aldxynnnn.droidpilot.guardian.ScreenGuardianMonitor
+import com.aldxynnnn.droidpilot.overlay.AgentHudCallbacks
 import com.aldxynnnn.droidpilot.overlay.ArGuidanceOverlayManager
 import com.aldxynnnn.droidpilot.overlay.FloatingHudManager
+import com.aldxynnnn.droidpilot.util.PermissionChecker
 import com.aldxynnnn.droidpilot.voice.VoiceSummarySpeaker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -57,6 +60,7 @@ class AgentForegroundService : Service() {
     private lateinit var screenGuardianMonitor: ScreenGuardianMonitor
     private var notificationManager: NotificationManager? = null
     private lateinit var floatingHudManager: FloatingHudManager
+    private lateinit var hudCallbacks: AgentHudCallbacks
     private lateinit var arGuidanceOverlayManager: ArGuidanceOverlayManager
 
     private var stateObserverJob: Job? = null
@@ -78,8 +82,8 @@ class AgentForegroundService : Service() {
         ensureNotificationChannels()
 
         arGuidanceOverlayManager = ArGuidanceOverlayManager(this)
-        floatingHudManager = FloatingHudManager(
-            context = this,
+        floatingHudManager = container.floatingHudManager
+        hudCallbacks = AgentHudCallbacks(
             onPauseResume = {
                 if (orchestrator.uiState.value.status == AgentState.PAUSED) {
                     orchestrator.resume()
@@ -118,13 +122,13 @@ class AgentForegroundService : Service() {
             onVoiceInterrupt = {
                 handleHudVoiceInterruptTrigger()
             },
-            onGuardianSafeReturn = {
-                screenGuardianMonitor.triggerSafeReturn()
-            },
-            onGuardianDismissOnce = {
-                screenGuardianMonitor.dismissActiveAlertOnce()
-            },
         )
+        floatingHudManager.bindAgentCallbacks(hudCallbacks)
+        floatingHudManager.bindGuardianCallbacks(
+            onSafeReturn = { screenGuardianMonitor.triggerSafeReturn() },
+            onDismissOnce = { screenGuardianMonitor.dismissActiveAlertOnce() },
+        )
+        floatingHudManager.setVoiceBargeInEnabled(liveVoiceSessionController.state.value.isLiveModeEnabled)
         observeVoiceSessionState()
     }
 
@@ -245,7 +249,8 @@ class AgentForegroundService : Service() {
         stateObserverJob?.cancel()
         voiceSessionObserverJob?.cancel()
         arGuidanceOverlayManager.hide()
-        floatingHudManager.hide()
+        floatingHudManager.hideAgentHud()
+        floatingHudManager.unbindAgentCallbacks(hudCallbacks)
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -253,18 +258,34 @@ class AgentForegroundService : Service() {
     private fun observeVoiceSessionState() {
         voiceSessionObserverJob?.cancel()
         voiceSessionObserverJob = serviceScope.launch {
+            var lastDisplayedError: String? = null
             liveVoiceSessionController.state.collect { voiceState ->
-                floatingHudManager.renderVoiceBargeInListening(
+                val freshError = voiceState.lastError?.takeIf { it != lastDisplayedError }
+                lastDisplayedError = voiceState.lastError
+                floatingHudManager.renderVoiceBargeInState(
+                    isEnabled = voiceState.isLiveModeEnabled,
                     isListening = voiceState.isListeningForCorrection,
                     partialTranscript = voiceState.partialTranscript,
+                    errorMessage = freshError,
                 )
             }
         }
     }
 
     private fun handleHudVoiceInterruptTrigger() {
-        if (liveVoiceSessionController.state.value.isListeningForCorrection) {
-            liveVoiceSessionController.cancelBargeInCapture()
+        val currentVoiceState = liveVoiceSessionController.state.value
+        if (!currentVoiceState.isLiveModeEnabled) {
+            floatingHudManager.setVoiceBargeInEnabled(false)
+            return
+        }
+        if (currentVoiceState.isListeningForCorrection) {
+            liveVoiceSessionController.finishBargeInCapture()
+            return
+        }
+        if (!PermissionChecker.isRecordAudioGranted(this)) {
+            val permissionError = "Izin mikrofon (RECORD_AUDIO) diperlukan untuk Potong & Koreksi."
+            liveVoiceSessionController.reportError(permissionError)
+            floatingHudManager.renderVoiceBargeInError(permissionError)
             return
         }
         val startedMic = liveVoiceSessionController.beginBargeInCapture()
@@ -272,7 +293,7 @@ class AgentForegroundService : Service() {
             // Fallback simulasi Emulator DEBUG saat layanan SpeechRecognizer tidak tersedia.
             serviceScope.launch {
                 val useMock = runCatching { settingsRepository.getSettings().useMockAiInDebug }.getOrDefault(false)
-                if (useMock) {
+                if (useMock && liveVoiceSessionController.state.value.isLiveModeEnabled) {
                     liveVoiceSessionController.submitSpokenCorrection(
                         "Tunggu, jangan yang itu, pilih yang warna hitam",
                     )
@@ -307,7 +328,7 @@ class AgentForegroundService : Service() {
     private fun finishSkillRecording() {
         val draft = skillRecorder.stopRecordingAndPrepareDraft()
         stopRecordingInternals()
-        floatingHudManager.hide()
+        floatingHudManager.hideAgentHud()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
 
@@ -323,7 +344,7 @@ class AgentForegroundService : Service() {
     private fun cancelSkillRecording() {
         skillRecorder.cancelRecording()
         stopRecordingInternals()
-        floatingHudManager.hide()
+        floatingHudManager.hideAgentHud()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -382,7 +403,7 @@ class AgentForegroundService : Service() {
                             if (state.status == AgentState.COMPLETED && state.researchComparison != null) {
                                 floatingHudManager.render(state)
                             } else {
-                                floatingHudManager.hide()
+                                floatingHudManager.hideAgentHud()
                                 ServiceCompat.stopForeground(this@AgentForegroundService, ServiceCompat.STOP_FOREGROUND_REMOVE)
                                 stopSelf()
                             }
@@ -425,7 +446,7 @@ class AgentForegroundService : Service() {
     private fun dismissComparisonAndStop() {
         hasSeenActiveState = false
         orchestrator.dismissResearchComparison()
-        floatingHudManager.hide()
+        floatingHudManager.hideAgentHud()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -438,7 +459,7 @@ class AgentForegroundService : Service() {
         orchestrator.cancelTask()
         orchestrator.dismissResearchComparison()
         arGuidanceOverlayManager.hide()
-        floatingHudManager.hide()
+        floatingHudManager.hideAgentHud()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -457,6 +478,8 @@ class AgentForegroundService : Service() {
                 notification,
                 foregroundType,
             )
+        }.onFailure { err ->
+            Log.e(TAG, "Failed to promote AgentForegroundService to foreground", err)
         }
     }
 
@@ -589,6 +612,7 @@ class AgentForegroundService : Service() {
         const val EXTRA_CORRELATION_ID = "extra_correlation_id"
         const val EXTRA_EMIT_MESH_ARTIFACT = "extra_emit_mesh_artifact"
 
+        private const val TAG = "AgentForegroundService"
         private const val NOTIFICATION_ID_ACTIVE = 1001
         private const val NOTIFICATION_ID_RESULT = 1002
         private const val REQUEST_OPEN_APP = 100
@@ -600,7 +624,7 @@ class AgentForegroundService : Service() {
             mode: AgentRunMode = AgentRunMode.AUTO_ACT,
             correlationId: String? = null,
             emitMeshArtifact: Boolean = correlationId != null,
-        ) {
+        ): Result<Unit> {
             val intent = Intent(context, AgentForegroundService::class.java).apply {
                 action = ACTION_START_TASK
                 putExtra(EXTRA_GOAL, goal)
@@ -612,15 +636,15 @@ class AgentForegroundService : Service() {
                     putExtra(EXTRA_EMIT_MESH_ARTIFACT, true)
                 }
             }
-            runCatching { ContextCompat.startForegroundService(context, intent) }
+            return runCatching { ContextCompat.startForegroundService(context, intent) }
         }
 
-        fun startCopilotGuide(context: Context, question: String) {
-            startTask(context, question, AgentRunMode.COPILOT_GUIDE)
+        fun startCopilotGuide(context: Context, question: String): Result<Unit> {
+            return startTask(context, question, AgentRunMode.COPILOT_GUIDE)
         }
 
-        fun startResearchCompare(context: Context, query: String) {
-            startTask(context, query, AgentRunMode.RESEARCH_COMPARE)
+        fun startResearchCompare(context: Context, query: String): Result<Unit> {
+            return startTask(context, query, AgentRunMode.RESEARCH_COMPARE)
         }
 
         fun startSkillReplay(
@@ -629,7 +653,7 @@ class AgentForegroundService : Service() {
             parameters: Map<String, String> = emptyMap(),
             correlationId: String? = null,
             emitMeshArtifact: Boolean = correlationId != null,
-        ) {
+        ): Result<Unit> {
             val intent = Intent(context, AgentForegroundService::class.java).apply {
                 action = ACTION_START_SKILL_REPLAY
                 putExtra(EXTRA_SKILL_ID, skillId)
@@ -643,21 +667,24 @@ class AgentForegroundService : Service() {
                     putExtra(EXTRA_EMIT_MESH_ARTIFACT, true)
                 }
             }
-            runCatching { ContextCompat.startForegroundService(context, intent) }
+            return runCatching { ContextCompat.startForegroundService(context, intent) }
         }
 
-        fun startSkillRecording(context: Context) {
+        fun startSkillRecording(context: Context): Result<Unit> {
             val intent = Intent(context, AgentForegroundService::class.java).apply {
                 action = ACTION_START_SKILL_RECORDING
             }
-            runCatching { ContextCompat.startForegroundService(context, intent) }
+            return runCatching { ContextCompat.startForegroundService(context, intent) }
         }
 
-        fun stopTask(context: Context) {
+        fun stopTask(context: Context): Result<Unit> {
             val intent = Intent(context, AgentForegroundService::class.java).apply {
                 action = ACTION_STOP_TASK
             }
-            runCatching { context.startService(intent) }
+            return runCatching {
+                context.startService(intent)
+                Unit
+            }
         }
     }
 }

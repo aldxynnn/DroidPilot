@@ -6,6 +6,7 @@ import android.os.Build
 import android.view.Display
 import com.aldxynnnn.droidpilot.core.model.CompressedScreen
 import com.aldxynnnn.droidpilot.core.model.VisionCapturePayload
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -86,6 +87,8 @@ class ScreenVisionCapture(
                     marks = marks,
                     reason = reason,
                 )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Throwable) {
                 null
             } finally {

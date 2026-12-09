@@ -1,5 +1,6 @@
 package com.aldxynnnn.droidpilot.core.agent
 
+import com.aldxynnnn.droidpilot.core.accessibility.BlockedPackageLaunchException
 import com.aldxynnnn.droidpilot.core.accessibility.ScreenObserver
 import com.aldxynnnn.droidpilot.core.accessibility.UiActionExecutor
 import com.aldxynnnn.droidpilot.core.accessibility.vision.VisionScreenCapturer
@@ -744,6 +745,7 @@ class AgentOrchestrator(
                             )
                         }
                         val execResult = actionExecutor.execute(localStartAction)
+                        val blockedStart = execResult.exceptionOrNull() as? BlockedPackageLaunchException
                         val durationMs = (clock() - stepStartMs).coerceAtLeast(0L)
                         persistence.insertActionStep(
                             ActionStepEntity(
@@ -754,13 +756,34 @@ class AgentOrchestrator(
                                 thought = localStartAction.thought,
                                 actionType = localStartAction.action,
                                 inputText = localStartAction.text,
-                                safetyStatus = "FAST_LOCAL_NORMALIZER",
+                                safetyStatus = if (blockedStart != null) "BLOCKED_BY_SAFETY" else "FAST_LOCAL_NORMALIZER",
                                 succeeded = execResult.isSuccess,
                                 errorMessage = execResult.exceptionOrNull()?.message,
                                 durationMs = durationMs,
                                 createdAt = clock(),
                             ),
                         )
+                        if (blockedStart != null) {
+                            persistence.updateTaskRun(
+                                currentTaskRun.copy(
+                                    status = TaskStatus.BLOCKED_BY_SAFETY,
+                                    errorMessage = blockedStart.message,
+                                    stepCount = currentStep,
+                                    finishedAt = clock(),
+                                ),
+                            )
+                            _uiState.update {
+                                it.copy(
+                                    status = AgentState.BLOCKED_BY_SAFETY,
+                                    phase = AgentPhase.SAFETY_PAUSE,
+                                    currentStep = currentStep,
+                                    errorMessage = blockedStart.message,
+                                    pendingConfirmation = null,
+                                    activeGuidance = null,
+                                )
+                            }
+                            return
+                        }
                         currentTaskRun = currentTaskRun.copy(stepCount = currentStep)
                         persistence.updateTaskRun(currentTaskRun)
                         emitStepTelemetry(
@@ -999,14 +1022,25 @@ class AgentOrchestrator(
                 } else {
                     planResponse.action
                 }
-                val targetLabel = resolveTargetLabel(screen, action.targetNodeId)
-                    ?: if (usedVisionFallback && action.targetNodeId != null) {
-                        visionPayload?.marks?.firstOrNull { it.markId == action.targetNodeId }
-                            ?.let { "[${it.markId}] ${it.label ?: "Visual Target"}" }
-                            ?: "Marker [${action.targetNodeId}]"
-                    } else {
-                        null
+                val targetLabel = when {
+                    action.isSyntheticMark -> {
+                        val markId = action.targetMarkId
+                        val markLabel = action.targetMarkLabel?.takeIf { it.isNotBlank() }
+                            ?: markId?.let { id -> visionPayload?.marks?.firstOrNull { it.markId == id }?.label }
+                            ?: "Visual Target"
+                        if (markId != null) "[$markId] $markLabel" else markLabel
                     }
+                    else -> resolveTargetLabel(screen, action.targetNodeId)
+                        ?: if (usedVisionFallback) {
+                            val markId = action.targetMarkId ?: action.targetNodeId
+                            val markLabel = action.targetMarkLabel?.takeIf { it.isNotBlank() }
+                                ?: markId?.let { id -> visionPayload?.marks?.firstOrNull { it.markId == id }?.label }
+                                ?: "Visual Target"
+                            if (markId != null) "[$markId] $markLabel" else markLabel
+                        } else {
+                            null
+                        }
+                }
 
                 val queuedSummary = formatActionSummary(action, targetLabel)
                 midFlightInterruptCoordinator.markQueuedAction(queuedSummary)
@@ -1114,6 +1148,7 @@ class AgentOrchestrator(
                         action = action,
                         screen = screen,
                         blockedPackages = liveSettings.blockedPackages,
+                        visionMarks = visionPayload?.marks.orEmpty(),
                     )
                 } else {
                     safetyEvaluator.evaluateAction(action = action, screen = screen)
@@ -1219,9 +1254,51 @@ class AgentOrchestrator(
                 midFlightInterruptCoordinator.markQueuedAction(null)
 
                 // 6. VERIFY & SELECTIVE FAILURE RECOVERY + PERSIST REAL-TIME
+                val blockedLaunch = executionResult.exceptionOrNull() as? BlockedPackageLaunchException
                 val succeeded = executionResult.isSuccess
                 val errorMessage = executionResult.exceptionOrNull()?.message
                 val durationMs = (clock() - stepStartMs).coerceAtLeast(0L)
+
+                if (blockedLaunch != null) {
+                    persistence.insertActionStep(
+                        ActionStepEntity(
+                            taskRunId = taskRunId,
+                            stepNumber = currentStep,
+                            packageName = screen.packageName,
+                            screenHash = screen.screenHash,
+                            thought = action.thought,
+                            actionType = action.action,
+                            targetNodeId = action.targetNodeId,
+                            targetLabel = targetLabel,
+                            inputText = action.text,
+                            requiresConfirmation = action.requiresConfirmation,
+                            safetyStatus = "BLOCKED_BY_SAFETY",
+                            succeeded = false,
+                            errorMessage = blockedLaunch.message,
+                            durationMs = durationMs,
+                            createdAt = clock(),
+                        ),
+                    )
+                    persistence.updateTaskRun(
+                        currentTaskRun.copy(
+                            status = TaskStatus.BLOCKED_BY_SAFETY,
+                            errorMessage = blockedLaunch.message,
+                            stepCount = currentStep,
+                            finishedAt = clock(),
+                        ),
+                    )
+                    _uiState.update {
+                        it.copy(
+                            status = AgentState.BLOCKED_BY_SAFETY,
+                            phase = AgentPhase.SAFETY_PAUSE,
+                            currentStep = currentStep,
+                            errorMessage = blockedLaunch.message,
+                            pendingConfirmation = null,
+                            activeGuidance = null,
+                        )
+                    }
+                    return
+                }
 
                 persistence.insertActionStep(
                     ActionStepEntity(
@@ -1298,7 +1375,10 @@ class AgentOrchestrator(
                             var diff = actionVerificationEngine.diff(screen, postScreen)
                             if (!diff.changed && loadingToleranceDelayMs > 0L) {
                                 updatePhase(AgentPhase.RECOVERING)
-                                delay(loadingToleranceDelayMs)
+                                midFlightInterruptCoordinator.awaitInterruptibleDelay(loadingToleranceDelayMs, flightToken)
+                                if (midFlightInterruptCoordinator.isStepCancelled(flightToken)) {
+                                    continue
+                                }
                                 postScreen = screenObserver.captureScreen() ?: postScreen
                                 diff = actionVerificationEngine.diff(screen, postScreen)
                             }
@@ -1321,6 +1401,10 @@ class AgentOrchestrator(
                                         cachedNextScreen = postScreen
                                     }
                                     is RecoveryPlan.DismissBlockingPopup -> {
+                                        if (midFlightInterruptCoordinator.isStepCancelled(flightToken)) {
+                                            cachedNextScreen = postScreen
+                                            continue
+                                        }
                                         dismissedPopupKeys += "${postScreen.screenHash}:${recoveryPlan.targetNodeId}"
                                         _uiState.update {
                                             it.copy(
@@ -1330,8 +1414,9 @@ class AgentOrchestrator(
                                             )
                                         }
                                         actionExecutor.execute(recoveryPlan.action)
-                                        if (liveSettings.stepDelayMs > 0L) {
-                                            delay(liveSettings.stepDelayMs)
+                                        midFlightInterruptCoordinator.awaitInterruptibleDelay(liveSettings.stepDelayMs, flightToken)
+                                        if (midFlightInterruptCoordinator.isStepCancelled(flightToken)) {
+                                            continue
                                         }
                                         cachedNextScreen = screenObserver.captureScreen()
                                     }
@@ -1343,6 +1428,12 @@ class AgentOrchestrator(
                                             targetLabel = recoveryPlan.pause.targetLabel,
                                         )
                                         if (!approved) {
+                                            if (midFlightInterruptCoordinator.hasPendingInterrupt() ||
+                                                midFlightInterruptCoordinator.isStepCancelled(flightToken)
+                                            ) {
+                                                cachedNextScreen = postScreen
+                                                continue
+                                            }
                                             handleConfirmationDenied(
                                                 action = recoveryPlan.pause.action,
                                                 screen = postScreen,
@@ -1358,6 +1449,10 @@ class AgentOrchestrator(
                                         cachedNextScreen = postScreen
                                     }
                                     is RecoveryPlan.TrySelectiveScroll -> {
+                                        if (midFlightInterruptCoordinator.isStepCancelled(flightToken)) {
+                                            cachedNextScreen = postScreen
+                                            continue
+                                        }
                                         scrollRecoveredHashes += postScreen.screenHash
                                         _uiState.update {
                                             it.copy(
@@ -1367,8 +1462,9 @@ class AgentOrchestrator(
                                             )
                                         }
                                         actionExecutor.execute(recoveryPlan.action)
-                                        if (liveSettings.stepDelayMs > 0L) {
-                                            delay(liveSettings.stepDelayMs)
+                                        midFlightInterruptCoordinator.awaitInterruptibleDelay(liveSettings.stepDelayMs, flightToken)
+                                        if (midFlightInterruptCoordinator.isStepCancelled(flightToken)) {
+                                            continue
                                         }
                                         cachedNextScreen = screenObserver.captureScreen()
                                     }
@@ -1672,7 +1768,9 @@ class AgentOrchestrator(
                 val stepStartMs = clock()
                 val liveSettings = settingsProvider.getSettings()
 
-                updatePhase(AgentPhase.OBSERVING)
+                if (activeCorrectionContext == null) {
+                    updatePhase(AgentPhase.OBSERVING)
+                }
                 val screen = cachedNextScreen?.also { cachedNextScreen = null }
                     ?: observeScreenWithRetry()
                 if (screen == null) {
@@ -1682,6 +1780,13 @@ class AgentOrchestrator(
                         errorMessage = "Tidak dapat membaca layar aktif untuk riset lintas aplikasi.",
                     )
                     return
+                }
+
+                if (midFlightInterruptCoordinator.isStepCancelled(flightToken)) {
+                    cachedNextScreen = screen
+                    currentStep -= 1
+                    activeStepCount = currentStep
+                    continue
                 }
 
                 // Safety blocklist & step budget tetap berlaku penuh pada mode Research
@@ -1709,7 +1814,7 @@ class AgentOrchestrator(
                     it.copy(
                         currentStep = currentStep,
                         maxSteps = maxSteps,
-                        phase = AgentPhase.RESEARCHING,
+                        phase = if (activeCorrectionContext != null) AgentPhase.INTERRUPTED_REPLAN else AgentPhase.RESEARCHING,
                     )
                 }
 
@@ -1719,6 +1824,13 @@ class AgentOrchestrator(
                 // Tutup pop-up umum secara lokal (0-token) bila menghalangi riset
                 when (val popupResult = popupInterceptor.inspect(screen, dismissedPopupKeys)) {
                     is PopupInterceptResult.DismissLocally -> {
+                        midFlightInterruptCoordinator.markQueuedAction("Tutup '${popupResult.matchedLabel}'")
+                        if (midFlightInterruptCoordinator.isStepCancelled(flightToken)) {
+                            cachedNextScreen = screen
+                            currentStep -= 1
+                            activeStepCount = currentStep
+                            continue
+                        }
                         dismissedPopupKeys += "${screen.screenHash}:${popupResult.targetNodeId}"
                         _uiState.update {
                             it.copy(
@@ -1728,7 +1840,7 @@ class AgentOrchestrator(
                             )
                         }
                         actionExecutor.execute(popupResult.action)
-                        if (liveSettings.stepDelayMs > 0L) delay(liveSettings.stepDelayMs)
+                        midFlightInterruptCoordinator.awaitInterruptibleDelay(liveSettings.stepDelayMs, flightToken)
                         continue
                     }
                     is PopupInterceptResult.RequireSafetyPause -> {
@@ -1739,6 +1851,14 @@ class AgentOrchestrator(
                             targetLabel = popupResult.targetLabel,
                         )
                         if (!approved) {
+                            if (midFlightInterruptCoordinator.hasPendingInterrupt() ||
+                                midFlightInterruptCoordinator.isStepCancelled(flightToken)
+                            ) {
+                                cachedNextScreen = screen
+                                currentStep -= 1
+                                activeStepCount = currentStep
+                                continue
+                            }
                             handleConfirmationDenied(
                                 action = popupResult.action,
                                 screen = screen,
@@ -1756,6 +1876,12 @@ class AgentOrchestrator(
                 }
 
                 awaitIfPaused()
+                if (midFlightInterruptCoordinator.isStepCancelled(flightToken)) {
+                    cachedNextScreen = screen
+                    currentStep -= 1
+                    activeStepCount = currentStep
+                    continue
+                }
 
                 updatePhase(
                     if (activeCorrectionContext != null) AgentPhase.INTERRUPTED_REPLAN else AgentPhase.RESEARCHING,
@@ -1928,6 +2054,14 @@ class AgentOrchestrator(
                             targetLabel = targetLabel,
                         )
                         if (!approved) {
+                            if (midFlightInterruptCoordinator.hasPendingInterrupt() ||
+                                midFlightInterruptCoordinator.isStepCancelled(flightToken)
+                            ) {
+                                cachedNextScreen = screen
+                                currentStep -= 1
+                                activeStepCount = currentStep
+                                continue
+                            }
                             handleConfirmationDenied(
                                 action = action,
                                 screen = screen,
@@ -1956,8 +2090,49 @@ class AgentOrchestrator(
                     actionExecutor.execute(action)
                 }
                 midFlightInterruptCoordinator.markQueuedAction(null)
+                val blockedResearchLaunch = execResult.exceptionOrNull() as? BlockedPackageLaunchException
                 val succeeded = execResult.isSuccess
                 val errorMsg = execResult.exceptionOrNull()?.message
+
+                if (blockedResearchLaunch != null) {
+                    persistence.insertActionStep(
+                        ActionStepEntity(
+                            taskRunId = taskRunId,
+                            stepNumber = currentStep,
+                            packageName = screen.packageName,
+                            screenHash = screen.screenHash,
+                            thought = action.thought,
+                            actionType = action.action,
+                            targetNodeId = action.targetNodeId,
+                            targetLabel = targetLabel,
+                            inputText = action.text,
+                            safetyStatus = "BLOCKED_BY_SAFETY",
+                            succeeded = false,
+                            errorMessage = blockedResearchLaunch.message,
+                            durationMs = (clock() - stepStartMs).coerceAtLeast(0L),
+                            createdAt = clock(),
+                        ),
+                    )
+                    persistence.updateTaskRun(
+                        currentTaskRun.copy(
+                            status = TaskStatus.BLOCKED_BY_SAFETY,
+                            errorMessage = blockedResearchLaunch.message,
+                            stepCount = currentStep,
+                            finishedAt = clock(),
+                        ),
+                    )
+                    _uiState.update {
+                        it.copy(
+                            status = AgentState.BLOCKED_BY_SAFETY,
+                            phase = AgentPhase.SAFETY_PAUSE,
+                            currentStep = currentStep,
+                            errorMessage = blockedResearchLaunch.message,
+                            pendingConfirmation = null,
+                            activeGuidance = null,
+                        )
+                    }
+                    return
+                }
 
                 persistence.insertActionStep(
                     ActionStepEntity(
@@ -2373,10 +2548,14 @@ class AgentOrchestrator(
     }
 
     private fun formatActionSummary(action: AgentAction, targetLabel: String?): String {
+        val fallbackTarget = targetLabel
+            ?: action.targetMarkId?.let { "Marker [$it]" }
+            ?: action.targetNodeId?.let { "#$it" }
+            ?: if (action.tapX != null && action.tapY != null) "(${action.tapX},${action.tapY})" else "target"
         return when (action.action) {
             AgentActionType.OPEN_APP -> "OPEN_APP ${action.text.orEmpty()}".trim()
-            AgentActionType.CLICK -> "CLICK ${targetLabel ?: "#${action.targetNodeId}"}"
-            AgentActionType.TYPE -> "TYPE '${action.text.orEmpty()}' ke ${targetLabel ?: "#${action.targetNodeId}"}"
+            AgentActionType.CLICK -> "CLICK $fallbackTarget"
+            AgentActionType.TYPE -> "TYPE '${action.text.orEmpty()}' ke $fallbackTarget"
             AgentActionType.SCROLL_DOWN -> "SCROLL_DOWN"
             AgentActionType.SCROLL_UP -> "SCROLL_UP"
             AgentActionType.BACK -> "BACK"

@@ -258,9 +258,18 @@ fun CommandHubScreen(
                 mode = hubStatusMode,
                 voiceState = voiceState,
                 agentState = state.agentRunState,
+                liveVoiceBargeInEnabled = state.settings.liveVoiceBargeInEnabled,
                 onStopListening = { voiceController.stopListening() },
                 onVoiceInterrupt = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    if (!state.settings.liveVoiceBargeInEnabled) {
+                        onShowMessage("Live Voice Barge-In dinonaktifkan di Settings.")
+                        return@HubDynamicStatusPanel
+                    }
+                    if (!PermissionChecker.isRecordAudioGranted(context)) {
+                        audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        return@HubDynamicStatusPanel
+                    }
                     val mockFallback = if (BuildConfig.DEBUG && state.settings.useMockAiInDebug) {
                         "Tunggu, jangan yang itu, pilih yang warna hitam"
                     } else {
@@ -360,8 +369,11 @@ fun CommandHubScreen(
                                 context = context,
                                 goal = trimmedGoal,
                                 mode = state.selectedRunMode,
-                            )
-                            minimizeAppToBackground(context)
+                            ).onSuccess {
+                                minimizeAppToBackground(context)
+                            }.onFailure { err ->
+                                onShowMessage("Gagal memulai layanan agen: ${err.message ?: err.javaClass.simpleName}")
+                            }
                         }
                     }
                 },
@@ -778,6 +790,7 @@ private fun HubDynamicStatusPanel(
     mode: HubStatusMode,
     voiceState: VoiceInputState,
     agentState: AgentRunUiState,
+    liveVoiceBargeInEnabled: Boolean,
     onStopListening: () -> Unit,
     onVoiceInterrupt: () -> Unit,
     onStopAgent: () -> Unit,
@@ -798,6 +811,7 @@ private fun HubDynamicStatusPanel(
             )
             HubStatusMode.RUNNING -> ActiveAgentStatusCard(
                 agentState = agentState,
+                liveVoiceBargeInEnabled = liveVoiceBargeInEnabled,
                 onVoiceInterrupt = onVoiceInterrupt,
                 onStopClick = onStopAgent,
             )
@@ -1005,6 +1019,7 @@ private fun DefaultAssistantQuickSetupCard(
 @Composable
 private fun ActiveAgentStatusCard(
     agentState: AgentRunUiState,
+    liveVoiceBargeInEnabled: Boolean,
     onVoiceInterrupt: () -> Unit,
     onStopClick: () -> Unit,
 ) {
@@ -1092,25 +1107,27 @@ private fun ActiveAgentStatusCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            OutlinedButton(
-                onClick = onVoiceInterrupt,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, colors.accentCyan.copy(alpha = 0.5f)),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Mic,
-                    contentDescription = null,
-                    tint = colors.accentCyan,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "Potong & Koreksi Suara (Barge-In)",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.accentCyan,
-                )
+            if (liveVoiceBargeInEnabled && agentState.status != AgentState.GUIDING) {
+                OutlinedButton(
+                    onClick = onVoiceInterrupt,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, colors.accentCyan.copy(alpha = 0.5f)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Mic,
+                        contentDescription = null,
+                        tint = colors.accentCyan,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Potong & Koreksi Suara (Barge-In)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.accentCyan,
+                    )
+                }
             }
         }
     }

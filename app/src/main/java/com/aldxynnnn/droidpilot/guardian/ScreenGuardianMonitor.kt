@@ -10,11 +10,11 @@ import com.aldxynnnn.droidpilot.core.agent.guardian.ScreenGuardianEngine
 import com.aldxynnnn.droidpilot.core.model.AgentAction
 import com.aldxynnnn.droidpilot.core.model.AgentActionType
 import com.aldxynnnn.droidpilot.core.model.BrainGraphNode
+import com.aldxynnnn.droidpilot.core.model.CompressedScreen
 import com.aldxynnnn.droidpilot.core.model.GuardianAlert
 import com.aldxynnnn.droidpilot.core.model.MissionControlEvent
 import com.aldxynnnn.droidpilot.core.model.MissionControlEventType
 import com.aldxynnnn.droidpilot.core.model.StepTelemetrySource
-import com.aldxynnnn.droidpilot.overlay.FloatingHudManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,23 +42,47 @@ data class ScreenGuardianStatus(
  * Monitor pasif **Zero-Token Real-Time Screen Guardian** yang terhubung ke [AgentAccessibilityService].
  *
  * - Berjalan **100% lokal (0 token AI, 0 request jaringan)**.
- * - Tidak pernah mencatat OTP, PIN, CVV, atau teks layar mentah ke log maupun WebSocket.
- * - Menampilkan kartu peringatan tegas pada [FloatingHudManager] lengkap dengan tombol
- *   **Kembali Aman** (Home/Back) dan **Abaikan Sekali**.
+ * - Menggunakan [ScreenObserver.captureScreenReadOnly] agar **tidak pernah menimpa**
+ *   snapshot eksekusi aktif (`latestSnapshot`) milik `AgentOrchestrator`/`ActionExecutor`.
+ * - Tidak pernah membuat instance `FloatingHudManager` kedua; seluruh rendering kartu peringatan
+ *   didelegasikan ke satu koordinator HUD terpusat melalui [onRenderGuardianAlert].
  */
 class ScreenGuardianMonitor(
-    context: Context,
+    hostPackageName: String,
     private val screenObserver: ScreenObserver,
     private val actionExecutor: UiActionExecutor,
-    private val engine: ScreenGuardianEngine = ScreenGuardianEngine(hostPackageName = context.packageName),
+    private val engine: ScreenGuardianEngine = ScreenGuardianEngine(hostPackageName = hostPackageName),
     private val scope: CoroutineScope,
     private val onSpeakSafetyNotice: (String) -> Unit = {},
+    private val onRenderGuardianAlert: (GuardianAlert?) -> Unit = {},
+    private val isAgentMissionActive: () -> Boolean = { false },
 ) {
-    private val appContext = context.applicationContext
+    constructor(
+        context: Context,
+        screenObserver: ScreenObserver,
+        actionExecutor: UiActionExecutor,
+        engine: ScreenGuardianEngine = ScreenGuardianEngine(hostPackageName = context.packageName),
+        scope: CoroutineScope,
+        onSpeakSafetyNotice: (String) -> Unit = {},
+        onRenderGuardianAlert: (GuardianAlert?) -> Unit = {},
+        isAgentMissionActive: () -> Boolean = { false },
+    ) : this(
+        hostPackageName = context.applicationContext.packageName,
+        screenObserver = screenObserver,
+        actionExecutor = actionExecutor,
+        engine = engine,
+        scope = scope,
+        onSpeakSafetyNotice = onSpeakSafetyNotice,
+        onRenderGuardianAlert = onRenderGuardianAlert,
+        isAgentMissionActive = isAgentMissionActive,
+    )
+
+    private val normalizedHostPackage = hostPackageName.trim().lowercase()
     private val enabledFlag = AtomicBoolean(false)
     private val lastInspectionMs = AtomicLong(0L)
     private val lastObservedPackage = AtomicReference<String?>(null)
     private val previousNonInstallerPackage = AtomicReference<String?>(null)
+    private val lastGuardianSnapshot = AtomicReference<CompressedScreen?>(null)
 
     private val _status = MutableStateFlow(ScreenGuardianStatus())
     val status: StateFlow<ScreenGuardianStatus> = _status.asStateFlow()
@@ -66,17 +90,7 @@ class ScreenGuardianMonitor(
     private val _telemetryEvents = MutableSharedFlow<MissionControlEvent>(extraBufferCapacity = 32)
     val telemetryEvents: SharedFlow<MissionControlEvent> = _telemetryEvents.asSharedFlow()
 
-    private val standaloneHud: FloatingHudManager by lazy {
-        FloatingHudManager(
-            context = appContext,
-            onPauseResume = {},
-            onStop = { dismissActiveAlertOnce() },
-            onConfirm = {},
-            onDeny = {},
-            onGuardianSafeReturn = { triggerSafeReturn() },
-            onGuardianDismissOnce = { dismissActiveAlertOnce() },
-        )
-    }
+    fun latestGuardianSnapshot(): CompressedScreen? = lastGuardianSnapshot.get()
 
     fun setEnabled(enabled: Boolean) {
         enabledFlag.set(enabled)
@@ -87,6 +101,7 @@ class ScreenGuardianMonitor(
             }
         } else {
             AgentAccessibilityService.setGuardianEventListener(null)
+            lastGuardianSnapshot.set(null)
             clearActiveAlert()
         }
     }
@@ -156,7 +171,40 @@ class ScreenGuardianMonitor(
 
     private fun clearActiveAlert() {
         _status.update { it.copy(activeAlert = null) }
-        standaloneHud.renderGuardianAlert(null)
+        onRenderGuardianAlert(null)
+    }
+
+    internal fun recordObservedPackage(rawPackageName: String?) {
+        val eventPkg = rawPackageName?.trim()?.lowercase()
+        if (!eventPkg.isNullOrEmpty() && eventPkg != lastObservedPackage.get()) {
+            val prev = lastObservedPackage.getAndSet(eventPkg)
+            if (!prev.isNullOrEmpty() && !prev.contains("packageinstaller") && prev != normalizedHostPackage) {
+                previousNonInstallerPackage.set(prev)
+            }
+        }
+    }
+
+    internal fun inspectCurrentScreen(nowMs: Long = System.currentTimeMillis()) {
+        if (!enabledFlag.get()) return
+        val screen = runCatching { screenObserver.captureScreenReadOnly() }.getOrNull() ?: return
+        lastGuardianSnapshot.set(screen)
+        val alert = runCatching {
+            engine.inspectScreen(
+                screen = screen,
+                previousPackageName = previousNonInstallerPackage.get(),
+                nowMs = nowMs,
+            )
+        }.getOrNull()
+        if (alert != null) {
+            val existing = _status.value.activeAlert
+            if (existing?.screenHash != alert.screenHash || existing.threatType != alert.threatType) {
+                presentAlert(alert)
+            }
+        } else if (_status.value.activeAlert != null &&
+            _status.value.activeAlert?.screenHash != screen.screenHash
+        ) {
+            clearActiveAlert()
+        }
     }
 
     private fun onAccessibilityEvent(event: AccessibilityEvent) {
@@ -168,38 +216,23 @@ class ScreenGuardianMonitor(
             return
         }
 
-        val eventPkg = event.packageName?.toString()?.trim()?.lowercase()
-        if (!eventPkg.isNullOrEmpty() && eventPkg != lastObservedPackage.get()) {
-            val prev = lastObservedPackage.getAndSet(eventPkg)
-            if (!prev.isNullOrEmpty() && !prev.contains("packageinstaller") && prev != appContext.packageName.lowercase()) {
-                previousNonInstallerPackage.set(prev)
-            }
+        recordObservedPackage(event.packageName?.toString())
+
+        // Jika misi agen aktif dan event hanya content-changed berfrekuensi tinggi,
+        // tetap gunakan throttle + captureScreenReadOnly() agar tidak membebani atau menimpa snapshot misi.
+        val effectiveThrottleMs = if (isAgentMissionActive()) {
+            ACTIVE_MISSION_INSPECT_THROTTLE_MS
+        } else {
+            INSPECT_THROTTLE_MS
         }
 
         val now = System.currentTimeMillis()
         val prevInspect = lastInspectionMs.get()
-        if (now - prevInspect < INSPECT_THROTTLE_MS) return
+        if (now - prevInspect < effectiveThrottleMs) return
         if (!lastInspectionMs.compareAndSet(prevInspect, now)) return
 
         scope.launch {
-            val screen = runCatching { screenObserver.captureScreen() }.getOrNull() ?: return@launch
-            val alert = runCatching {
-                engine.inspectScreen(
-                    screen = screen,
-                    previousPackageName = previousNonInstallerPackage.get(),
-                    nowMs = now,
-                )
-            }.getOrNull()
-            if (alert != null) {
-                val existing = _status.value.activeAlert
-                if (existing?.screenHash != alert.screenHash || existing.threatType != alert.threatType) {
-                    presentAlert(alert)
-                }
-            } else if (_status.value.activeAlert != null &&
-                _status.value.activeAlert?.screenHash != screen.screenHash
-            ) {
-                clearActiveAlert()
-            }
+            inspectCurrentScreen(nowMs = now)
         }
     }
 
@@ -210,7 +243,7 @@ class ScreenGuardianMonitor(
                 alertsDetectedCount = it.alertsDetectedCount + 1,
             )
         }
-        standaloneHud.renderGuardianAlert(alert)
+        onRenderGuardianAlert(alert)
         emitGuardianTelemetry(alert, resolvedAction = null)
     }
 
@@ -245,5 +278,6 @@ class ScreenGuardianMonitor(
 
     companion object {
         private const val INSPECT_THROTTLE_MS = 450L
+        private const val ACTIVE_MISSION_INSPECT_THROTTLE_MS = 900L
     }
 }

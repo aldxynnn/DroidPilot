@@ -32,6 +32,9 @@ data class AgentAction(
     val requiresConfirmation: Boolean = false,
     val tapX: Int? = null,
     val tapY: Int? = null,
+    val targetMarkId: Int? = null,
+    val targetMarkLabel: String? = null,
+    val isSyntheticMark: Boolean = false,
 )
 
 /**

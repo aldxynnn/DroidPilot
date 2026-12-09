@@ -10,10 +10,13 @@ import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import com.aldxynnnn.droidpilot.core.accessibility.executor.SmartClickResolver
 import com.aldxynnnn.droidpilot.core.model.AgentAction
 import com.aldxynnnn.droidpilot.core.model.AgentActionType
+import com.aldxynnnn.droidpilot.core.model.DefaultSafetyConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -28,13 +31,14 @@ import kotlin.coroutines.resume
 class ActionExecutor(
     private val service: AccessibilityService,
     private val targetLookup: (Int) -> NodeTarget?,
+    private val isPackageBlocked: (String) -> Boolean = { pkg -> isDefaultBlockedPackage(pkg) },
 ) : UiActionExecutor {
 
-    override suspend fun execute(action: AgentAction): Result<Unit> = runCatching {
+    override suspend fun execute(action: AgentAction): Result<Unit> = runCatchingCancellable {
         when (action.action) {
             AgentActionType.OPEN_APP -> executeOpenApp(action.text)
             AgentActionType.CLICK -> executeClick(action)
-            AgentActionType.TYPE -> executeType(action.targetNodeId, action.text, action.tapX, action.tapY)
+            AgentActionType.TYPE -> executeType(action)
             AgentActionType.SCROLL_DOWN -> executeScroll(action.targetNodeId, forward = true)
             AgentActionType.SCROLL_UP -> executeScroll(action.targetNodeId, forward = false)
             AgentActionType.BACK -> {
@@ -64,30 +68,91 @@ class ActionExecutor(
         require(query.isNotEmpty()) { "OPEN_APP membutuhkan nama aplikasi atau package name pada field text." }
 
         val pm = service.packageManager
-        val directIntent = pm.getLaunchIntentForPackage(query)
-        val resolvedIntent = directIntent ?: findLauncherIntent(pm, query)
+        var cachedDirectIntent: Intent? = null
 
-        if (resolvedIntent != null) {
-            resolvedIntent.addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED,
-            )
-            service.startActivity(resolvedIntent)
-            return
-        }
+        val resolution = AppLaunchMatcher.resolveLaunchTarget(
+            rawQuery = query,
+            directPackageResolver = { candidate ->
+                val intent = pm.getLaunchIntentForPackage(candidate)
+                cachedDirectIntent = intent
+                intent?.component?.packageName ?: intent?.`package` ?: intent?.let { candidate }
+            },
+            launchableAppsProvider = { queryLaunchableApps(pm) },
+            isPackageBlocked = isPackageBlocked,
+            settingsPackageResolver = {
+                Intent(Settings.ACTION_SETTINGS).resolveActivity(pm)?.packageName
+                    ?: DEFAULT_SETTINGS_PACKAGE
+            },
+        )
 
-        if (AppLaunchMatcher.isSettingsAlias(query)) {
-            val settingsIntent = Intent(Settings.ACTION_SETTINGS).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        when (resolution) {
+            is OpenAppResolution.Blocked -> {
+                throw BlockedPackageLaunchException(
+                    packageName = resolution.packageName,
+                    message = resolution.reason,
+                )
             }
-            service.startActivity(settingsIntent)
-            return
-        }
 
-        error("Aplikasi '$query' tidak ditemukan.")
+            is OpenAppResolution.LaunchPackage -> {
+                val launchIntent = cachedDirectIntent
+                    ?.takeIf {
+                        (it.component?.packageName ?: it.`package`)
+                            .equals(resolution.packageName, ignoreCase = true)
+                    }
+                    ?: pm.getLaunchIntentForPackage(resolution.packageName)
+                    ?: resolution.activityName?.let { activityName ->
+                        Intent(Intent.ACTION_MAIN).apply {
+                            addCategory(Intent.CATEGORY_LAUNCHER)
+                            component = ComponentName(resolution.packageName, activityName)
+                        }
+                    }
+                    ?: error("Gagal membangun Intent peluncuran untuk '${resolution.packageName}'.")
+
+                validateIntentTargetNotBlocked(launchIntent, resolution.packageName, query)
+                launchIntent.addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED,
+                )
+                service.startActivity(launchIntent)
+            }
+
+            is OpenAppResolution.LaunchSettings -> {
+                val settingsIntent = Intent(Settings.ACTION_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val resolvedPkg = settingsIntent.resolveActivity(pm)?.packageName ?: resolution.packageName
+                validateIntentTargetNotBlocked(settingsIntent, resolvedPkg, query)
+                service.startActivity(settingsIntent)
+            }
+
+            OpenAppResolution.NotFound -> {
+                error("Aplikasi '$query' tidak ditemukan.")
+            }
+        }
+    }
+
+    private fun validateIntentTargetNotBlocked(
+        intent: Intent,
+        fallbackPackageName: String,
+        originalQuery: String,
+    ) {
+        val candidatePackages = listOfNotNull(
+            intent.component?.packageName,
+            intent.`package`,
+            fallbackPackageName,
+        ).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+
+        for (pkg in candidatePackages) {
+            if (isPackageBlocked(pkg)) {
+                throw BlockedPackageLaunchException(
+                    packageName = pkg,
+                    message = "Aplikasi '$originalQuery' ($pkg) berada di App Blocklist SafetyGuard dan dilarang diluncurkan.",
+                )
+            }
+        }
     }
 
     @Suppress("DEPRECATION")
-    private fun findLauncherIntent(pm: PackageManager, query: String): Intent? {
+    private fun queryLaunchableApps(pm: PackageManager): List<LaunchableApp> {
         val launcherQuery = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
         }
@@ -100,7 +165,7 @@ class ActionExecutor(
             pm.queryIntentActivities(launcherQuery, 0)
         }
 
-        val launchableApps = activities.mapNotNull { resolveInfo ->
+        return activities.mapNotNull { resolveInfo ->
             val activityInfo = resolveInfo.activityInfo ?: return@mapNotNull null
             val activityLabel = resolveInfo.loadLabel(pm)?.toString().orEmpty()
             val appLabel = activityInfo.applicationInfo?.let { appInfo ->
@@ -113,62 +178,57 @@ class ActionExecutor(
                 appLabel = appLabel,
             )
         }
-
-        val matched = AppLaunchMatcher.findBestMatch(launchableApps, query) ?: return null
-        return pm.getLaunchIntentForPackage(matched.packageName)
-            ?: Intent(Intent.ACTION_MAIN).apply {
-                addCategory(Intent.CATEGORY_LAUNCHER)
-                component = ComponentName(matched.packageName, matched.activityName)
-            }
     }
 
     private suspend fun executeClick(action: AgentAction) {
         val nodeId = action.targetNodeId
-        val target = nodeId?.let { targetLookup(it) }
+        val target = if (action.isSyntheticMark) null else nodeId?.let { targetLookup(it) }
 
-        if (target != null) {
-            val clickedByNode = withContext(Dispatchers.Main) {
-                performActionOnTarget(target) { node ->
-                    SmartClickResolver.performClickOnClickableOrAncestor(node)
+        when (resolveClickDispatchStrategy(action, hasResolvedNode = target != null)) {
+            ClickDispatchStrategy.VISION_COORDINATES -> {
+                val tapX = action.tapX!!
+                val tapY = action.tapY!!
+                val gestured = dispatchTapGesture(tapX.toFloat(), tapY.toFloat())
+                check(gestured) { "Gagal mengeksekusi CLICK koordinat Vision ($tapX, $tapY)." }
+                return
+            }
+
+            ClickDispatchStrategy.ACCESSIBILITY_NODE -> {
+                val resolvedTarget = target!!
+                val clickedByNode = withContext(Dispatchers.Main) {
+                    performActionOnTarget(resolvedTarget) { node ->
+                        SmartClickResolver.performClickOnClickableOrAncestor(node)
+                    }
+                }
+                if (clickedByNode) return
+
+                val fallbackPoint = SmartClickResolver.resolveGestureFallbackPoint(resolvedTarget)
+                    ?: error("Bounds target node id $nodeId tidak valid untuk tap gesture: ${resolvedTarget.bounds}")
+                val gestured = dispatchTapGesture(fallbackPoint.first, fallbackPoint.second)
+                check(gestured) { "Gagal mengeksekusi CLICK pada node id $nodeId (gesture fallback gagal)." }
+                return
+            }
+
+            ClickDispatchStrategy.MISSING_TARGET -> {
+                if (nodeId == null) {
+                    error("CLICK membutuhkan targetNodeId atau koordinat Vision.")
+                } else {
+                    error("Target node id $nodeId tidak ditemukan pada snapshot layar saat ini.")
                 }
             }
-            if (clickedByNode) return
-
-            val fallbackPoint = SmartClickResolver.resolveGestureFallbackPoint(target)
-                ?: error("Bounds target node id $nodeId tidak valid untuk tap gesture: ${target.bounds}")
-            val gestured = dispatchTapGesture(fallbackPoint.first, fallbackPoint.second)
-            check(gestured) { "Gagal mengeksekusi CLICK pada node id $nodeId (gesture fallback gagal)." }
-            return
-        }
-
-        // Vision Set-of-Mark coordinate fallback (untuk WebView/Canvas tanpa node Accessibility)
-        val tapX = action.tapX
-        val tapY = action.tapY
-        if (tapX != null && tapY != null && tapX >= 0 && tapY >= 0) {
-            val gestured = dispatchTapGesture(tapX.toFloat(), tapY.toFloat())
-            check(gestured) { "Gagal mengeksekusi CLICK koordinat Vision ($tapX, $tapY)." }
-            return
-        }
-
-        if (nodeId == null) {
-            error("CLICK membutuhkan targetNodeId atau koordinat Vision.")
-        } else {
-            error("Target node id $nodeId tidak ditemukan pada snapshot layar saat ini.")
         }
     }
 
-    private suspend fun executeType(
-        targetNodeId: Int?,
-        text: String?,
-        tapX: Int? = null,
-        tapY: Int? = null,
-    ) {
-        val inputText = text ?: error("TYPE membutuhkan field text.")
-        val target = targetNodeId?.let { targetLookup(it) }
+    private suspend fun executeType(action: AgentAction) {
+        val targetNodeId = action.targetNodeId
+        val inputText = action.text ?: error("TYPE membutuhkan field text.")
+        val tapX = action.tapX
+        val tapY = action.tapY
+        val target = if (action.isSyntheticMark) null else targetNodeId?.let { targetLookup(it) }
 
-        if (target == null && tapX != null && tapY != null && tapX >= 0 && tapY >= 0) {
+        if ((shouldPrioritizeVisionTap(action) || target == null) && hasValidTapCoordinates(tapX, tapY)) {
             // Fokuskan elemen WebView/Canvas melalui tap koordinat Vision, lalu cari node terfokus.
-            val tapped = dispatchTapGesture(tapX.toFloat(), tapY.toFloat())
+            val tapped = dispatchTapGesture(tapX!!.toFloat(), tapY!!.toFloat())
             if (tapped) {
                 delay(220L)
                 val typedFocused = withContext(Dispatchers.Main) {
@@ -191,9 +251,12 @@ class ActionExecutor(
                 }
                 if (typedFocused) return
             }
+            if (action.isSyntheticMark || targetNodeId == null) {
+                error("Gagal mengetik teks pada koordinat Vision ($tapX, $tapY).")
+            }
         }
 
-        val nodeId = targetNodeId ?: error("TYPE membutuhkan targetNodeId.")
+        val nodeId = targetNodeId ?: error("TYPE membutuhkan targetNodeId atau koordinat Vision.")
         val resolvedTarget = target
             ?: error("Target node id $nodeId tidak ditemukan pada snapshot layar saat ini.")
 
@@ -241,10 +304,14 @@ class ActionExecutor(
         }
 
         val (width, height) = readScreenDimensions()
-        val centerX = width * 0.5f
-        val startY = if (forward) height * 0.75f else height * 0.25f
-        val endY = if (forward) height * 0.25f else height * 0.75f
-        val gestured = dispatchSwipeGesture(centerX, startY, centerX, endY, SWIPE_DURATION_MS)
+        val swipe = computeSwipeCoordinates(width, height, forward)
+        val gestured = dispatchSwipeGesture(
+            startX = swipe.startX,
+            startY = swipe.startY,
+            endX = swipe.endX,
+            endY = swipe.endY,
+            durationMs = SWIPE_DURATION_MS,
+        )
         check(gestured) {
             "Gagal menjalankan ${if (forward) "SCROLL_DOWN" else "SCROLL_UP"}."
         }
@@ -435,17 +502,108 @@ class ActionExecutor(
     }
 
     private fun readScreenDimensions(): Pair<Int, Int> {
-        val metrics = service.resources.displayMetrics
-        val width = metrics.widthPixels.coerceAtLeast(1080)
-        val height = metrics.heightPixels.coerceAtLeast(1920)
-        return width to height
+        var width = 0
+        var height = 0
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val wm = service.getSystemService(WindowManager::class.java)
+            val bounds = wm?.currentWindowMetrics?.bounds
+            if (bounds != null && bounds.width() > 0 && bounds.height() > 0) {
+                width = bounds.width()
+                height = bounds.height()
+            }
+        }
+        if (width <= 0 || height <= 0) {
+            val metrics = service.resources.displayMetrics
+            width = metrics.widthPixels
+            height = metrics.heightPixels
+        }
+        return normalizeScreenDimensions(width, height)
     }
 
-    private companion object {
-        const val WAIT_DURATION_MS = 1_500L
-        const val TAP_DURATION_MS = 60L
-        const val SWIPE_DURATION_MS = 350L
-        const val GESTURE_TIMEOUT_MS = 3_000L
-        const val MAX_ANCESTOR_WALK = 6
+    internal enum class ClickDispatchStrategy {
+        VISION_COORDINATES,
+        ACCESSIBILITY_NODE,
+        MISSING_TARGET,
+    }
+
+    internal data class SwipeCoordinates(
+        val startX: Float,
+        val startY: Float,
+        val endX: Float,
+        val endY: Float,
+    )
+
+    companion object {
+        private const val WAIT_DURATION_MS = 1_500L
+        private const val TAP_DURATION_MS = 60L
+        private const val SWIPE_DURATION_MS = 350L
+        private const val GESTURE_TIMEOUT_MS = 3_000L
+        private const val MAX_ANCESTOR_WALK = 6
+        private const val DEFAULT_SETTINGS_PACKAGE = "com.android.settings"
+        private const val FALLBACK_SCREEN_WIDTH = 720
+        private const val FALLBACK_SCREEN_HEIGHT = 1280
+
+        internal fun isDefaultBlockedPackage(packageName: String): Boolean {
+            val normalized = packageName.trim().lowercase()
+            return normalized.isNotEmpty() && normalized in DefaultSafetyConfig.DEFAULT_BLOCKED_PACKAGES
+        }
+
+        internal inline fun <T> runCatchingCancellable(block: () -> T): Result<T> {
+            return try {
+                Result.success(block())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (throwable: Throwable) {
+                Result.failure(throwable)
+            }
+        }
+
+        internal fun hasValidTapCoordinates(tapX: Int?, tapY: Int?): Boolean {
+            return tapX != null && tapY != null && tapX >= 0 && tapY >= 0
+        }
+
+        internal fun shouldPrioritizeVisionTap(action: AgentAction): Boolean {
+            return (action.isSyntheticMark || action.targetNodeId == null) &&
+                hasValidTapCoordinates(action.tapX, action.tapY)
+        }
+
+        internal fun resolveClickDispatchStrategy(
+            action: AgentAction,
+            hasResolvedNode: Boolean,
+        ): ClickDispatchStrategy {
+            if (shouldPrioritizeVisionTap(action)) {
+                return ClickDispatchStrategy.VISION_COORDINATES
+            }
+            if (hasResolvedNode) {
+                return ClickDispatchStrategy.ACCESSIBILITY_NODE
+            }
+            if (hasValidTapCoordinates(action.tapX, action.tapY)) {
+                return ClickDispatchStrategy.VISION_COORDINATES
+            }
+            return ClickDispatchStrategy.MISSING_TARGET
+        }
+
+        internal fun normalizeScreenDimensions(rawWidth: Int, rawHeight: Int): Pair<Int, Int> {
+            val width = if (rawWidth > 0) rawWidth else FALLBACK_SCREEN_WIDTH
+            val height = if (rawHeight > 0) rawHeight else FALLBACK_SCREEN_HEIGHT
+            return width to height
+        }
+
+        internal fun computeSwipeCoordinates(
+            screenWidth: Int,
+            screenHeight: Int,
+            forward: Boolean,
+        ): SwipeCoordinates {
+            val (width, height) = normalizeScreenDimensions(screenWidth, screenHeight)
+            val centerX = width * 0.5f
+            val startY = if (forward) height * 0.75f else height * 0.25f
+            val endY = if (forward) height * 0.25f else height * 0.75f
+            return SwipeCoordinates(
+                startX = centerX,
+                startY = startY,
+                endX = centerX,
+                endY = endY,
+            )
+        }
     }
 }

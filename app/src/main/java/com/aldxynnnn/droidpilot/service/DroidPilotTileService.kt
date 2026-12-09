@@ -1,5 +1,6 @@
 package com.aldxynnnn.droidpilot.service
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
@@ -27,6 +28,7 @@ class DroidPilotTileService : TileService() {
             ?: AgentState.IDLE
 
         val isAgentActive = status == AgentState.RUNNING ||
+            status == AgentState.GUIDING ||
             status == AgentState.PAUSED ||
             status == AgentState.WAITING_CONFIRMATION
 
@@ -52,10 +54,15 @@ class DroidPilotTileService : TileService() {
                 )
                 startActivityAndCollapse(pendingIntent)
             } else {
-                @Suppress("DEPRECATION")
-                startActivityAndCollapse(launchIntent)
+                startActivityAndCollapseLegacy(launchIntent)
             }
         }
+    }
+
+    @SuppressLint("StartActivityAndCollapseDeprecated")
+    @Suppress("DEPRECATION")
+    private fun startActivityAndCollapseLegacy(launchIntent: Intent) {
+        startActivityAndCollapse(launchIntent)
     }
 
     private companion object {

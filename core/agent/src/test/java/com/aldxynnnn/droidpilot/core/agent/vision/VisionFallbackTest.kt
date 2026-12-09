@@ -36,7 +36,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -48,6 +50,7 @@ import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -440,5 +443,150 @@ class VisionFallbackTest {
         assertTrue(observedPhases.contains(AgentPhase.VISION_FALLBACK))
         assertEquals(770, executedActions.first().tapX)
         assertEquals(370, executedActions.first().tapY)
+        assertNull("Synthetic Vision mark must clear targetNodeId to prevent Accessibility ID collision", executedActions.first().targetNodeId)
+        assertTrue(executedActions.first().isSyntheticMark)
+    }
+
+    @Test
+    fun `resolveActionFromMarks clears targetNodeId for synthetic grid marks colliding with real Accessibility node ID 1`() {
+        val screenWithNode1 = CompressedScreen(
+            packageName = "com.example.webview",
+            timestamp = 1_733_000_020_000L,
+            screenHash = "collide-1",
+            nodes = listOf(
+                UiNode(id = 1, role = "WebView", text = "Root", clickable = false, bounds = listOf(0, 0, 1080, 2400)),
+            ),
+        )
+        val resolved = policy.resolveActionFromMarks(
+            action = AgentAction(thought = "Tap marker [1]", action = AgentActionType.CLICK, targetNodeId = 1),
+            screen = screenWithNode1,
+            visionPayload = sampleVisionPayload,
+        )
+
+        assertNull("Synthetic grid mark must NOT keep targetNodeId=1 which collides with WebView node #1", resolved.targetNodeId)
+        assertTrue(resolved.isSyntheticMark)
+        assertEquals(1, resolved.targetMarkId)
+        assertEquals("Promo Banner", resolved.targetMarkLabel)
+        assertEquals(260, resolved.tapX)
+        assertEquals(370, resolved.tapY)
+    }
+
+    @Test
+    fun `AgentOrchestrator enforces SafetyGuard Keyword Gate on synthetic Vision mark with sensitive label`() = runBlocking {
+        val executedActions = mutableListOf<AgentAction>()
+        val sensitiveVisionPayload = VisionCapturePayload(
+            imageBase64 = sampleVisionPayload.imageBase64,
+            mimeType = VisionCapturePayload.MIME_JPEG,
+            width = 1080,
+            height = 2400,
+            marks = listOf(
+                SetOfMarkItem(
+                    markId = 1,
+                    bounds = listOf(520, 1800, 1020, 1960),
+                    label = "Bayar Sekarang",
+                    sourceNodeId = null,
+                    isSyntheticGrid = true,
+                ),
+            ),
+            reason = "Sparse WebView checkout",
+        )
+        val afterPaymentScreen = CompressedScreen(
+            packageName = "com.example.webview",
+            timestamp = 1_733_000_021_000L,
+            screenHash = "after-payment",
+            nodes = listOf(
+                UiNode(id = 1, role = "TextView", text = "Pesanan Diproses", bounds = listOf(40, 200, 900, 320)),
+                UiNode(id = 2, role = "Button", text = "Tutup", clickable = true, bounds = listOf(40, 400, 300, 500)),
+                UiNode(id = 3, role = "Button", text = "Detail", clickable = true, bounds = listOf(340, 400, 620, 500)),
+            ),
+        )
+        var paid = false
+        val observer = object : ScreenObserver {
+            override fun captureScreen(): CompressedScreen = if (paid) afterPaymentScreen else opaqueWebViewScreen
+        }
+        val executor = object : UiActionExecutor {
+            override suspend fun execute(action: AgentAction): Result<Unit> {
+                executedActions += action
+                paid = true
+                return Result.success(Unit)
+            }
+        }
+        val planner = object : AgentPlanner {
+            override suspend fun planNextAction(
+                config: LlmProviderConfig,
+                goal: String,
+                screen: CompressedScreen,
+                history: List<StepHistoryItem>,
+                currentStep: Int,
+                maxSteps: Int,
+            ): LlmPlanResponse = LlmPlanResponse(
+                AgentAction("Selesai", AgentActionType.DONE, text = "Checkout selesai"),
+            )
+
+            override suspend fun planNextActionWithVision(
+                config: LlmProviderConfig,
+                goal: String,
+                screen: CompressedScreen,
+                visionPayload: VisionCapturePayload,
+                history: List<StepHistoryItem>,
+                currentStep: Int,
+                maxSteps: Int,
+                failureContext: String?,
+            ): LlmPlanResponse = LlmPlanResponse(
+                AgentAction(
+                    thought = "Tap marker [1] on WebView",
+                    action = AgentActionType.CLICK,
+                    targetNodeId = 1,
+                    requiresConfirmation = false,
+                ),
+            )
+        }
+        val capturer = object : VisionScreenCapturer {
+            override suspend fun captureAnnotatedScreen(
+                screen: CompressedScreen,
+                reason: String,
+            ): VisionCapturePayload = sensitiveVisionPayload
+        }
+        val persistence = object : AgentPersistence {
+            override suspend fun insertTaskRun(taskRun: TaskRunEntity): Long = 1L
+            override suspend fun updateTaskRun(taskRun: TaskRunEntity) = Unit
+            override suspend fun insertActionStep(step: ActionStepEntity): Long = 1L
+        }
+        val settingsProvider = object : AgentSettingsProvider {
+            override suspend fun ensureInitialized() = Unit
+            override suspend fun getSettings(): AppSettings = AppSettings(stepDelayMs = 0L, maxSteps = 5)
+            override suspend fun updateRemainingDailyQuota(remaining: Int?) = Unit
+        }
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val orchestrator = AgentOrchestrator(
+                screenObserver = observer,
+                actionExecutor = executor,
+                planner = planner,
+                safetyEvaluator = SafetyGuard(),
+                settingsProvider = settingsProvider,
+                persistence = persistence,
+                scope = scope,
+                observeRetryDelayMs = 0L,
+                loadingToleranceDelayMs = 0L,
+                visionCapturer = capturer,
+            )
+
+            val job = orchestrator.startTask("Selesaikan pembayaran WebView")
+            val waiting = withTimeout(5_000L) {
+                orchestrator.uiState.first { it.status == AgentState.WAITING_CONFIRMATION }
+            }
+            assertEquals("bayar", waiting.pendingConfirmation?.matchedKeyword)
+            assertTrue(executedActions.isEmpty())
+
+            orchestrator.denyPendingAction()
+            job.join()
+
+            assertEquals(AgentState.CANCELLED, orchestrator.uiState.value.status)
+            assertTrue("Denied sensitive Vision click must NOT execute", executedActions.isEmpty())
+        } finally {
+            scope.cancel()
+        }
     }
 }

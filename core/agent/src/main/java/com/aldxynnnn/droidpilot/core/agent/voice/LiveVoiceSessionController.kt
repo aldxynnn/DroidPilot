@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Port abstrak input suara untuk [LiveVoiceSessionController] agar mudah dihubungkan ke
@@ -77,8 +78,15 @@ class LiveVoiceSessionController(
     private val _state = MutableStateFlow(LiveVoiceSessionState())
     val state: StateFlow<LiveVoiceSessionState> = _state.asStateFlow()
 
+    private val listenSessionCounter = AtomicLong(0L)
+
     fun setLiveModeEnabled(enabled: Boolean) {
-        _state.update { it.copy(isLiveModeEnabled = enabled) }
+        _state.update {
+            it.copy(
+                isLiveModeEnabled = enabled,
+                lastError = if (enabled) it.lastError else null,
+            )
+        }
         if (!enabled && _state.value.isListeningForCorrection) {
             cancelBargeInCapture()
         }
@@ -94,6 +102,17 @@ class LiveVoiceSessionController(
      * Mengembalikan `true` jika mikrofon aktif menangkap koreksi.
      */
     fun beginBargeInCapture(languageTag: String = _state.value.languageTag): Boolean {
+        if (!_state.value.isLiveModeEnabled) {
+            _state.update {
+                it.copy(
+                    isListeningForCorrection = false,
+                    partialTranscript = "",
+                    lastError = "Live Voice Barge-In dinonaktifkan di Settings.",
+                )
+            }
+            return false
+        }
+
         if (!agentPort.isAgentActive()) {
             _state.update {
                 it.copy(
@@ -118,6 +137,7 @@ class LiveVoiceSessionController(
             return false
         }
 
+        val sessionId = listenSessionCounter.incrementAndGet()
         val activeLang = languageTag.trim().ifEmpty { LiveVoiceSessionState.DEFAULT_LANGUAGE_TAG }
         _state.update {
             it.copy(
@@ -131,6 +151,7 @@ class LiveVoiceSessionController(
         voiceInput.startListening(
             languageTag = activeLang,
             onPartial = { partial ->
+                if (listenSessionCounter.get() != sessionId) return@startListening
                 _state.update { current ->
                     if (current.isListeningForCorrection) {
                         current.copy(partialTranscript = partial)
@@ -140,9 +161,13 @@ class LiveVoiceSessionController(
                 }
             },
             onFinal = { finalTranscript ->
+                if (listenSessionCounter.get() != sessionId) return@startListening
+                listenSessionCounter.incrementAndGet()
                 submitSpokenCorrection(finalTranscript)
             },
             onError = { errorMsg ->
+                if (listenSessionCounter.get() != sessionId) return@startListening
+                listenSessionCounter.incrementAndGet()
                 agentPort.cancelVoiceBargeInListen()
                 _state.update {
                     it.copy(
@@ -157,6 +182,27 @@ class LiveVoiceSessionController(
     }
 
     /**
+     * Menyelesaikan sesi tangkap suara saat pengguna menekan tombol **Kirim** di Dynamic Pill HUD:
+     * - Jika transkrip parsial sudah tersedia, langsung hentikan mikrofon dan kirim koreksi secara instan.
+     * - Jika transkrip parsial belum masuk, panggil [LiveVoiceInputPort.stopListening] agar recognizer
+     *   segera memfinalisasi audio menjadi `onFinal` (atau `onError` bila hening).
+     */
+    fun finishBargeInCapture(speakConfirmation: Boolean = true): Boolean {
+        val current = _state.value
+        if (!current.isListeningForCorrection) return false
+
+        val partial = current.partialTranscript.trim()
+        if (partial.isNotEmpty()) {
+            listenSessionCounter.incrementAndGet()
+            voiceInput.cancelListening()
+            return submitSpokenCorrection(partial, speakConfirmation = speakConfirmation) != null
+        }
+
+        voiceInput.stopListening()
+        return true
+    }
+
+    /**
      * Menyuntikkan instruksi koreksi suara langsung ke agen yang sedang berjalan
      * dan membacakan konfirmasi singkat via TTS.
      */
@@ -164,6 +210,18 @@ class LiveVoiceSessionController(
         rawTranscript: String,
         speakConfirmation: Boolean = true,
     ): LiveCorrectionContext? {
+        if (!_state.value.isLiveModeEnabled) {
+            agentPort.cancelVoiceBargeInListen()
+            _state.update {
+                it.copy(
+                    isListeningForCorrection = false,
+                    partialTranscript = "",
+                    lastError = "Live Voice Barge-In dinonaktifkan di Settings.",
+                )
+            }
+            return null
+        }
+
         val clean = rawTranscript.trim()
         if (clean.isEmpty()) {
             agentPort.cancelVoiceBargeInListen()
@@ -209,12 +267,25 @@ class LiveVoiceSessionController(
     }
 
     fun cancelBargeInCapture() {
+        listenSessionCounter.incrementAndGet()
         voiceInput.cancelListening()
         agentPort.cancelVoiceBargeInListen()
         _state.update {
             it.copy(
                 isListeningForCorrection = false,
                 partialTranscript = "",
+            )
+        }
+    }
+
+    fun reportError(message: String) {
+        val clean = message.trim()
+        if (clean.isEmpty()) return
+        _state.update {
+            it.copy(
+                isListeningForCorrection = false,
+                partialTranscript = "",
+                lastError = clean,
             )
         }
     }

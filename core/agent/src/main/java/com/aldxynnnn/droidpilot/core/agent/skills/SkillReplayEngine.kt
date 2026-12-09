@@ -1,5 +1,6 @@
 package com.aldxynnnn.droidpilot.core.agent.skills
 
+import com.aldxynnnn.droidpilot.core.accessibility.BlockedPackageLaunchException
 import com.aldxynnnn.droidpilot.core.accessibility.ScreenObserver
 import com.aldxynnnn.droidpilot.core.accessibility.UiActionExecutor
 import com.aldxynnnn.droidpilot.core.accessibility.skills.SemanticMatcher
@@ -35,6 +36,7 @@ import com.aldxynnnn.droidpilot.core.model.MissionControlEventType
 import com.aldxynnnn.droidpilot.core.model.MissionControlMetrics
 import com.aldxynnnn.droidpilot.core.model.SafetyVerdict
 import com.aldxynnnn.droidpilot.core.model.SemanticSelector
+import com.aldxynnnn.droidpilot.core.model.SetOfMarkItem
 import com.aldxynnnn.droidpilot.core.model.SkillParameterUtils
 import com.aldxynnnn.droidpilot.core.model.SkillReplayResult
 import com.aldxynnnn.droidpilot.core.model.StepTelemetrySource
@@ -431,11 +433,23 @@ class SkillReplayEngine(
                                 screen = screen,
                                 action = startAction,
                                 targetLabel = skill.targetPackage,
-                                safetyStatus = "FAST_LOCAL_NORMALIZER",
+                                safetyStatus = if (startExec.exceptionOrNull() is BlockedPackageLaunchException) {
+                                    "BLOCKED_BY_SAFETY"
+                                } else {
+                                    "FAST_LOCAL_NORMALIZER"
+                                },
                                 succeeded = startExec.isSuccess,
                                 errorMessage = startExec.exceptionOrNull()?.message,
                                 stepStartMs = stepStartMs,
                             )
+                            val blockedStart = startExec.exceptionOrNull() as? BlockedPackageLaunchException
+                            if (blockedStart != null) {
+                                return abortWithFailure(
+                                    reason = blockedStart.message,
+                                    finalStatus = AgentState.BLOCKED_BY_SAFETY,
+                                    taskStatus = TaskStatus.BLOCKED_BY_SAFETY,
+                                )
+                            }
                             if (liveSettings.stepDelayMs > 0L) delay(liveSettings.stepDelayMs)
                             screen = observeScreenWithRetry() ?: screen
                         }
@@ -583,6 +597,7 @@ class SkillReplayEngine(
                                 consecutiveTextFailures = consecutiveTextSelfHealFailures,
                             )
                             val shouldUseVision = visionDecision.shouldTrigger && visionCapturer != null
+                            var attemptVisionMarks: List<SetOfMarkItem> = emptyList()
 
                             val (planResponse, resolvedHealedAction, isVisionAttempt) = if (shouldUseVision) {
                                 onUiStateUpdate {
@@ -597,6 +612,7 @@ class SkillReplayEngine(
                                     reason = visionDecision.reason,
                                 )
                                 if (visionPayload != null) {
+                                    attemptVisionMarks = visionPayload.marks
                                     val resp = try {
                                         planner.planNextActionWithVision(
                                             config = liveSettings.llmConfig,
@@ -746,6 +762,7 @@ class SkillReplayEngine(
                                 screen = healScreen,
                                 blockedPackages = liveSettings.blockedPackages,
                                 awaitUserConfirmation = awaitUserConfirmation,
+                                visionMarks = attemptVisionMarks,
                             )
                             when (safetyCheck) {
                                 is ActionSafetyOutcome.Blocked -> {
@@ -766,8 +783,19 @@ class SkillReplayEngine(
                                 is ActionSafetyOutcome.Approved -> Unit
                             }
 
-                            val healedTargetLabel = resolveTargetLabel(healScreen, healedAction.targetNodeId)
-                                ?: healedAction.targetNodeId?.let { "Marker [$it]" }
+                            val healedTargetLabel = when {
+                                healedAction.isSyntheticMark -> {
+                                    val markId = healedAction.targetMarkId
+                                    val markLabel = healedAction.targetMarkLabel?.takeIf { it.isNotBlank() } ?: "Visual Target"
+                                    if (markId != null) "[$markId] $markLabel" else markLabel
+                                }
+                                else -> resolveTargetLabel(healScreen, healedAction.targetNodeId)
+                                    ?: healedAction.targetMarkId?.let { markId ->
+                                        val markLabel = healedAction.targetMarkLabel?.takeIf { it.isNotBlank() } ?: "Visual Target"
+                                        "[$markId] $markLabel"
+                                    }
+                                    ?: healedAction.targetNodeId?.let { "Marker [$it]" }
+                            }
                             onUiStateUpdate {
                                 it.copy(
                                     phase = if (isVisionAttempt) AgentPhase.VISION_FALLBACK else AgentPhase.RECOVERING,
@@ -782,15 +810,28 @@ class SkillReplayEngine(
                             }
 
                             val healExecResult = actionExecutor.execute(healedAction)
+                            val blockedHeal = healExecResult.exceptionOrNull() as? BlockedPackageLaunchException
                             logStep(
                                 screen = healScreen,
                                 action = healedAction,
                                 targetLabel = healedTargetLabel,
-                                safetyStatus = if (isVisionAttempt) "SKILL_VISION_FALLBACK" else "SKILL_SELF_HEALED",
+                                safetyStatus = when {
+                                    blockedHeal != null -> "BLOCKED_BY_SAFETY"
+                                    isVisionAttempt -> "SKILL_VISION_FALLBACK"
+                                    else -> "SKILL_SELF_HEALED"
+                                },
                                 succeeded = healExecResult.isSuccess,
                                 errorMessage = healExecResult.exceptionOrNull()?.message,
                                 stepStartMs = stepStartMs,
                             )
+
+                            if (blockedHeal != null) {
+                                return abortWithFailure(
+                                    reason = blockedHeal.message,
+                                    finalStatus = AgentState.BLOCKED_BY_SAFETY,
+                                    taskStatus = TaskStatus.BLOCKED_BY_SAFETY,
+                                )
+                            }
 
                             if (healExecResult.isFailure) {
                                 val err = healExecResult.exceptionOrNull()?.message ?: "eksekusi self-healing gagal"
@@ -805,8 +846,12 @@ class SkillReplayEngine(
                             }
 
                             // PERBARUI SELECTOR DI ROOM DB SECARA OTOMATIS AGAR RUN BERIKUTNYA KEMBALI 0 TOKEN
-                            val healedNode = healedAction.targetNodeId?.let { id ->
-                                healScreen.nodes.firstOrNull { it.id == id }
+                            val healedNode = if (healedAction.isSyntheticMark) {
+                                null
+                            } else {
+                                healedAction.targetNodeId?.let { id ->
+                                    healScreen.nodes.firstOrNull { it.id == id }
+                                }
                             }
                             if (healedNode != null) {
                                 val updatedSelector = SemanticMatcher.buildSelector(
@@ -1001,14 +1046,22 @@ class SkillReplayEngine(
                         )
                     }
                     val exec = actionExecutor.execute(directAction)
+                    val blockedDirect = exec.exceptionOrNull() as? BlockedPackageLaunchException
                     logStep(
                         screen,
                         directAction,
                         actionText,
-                        if (safety.safetyStatus == "ALLOWED") "SKILL_FAST_LOCAL" else safety.safetyStatus,
+                        when {
+                            blockedDirect != null -> "BLOCKED_BY_SAFETY"
+                            safety.safetyStatus == "ALLOWED" -> "SKILL_FAST_LOCAL"
+                            else -> safety.safetyStatus
+                        },
                         exec.isSuccess,
                         exec.exceptionOrNull()?.message,
                     )
+                    if (blockedDirect != null) {
+                        return FastStepOutcome.Blocked(blockedDirect.message)
+                    }
                     if (exec.isFailure) {
                         return FastStepOutcome.NeedsSelfHealing(
                             latestScreen = screen,
@@ -1140,9 +1193,15 @@ class SkillReplayEngine(
         screen: CompressedScreen,
         blockedPackages: Set<String>,
         awaitUserConfirmation: suspend (AgentAction, String, String?, String?) -> Boolean,
+        visionMarks: List<SetOfMarkItem> = emptyList(),
     ): ActionSafetyOutcome {
         val verdict = if (safetyEvaluator is SafetyGuard) {
-            safetyEvaluator.evaluateAction(action, screen, blockedPackages)
+            safetyEvaluator.evaluateAction(
+                action = action,
+                screen = screen,
+                blockedPackages = blockedPackages,
+                visionMarks = visionMarks,
+            )
         } else {
             safetyEvaluator.evaluateAction(action, screen)
         }
@@ -1151,7 +1210,13 @@ class SkillReplayEngine(
             SafetyVerdict.Allow -> ActionSafetyOutcome.Approved("ALLOWED")
             is SafetyVerdict.Block -> ActionSafetyOutcome.Blocked(verdict.reason)
             is SafetyVerdict.RequireConfirmation -> {
-                val targetLabel = resolveTargetLabel(screen, action.targetNodeId)
+                val targetLabel = if (action.isSyntheticMark) {
+                    action.targetMarkLabel?.takeIf { it.isNotBlank() }
+                        ?: action.targetMarkId?.let { "Marker [$it]" }
+                } else {
+                    resolveTargetLabel(screen, action.targetNodeId)
+                        ?: action.targetMarkLabel?.takeIf { it.isNotBlank() }
+                }
                 val approved = awaitUserConfirmation(
                     action,
                     verdict.reason,

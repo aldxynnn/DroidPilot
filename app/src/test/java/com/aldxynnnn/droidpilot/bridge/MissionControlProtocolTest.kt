@@ -324,6 +324,35 @@ class MissionControlProtocolTest {
         }
     }
 
+    @Test
+    fun `dispatchCommand returns accepted false ACK when foreground service launch fails`() = runBlocking {
+        val failingHandler = object : MissionControlCommandHandler {
+            override fun currentUiState(): AgentRunUiState = AgentRunUiState()
+            override fun startMission(goal: String, mode: AgentRunMode): Result<String> =
+                Result.failure(IllegalStateException("ForegroundServiceStartNotAllowedException"))
+            override fun pauseMission(): Result<String> = Result.success("paused")
+            override fun resumeMission(): Result<String> = Result.success("resumed")
+            override fun stopMission(): Result<String> = Result.success("stopped")
+            override fun resolveSafetyGate(approved: Boolean): Result<String> = Result.success("ok")
+            override suspend fun importSkillJson(rawJson: String): Result<String> = Result.success("ok")
+        }
+
+        val ack = MissionControlProtocol.dispatchCommand(
+            MissionControlCommand(
+                type = MissionControlCommandType.START_MISSION,
+                goal = "Cek baterai",
+                mode = AgentRunMode.AUTO_ACT,
+                requestId = "req-fgs-fail",
+            ),
+            failingHandler,
+        )
+
+        assertEquals(MissionControlEventType.COMMAND_ACK, ack.type)
+        assertEquals("req-fgs-fail", ack.requestId)
+        assertEquals(false, ack.accepted)
+        assertTrue(ack.message?.contains("ForegroundServiceStartNotAllowedException") == true)
+    }
+
     private fun readHttpResponseHeaders(input: BufferedInputStream): String {
         val out = ByteArrayOutputStream()
         var matched = 0

@@ -141,6 +141,11 @@ class CommandHubViewModel(
 
     fun triggerVoiceBargeInCorrection(fallbackMockCorrection: String? = null): Boolean {
         val controller = liveVoiceSessionController ?: return false
+        if (!controller.state.value.isLiveModeEnabled) return false
+        if (!PermissionChecker.isRecordAudioGranted(appContext)) {
+            controller.reportError("Izin mikrofon (RECORD_AUDIO) diperlukan untuk Potong & Koreksi.")
+            return false
+        }
         val startedMic = controller.beginBargeInCapture()
         if (!startedMic && !fallbackMockCorrection.isNullOrBlank()) {
             return controller.submitSpokenCorrection(fallbackMockCorrection) != null

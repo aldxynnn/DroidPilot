@@ -38,7 +38,56 @@ import com.aldxynnnn.droidpilot.core.model.ResearchFinding
 import kotlin.math.roundToInt
 
 /**
- * Mengelola **Floating Dynamic Pill HUD** menggunakan [WindowManager] (`TYPE_APPLICATION_OVERLAY`).
+ * Callback aksi agen untuk satu instance [FloatingHudManager] terpusat yang digunakan bersama
+ * oleh `AgentForegroundService` dan `ScreenGuardianMonitor`.
+ */
+data class AgentHudCallbacks(
+    val onPauseResume: () -> Unit = {},
+    val onStop: () -> Unit = {},
+    val onConfirm: () -> Unit = {},
+    val onDeny: () -> Unit = {},
+    val onCopilotRescan: () -> Unit = {},
+    val onCopilotDone: () -> Unit = onStop,
+    val onOpenResearchSource: (ResearchFinding) -> Unit = {},
+    val onDismissComparison: () -> Unit = onStop,
+    val onFinishRecording: () -> Unit = {},
+    val onCancelRecording: () -> Unit = onStop,
+    val onVoiceInterrupt: () -> Unit = {},
+)
+
+/**
+ * Spesifikasi deterministik (pure JVM) untuk visibilitas dan label tombol Voice Barge-In di Dynamic Pill HUD.
+ */
+data class VoiceInterruptButtonSpec(
+    val visible: Boolean,
+    val label: String,
+)
+
+object HudVoiceButtonPolicy {
+    const val LABEL_START = "Potong"
+    const val LABEL_SEND = "Kirim"
+
+    fun resolve(
+        isVoiceBargeInEnabled: Boolean,
+        isVoiceBargeInListening: Boolean,
+        status: AgentState,
+        hasComparisonCard: Boolean,
+        isRecordingMode: Boolean,
+    ): VoiceInterruptButtonSpec {
+        val allowedInCurrentState = !isRecordingMode &&
+            !hasComparisonCard &&
+            status != AgentState.GUIDING &&
+            (status == AgentState.RUNNING ||
+                status == AgentState.PAUSED ||
+                status == AgentState.WAITING_CONFIRMATION)
+        val visible = isVoiceBargeInEnabled && allowedInCurrentState
+        val label = if (isVoiceBargeInListening) LABEL_SEND else LABEL_START
+        return VoiceInterruptButtonSpec(visible = visible, label = label)
+    }
+}
+
+/**
+ * Mengelola **Floating Dynamic Pill HUD** tunggal menggunakan [WindowManager] (`TYPE_APPLICATION_OVERLAY`).
  *
  * Desain *Tactile Flagship* (obsidian `#111318` + satu warna aksen tegas `#38BDF8`):
  * - Menampilkan fase real-time: `Observing`, `Fast Local`, `AI Planning`, `Guiding`, `Researching`, `Recording`, `Recovering`, `Safety Pause`
@@ -47,26 +96,49 @@ import kotlin.math.roundToInt
  * - **v1.5 Skill Recording Pill**: merekam interaksi Teach-by-Showing dengan tombol Simpan & Batal
  * - **v1.5 Floating Comparison Card**: menampilkan hasil riset lintas aplikasi dengan label *Top Pick*,
  *   ringkasan perbandingan, serta tombol **Buka Sumber** dan **Tutup**.
+ * - **v3.0 Single Overlay Coordination**: berbagi satu jendela overlay antara misi agen aktif
+ *   dan kartu peringatan `ScreenGuardianMonitor` agar tidak pernah menumpuk.
  */
 class FloatingHudManager(
     context: Context,
-    private val onPauseResume: () -> Unit,
-    private val onStop: () -> Unit,
-    private val onConfirm: () -> Unit,
-    private val onDeny: () -> Unit,
-    private val onCopilotRescan: () -> Unit = {},
-    private val onCopilotDone: () -> Unit = onStop,
-    private val onOpenResearchSource: (ResearchFinding) -> Unit = {},
-    private val onDismissComparison: () -> Unit = onStop,
-    private val onFinishRecording: () -> Unit = {},
-    private val onCancelRecording: () -> Unit = onStop,
-    private val onVoiceInterrupt: () -> Unit = {},
-    private val onGuardianSafeReturn: () -> Unit = {},
-    private val onGuardianDismissOnce: () -> Unit = {},
+    onPauseResume: () -> Unit = {},
+    onStop: () -> Unit = {},
+    onConfirm: () -> Unit = {},
+    onDeny: () -> Unit = {},
+    onCopilotRescan: () -> Unit = {},
+    onCopilotDone: () -> Unit = onStop,
+    onOpenResearchSource: (ResearchFinding) -> Unit = {},
+    onDismissComparison: () -> Unit = onStop,
+    onFinishRecording: () -> Unit = {},
+    onCancelRecording: () -> Unit = onStop,
+    onVoiceInterrupt: () -> Unit = {},
+    onGuardianSafeReturn: () -> Unit = {},
+    onGuardianDismissOnce: () -> Unit = {},
 ) {
     private val appContext = context.applicationContext
     private val windowManager = appContext.getSystemService(WindowManager::class.java)
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var agentCallbacks: AgentHudCallbacks = AgentHudCallbacks(
+        onPauseResume = onPauseResume,
+        onStop = onStop,
+        onConfirm = onConfirm,
+        onDeny = onDeny,
+        onCopilotRescan = onCopilotRescan,
+        onCopilotDone = onCopilotDone,
+        onOpenResearchSource = onOpenResearchSource,
+        onDismissComparison = onDismissComparison,
+        onFinishRecording = onFinishRecording,
+        onCancelRecording = onCancelRecording,
+        onVoiceInterrupt = onVoiceInterrupt,
+    )
+
+    @Volatile
+    private var guardianSafeReturnCallback: () -> Unit = onGuardianSafeReturn
+
+    @Volatile
+    private var guardianDismissOnceCallback: () -> Unit = onGuardianDismissOnce
 
     private var rootContainer: LinearLayout? = null
     private var layoutParams: WindowManager.LayoutParams? = null
@@ -74,8 +146,13 @@ class FloatingHudManager(
 
     private var isRecordingMode = false
     private var isAgentHudVisible = false
+    private var isVoiceBargeInEnabled = true
     private var isVoiceBargeInListening = false
     private var activeVoicePartialText = ""
+    private var activeVoiceErrorText: String? = null
+    private var clearVoiceErrorRunnable: Runnable? = null
+    private var lastRenderedAgentState: AgentRunUiState? = null
+    private var lastRenderedHasComparison = false
     private var activeGuardianAlert: GuardianAlert? = null
     private var activeComparisonReport: ResearchComparisonReport? = null
     private var selectedFindingIndex: Int = 0
@@ -123,6 +200,44 @@ class FloatingHudManager(
     private lateinit var guardianSafeReturnButton: Button
     private lateinit var guardianDismissOnceButton: Button
 
+    fun bindAgentCallbacks(callbacks: AgentHudCallbacks) {
+        agentCallbacks = callbacks
+    }
+
+    fun unbindAgentCallbacks(callbacks: AgentHudCallbacks) {
+        if (agentCallbacks === callbacks) {
+            agentCallbacks = AgentHudCallbacks()
+        }
+    }
+
+    fun bindGuardianCallbacks(
+        onSafeReturn: () -> Unit,
+        onDismissOnce: () -> Unit,
+    ) {
+        guardianSafeReturnCallback = onSafeReturn
+        guardianDismissOnceCallback = onDismissOnce
+    }
+
+    fun setVoiceBargeInEnabled(enabled: Boolean) {
+        runOnMain {
+            isVoiceBargeInEnabled = enabled
+            if (!enabled) {
+                isVoiceBargeInListening = false
+                activeVoicePartialText = ""
+                clearVoiceErrorInternal()
+            }
+            if (isAttached && isAgentHudVisible && !isRecordingMode) {
+                val state = lastRenderedAgentState
+                if (state != null) {
+                    bindPill(state, lastRenderedHasComparison)
+                } else {
+                    voiceInterruptButton.visibility = if (enabled) View.VISIBLE else View.GONE
+                }
+                updateLayoutSafely()
+            }
+        }
+    }
+
     fun render(state: AgentRunUiState) {
         runOnMain {
             isRecordingMode = false
@@ -134,6 +249,8 @@ class FloatingHudManager(
                 hasComparisonCard
 
             isAgentHudVisible = shouldShowAgent
+            lastRenderedAgentState = if (shouldShowAgent) state else null
+            lastRenderedHasComparison = hasComparisonCard
 
             val hasGuardian = activeGuardianAlert != null
             if ((!shouldShowAgent && !hasGuardian) || !Settings.canDrawOverlays(appContext)) {
@@ -161,44 +278,62 @@ class FloatingHudManager(
     }
 
     /**
-     * Memperbarui indikator status mikrofon saat pengguna menekan **Potong & Koreksi**
-     * (barge-in suara mid-flight).
+     * Memperbarui status penuh Live Voice Barge-In (toggle aktif, status dengar, transkrip parsial,
+     * dan feedback error asinkron SpeechRecognizer/izin mikrofon) pada Dynamic Pill HUD.
      */
-    fun renderVoiceBargeInListening(isListening: Boolean, partialTranscript: String = "") {
+    fun renderVoiceBargeInState(
+        isEnabled: Boolean,
+        isListening: Boolean,
+        partialTranscript: String = "",
+        errorMessage: String? = null,
+    ) {
         runOnMain {
-            isVoiceBargeInListening = isListening
-            activeVoicePartialText = partialTranscript.trim()
-            if (!isAttached || !isAgentHudVisible) return@runOnMain
+            isVoiceBargeInEnabled = isEnabled
+            isVoiceBargeInListening = isEnabled && isListening
+            activeVoicePartialText = if (isVoiceBargeInListening) partialTranscript.trim() else ""
 
-            if (isListening) {
-                val style = resolvePhaseVisual(AgentPhase.INTERRUPTED_REPLAN)
-                phaseBadgeText.text = "Dengar"
-                phaseBadgeText.setTextColor(style.textColor)
-                phaseBadgeText.background = roundedRect(
-                    fillColor = style.chipBgColor,
-                    strokeColor = style.chipBorderColor,
-                    strokeWidthPx = dp(1),
-                    radiusPx = dp(999).toFloat(),
-                )
-                statusText.text = activeVoicePartialText.ifBlank { "Ucapkan koreksi Anda..." }
-                voiceInterruptButton.text = "Kirim"
-                voiceInterruptButton.background = roundedRect(
-                    fillColor = COLOR_ACCENT_SOLID_BTN,
-                    strokeColor = COLOR_ACCENT,
-                    strokeWidthPx = dp(1),
-                    radiusPx = dp(999).toFloat(),
-                )
+            val trimmedError = errorMessage?.trim()?.takeIf { it.isNotEmpty() }
+            if (isVoiceBargeInListening) {
+                clearVoiceErrorInternal()
+            } else if (trimmedError != null) {
+                scheduleVoiceErrorFeedback(trimmedError)
+            }
+
+            if (!isAttached || !isAgentHudVisible || isRecordingMode) return@runOnMain
+
+            val state = lastRenderedAgentState
+            if (state != null) {
+                bindPill(state, lastRenderedHasComparison)
             } else {
-                voiceInterruptButton.text = "Potong"
-                voiceInterruptButton.background = roundedRect(
-                    fillColor = COLOR_ACCENT_BG,
-                    strokeColor = COLOR_ACCENT_BORDER,
-                    strokeWidthPx = dp(1),
-                    radiusPx = dp(999).toFloat(),
+                applyVoiceBargeInOverlay(
+                    status = AgentState.RUNNING,
+                    hasComparisonCard = false,
                 )
             }
             updateLayoutSafely()
         }
+    }
+
+    /**
+     * Memperbarui indikator status mikrofon saat pengguna menekan **Potong & Koreksi**
+     * (barge-in suara mid-flight).
+     */
+    fun renderVoiceBargeInListening(isListening: Boolean, partialTranscript: String = "") {
+        renderVoiceBargeInState(
+            isEnabled = isVoiceBargeInEnabled,
+            isListening = isListening,
+            partialTranscript = partialTranscript,
+            errorMessage = null,
+        )
+    }
+
+    fun renderVoiceBargeInError(errorMessage: String) {
+        renderVoiceBargeInState(
+            isEnabled = isVoiceBargeInEnabled,
+            isListening = false,
+            partialTranscript = "",
+            errorMessage = errorMessage,
+        )
     }
 
     /**
@@ -243,7 +378,16 @@ class FloatingHudManager(
             if (!recordingState.isRecording || !Settings.canDrawOverlays(appContext)) {
                 if (isRecordingMode) {
                     isRecordingMode = false
-                    hideInternal()
+                    if (activeGuardianAlert == null) {
+                        hideInternal()
+                    } else if (isAttached) {
+                        pillRow.visibility = View.GONE
+                        guidanceCard.visibility = View.GONE
+                        confirmationCard.visibility = View.GONE
+                        comparisonCard.visibility = View.GONE
+                        bindGuardianAlert(activeGuardianAlert)
+                        updateLayoutSafely()
+                    }
                 }
                 return@runOnMain
             }
@@ -298,16 +442,68 @@ class FloatingHudManager(
         }
     }
 
+    /**
+     * Menutup hanya bagian HUD misi/rekaman agen sambil tetap mempertahankan kartu
+     * Screen Guardian apabila peringatan keamanan sedang aktif di jendela overlay tunggal.
+     */
+    fun hideAgentHud() {
+        runOnMain {
+            isRecordingMode = false
+            isAgentHudVisible = false
+            isVoiceBargeInListening = false
+            activeVoicePartialText = ""
+            clearVoiceErrorInternal()
+            lastRenderedAgentState = null
+            lastRenderedHasComparison = false
+            activeComparisonReport = null
+
+            if (activeGuardianAlert == null) {
+                hideInternal()
+            } else if (isAttached) {
+                pillRow.visibility = View.GONE
+                guidanceCard.visibility = View.GONE
+                confirmationCard.visibility = View.GONE
+                comparisonCard.visibility = View.GONE
+                bindGuardianAlert(activeGuardianAlert)
+                updateLayoutSafely()
+            }
+        }
+    }
+
     fun hide() {
         runOnMain {
             isRecordingMode = false
             isAgentHudVisible = false
             isVoiceBargeInListening = false
             activeVoicePartialText = ""
+            clearVoiceErrorInternal()
+            lastRenderedAgentState = null
+            lastRenderedHasComparison = false
             activeGuardianAlert = null
             activeComparisonReport = null
             hideInternal()
         }
+    }
+
+    private fun scheduleVoiceErrorFeedback(message: String) {
+        clearVoiceErrorInternal()
+        activeVoiceErrorText = message
+        val clearTask = Runnable {
+            activeVoiceErrorText = null
+            clearVoiceErrorRunnable = null
+            if (isAttached && isAgentHudVisible && !isRecordingMode) {
+                lastRenderedAgentState?.let { bindPill(it, lastRenderedHasComparison) }
+                updateLayoutSafely()
+            }
+        }
+        clearVoiceErrorRunnable = clearTask
+        mainHandler.postDelayed(clearTask, VOICE_ERROR_DISPLAY_MS)
+    }
+
+    private fun clearVoiceErrorInternal() {
+        clearVoiceErrorRunnable?.let { mainHandler.removeCallbacks(it) }
+        clearVoiceErrorRunnable = null
+        activeVoiceErrorText = null
     }
 
     private fun runOnMain(block: () -> Unit) {
@@ -438,9 +634,24 @@ class FloatingHudManager(
             radiusPx = dp(999).toFloat(),
         )
 
+        val buttonSpec = HudVoiceButtonPolicy.resolve(
+            isVoiceBargeInEnabled = isVoiceBargeInEnabled,
+            isVoiceBargeInListening = isVoiceBargeInListening,
+            status = state.status,
+            hasComparisonCard = hasComparisonCard,
+            isRecordingMode = isRecordingMode,
+        )
+        voiceInterruptButton.visibility = if (buttonSpec.visible) View.VISIBLE else View.GONE
+        voiceInterruptButton.text = buttonSpec.label
+        voiceInterruptButton.background = roundedRect(
+            fillColor = if (isVoiceBargeInListening) COLOR_ACCENT_SOLID_BTN else COLOR_ACCENT_BG,
+            strokeColor = if (isVoiceBargeInListening) COLOR_ACCENT else COLOR_ACCENT_BORDER,
+            strokeWidthPx = dp(1),
+            radiusPx = dp(999).toFloat(),
+        )
+
         when {
             hasComparisonCard -> {
-                voiceInterruptButton.visibility = View.GONE
                 pauseResumeButton.visibility = View.GONE
                 stopButton.text = "Tutup"
                 stopButton.background = roundedRect(
@@ -451,8 +662,6 @@ class FloatingHudManager(
                 )
             }
             state.status == AgentState.WAITING_CONFIRMATION -> {
-                voiceInterruptButton.visibility = View.VISIBLE
-                voiceInterruptButton.text = if (isVoiceBargeInListening) "Dengar" else "Potong"
                 pauseResumeButton.visibility = View.GONE
                 stopButton.text = "STOP"
                 stopButton.background = roundedRect(
@@ -463,7 +672,6 @@ class FloatingHudManager(
                 )
             }
             state.status == AgentState.GUIDING -> {
-                voiceInterruptButton.visibility = View.GONE
                 pauseResumeButton.visibility = View.GONE
                 stopButton.text = "Tutup"
                 stopButton.background = roundedRect(
@@ -474,14 +682,6 @@ class FloatingHudManager(
                 )
             }
             else -> {
-                voiceInterruptButton.visibility = View.VISIBLE
-                voiceInterruptButton.text = if (isVoiceBargeInListening) "Dengar" else "Potong"
-                voiceInterruptButton.background = roundedRect(
-                    fillColor = if (isVoiceBargeInListening) COLOR_ACCENT_SOLID_BTN else COLOR_ACCENT_BG,
-                    strokeColor = if (isVoiceBargeInListening) COLOR_ACCENT else COLOR_ACCENT_BORDER,
-                    strokeWidthPx = dp(1),
-                    radiusPx = dp(999).toFloat(),
-                )
                 pauseResumeButton.visibility = View.VISIBLE
                 pauseResumeButton.text = if (state.status == AgentState.PAUSED) "Lanjut" else "Jeda"
                 stopButton.text = "STOP"
@@ -491,6 +691,61 @@ class FloatingHudManager(
                     strokeWidthPx = dp(1),
                     radiusPx = dp(999).toFloat(),
                 )
+            }
+        }
+
+        applyVoiceBargeInOverlay(
+            status = state.status,
+            hasComparisonCard = hasComparisonCard,
+        )
+    }
+
+    private fun applyVoiceBargeInOverlay(
+        status: AgentState,
+        hasComparisonCard: Boolean,
+    ) {
+        if (hasComparisonCard || status == AgentState.GUIDING) return
+
+        val buttonSpec = HudVoiceButtonPolicy.resolve(
+            isVoiceBargeInEnabled = isVoiceBargeInEnabled,
+            isVoiceBargeInListening = isVoiceBargeInListening,
+            status = status,
+            hasComparisonCard = hasComparisonCard,
+            isRecordingMode = isRecordingMode,
+        )
+        voiceInterruptButton.visibility = if (buttonSpec.visible) View.VISIBLE else View.GONE
+        voiceInterruptButton.text = buttonSpec.label
+        voiceInterruptButton.background = roundedRect(
+            fillColor = if (isVoiceBargeInListening) COLOR_ACCENT_SOLID_BTN else COLOR_ACCENT_BG,
+            strokeColor = if (isVoiceBargeInListening) COLOR_ACCENT else COLOR_ACCENT_BORDER,
+            strokeWidthPx = dp(1),
+            radiusPx = dp(999).toFloat(),
+        )
+
+        if (isVoiceBargeInListening && buttonSpec.visible) {
+            val style = resolvePhaseVisual(AgentPhase.INTERRUPTED_REPLAN)
+            phaseBadgeText.text = "Dengar"
+            phaseBadgeText.setTextColor(style.textColor)
+            phaseBadgeText.background = roundedRect(
+                fillColor = style.chipBgColor,
+                strokeColor = style.chipBorderColor,
+                strokeWidthPx = dp(1),
+                radiusPx = dp(999).toFloat(),
+            )
+            statusText.text = activeVoicePartialText.ifBlank { "Ucapkan koreksi Anda..." }
+        } else {
+            val voiceError = activeVoiceErrorText
+            if (!voiceError.isNullOrBlank()) {
+                val warnStyle = resolvePhaseVisual(AgentPhase.SAFETY_PAUSE)
+                phaseBadgeText.text = "Mic"
+                phaseBadgeText.setTextColor(warnStyle.textColor)
+                phaseBadgeText.background = roundedRect(
+                    fillColor = warnStyle.chipBgColor,
+                    strokeColor = warnStyle.chipBorderColor,
+                    strokeWidthPx = dp(1),
+                    radiusPx = dp(999).toFloat(),
+                )
+                statusText.text = voiceError
             }
         }
     }
@@ -939,11 +1194,11 @@ class FloatingHudManager(
         }
 
         voiceInterruptButton = createPillButton(
-            label = "Potong",
+            label = HudVoiceButtonPolicy.LABEL_START,
             bgColor = COLOR_ACCENT_BG,
             strokeColor = COLOR_ACCENT_BORDER,
             hapticKind = HapticKind.CONFIRM,
-            onClick = onVoiceInterrupt,
+            onClick = { agentCallbacks.onVoiceInterrupt() },
         )
 
         pauseResumeButton = createPillButton(
@@ -953,9 +1208,9 @@ class FloatingHudManager(
             hapticKind = HapticKind.TAP,
             onClick = {
                 if (isRecordingMode) {
-                    onFinishRecording()
+                    agentCallbacks.onFinishRecording()
                 } else {
-                    onPauseResume()
+                    agentCallbacks.onPauseResume()
                 }
             },
         )
@@ -967,9 +1222,9 @@ class FloatingHudManager(
             hapticKind = HapticKind.STOP,
             onClick = {
                 when {
-                    isRecordingMode -> onCancelRecording()
-                    activeComparisonReport != null -> onDismissComparison()
-                    else -> onStop()
+                    isRecordingMode -> agentCallbacks.onCancelRecording()
+                    activeComparisonReport != null -> agentCallbacks.onDismissComparison()
+                    else -> agentCallbacks.onStop()
                 }
             },
         )
@@ -1147,7 +1402,7 @@ class FloatingHudManager(
             bgColor = COLOR_SURFACE_ELEVATED,
             strokeColor = COLOR_BORDER_SUBTLE,
             hapticKind = HapticKind.TAP,
-            onClick = onGuardianDismissOnce,
+            onClick = { guardianDismissOnceCallback() },
         )
 
         guardianSafeReturnButton = createPillButton(
@@ -1155,7 +1410,7 @@ class FloatingHudManager(
             bgColor = COLOR_CONFIRM_BTN,
             strokeColor = COLOR_CONFIRM_BTN_BORDER,
             hapticKind = HapticKind.CONFIRM,
-            onClick = onGuardianSafeReturn,
+            onClick = { guardianSafeReturnCallback() },
         )
 
         actionRow.addView(
@@ -1238,7 +1493,7 @@ class FloatingHudManager(
             bgColor = COLOR_ACCENT_SOLID_BTN,
             strokeColor = COLOR_ACCENT_BORDER,
             hapticKind = HapticKind.TAP,
-            onClick = onCopilotRescan,
+            onClick = { agentCallbacks.onCopilotRescan() },
         )
 
         guidanceDoneButton = createPillButton(
@@ -1246,7 +1501,7 @@ class FloatingHudManager(
             bgColor = COLOR_SURFACE_ELEVATED,
             strokeColor = COLOR_BORDER_SUBTLE,
             hapticKind = HapticKind.CONFIRM,
-            onClick = onCopilotDone,
+            onClick = { agentCallbacks.onCopilotDone() },
         )
 
         actionRow.addView(
@@ -1337,7 +1592,7 @@ class FloatingHudManager(
             bgColor = COLOR_SURFACE_ELEVATED,
             strokeColor = COLOR_BORDER_SUBTLE,
             hapticKind = HapticKind.TAP,
-            onClick = onDeny,
+            onClick = { agentCallbacks.onDeny() },
         )
 
         confirmContinueButton = createPillButton(
@@ -1345,7 +1600,7 @@ class FloatingHudManager(
             bgColor = COLOR_CONFIRM_BTN,
             strokeColor = COLOR_CONFIRM_BTN_BORDER,
             hapticKind = HapticKind.CONFIRM,
-            onClick = onConfirm,
+            onClick = { agentCallbacks.onConfirm() },
         )
 
         buttonRow.addView(
@@ -1450,7 +1705,7 @@ class FloatingHudManager(
             bgColor = COLOR_SURFACE_ELEVATED,
             strokeColor = COLOR_BORDER_SUBTLE,
             hapticKind = HapticKind.TAP,
-            onClick = onDismissComparison,
+            onClick = { agentCallbacks.onDismissComparison() },
         )
 
         comparisonOpenSourceButton = createPillButton(
@@ -1462,7 +1717,7 @@ class FloatingHudManager(
                 val findings = activeComparisonReport?.findings.orEmpty()
                 val chosen = findings.getOrNull(selectedFindingIndex) ?: activeComparisonReport?.topPick
                 if (chosen != null) {
-                    onOpenResearchSource(chosen)
+                    agentCallbacks.onOpenResearchSource(chosen)
                 }
             },
         )
@@ -1612,6 +1867,8 @@ class FloatingHudManager(
     }
 
     companion object {
+        private const val VOICE_ERROR_DISPLAY_MS = 3_500L
+
         // Tactile Flagship obsidian surface (#111318) + bold sky-blue accent (#38BDF8)
         private val COLOR_PILL_BG = Color.parseColor("#F2111318")
         private val COLOR_OBSIDIAN_CARD = Color.parseColor("#FA111318")

@@ -33,10 +33,12 @@ import com.aldxynnnn.droidpilot.core.data.local.DroidPilotDatabase
 import com.aldxynnnn.droidpilot.core.data.settings.SettingsRepository
 import com.aldxynnnn.droidpilot.core.data.skills.SkillJsonCodec
 import com.aldxynnnn.droidpilot.core.model.AgentRunMode
+import com.aldxynnnn.droidpilot.core.model.DefaultSafetyConfig
 import com.aldxynnnn.droidpilot.core.model.MeshHandshakePayload
 import com.aldxynnnn.droidpilot.core.model.MeshSkillSummary
 import com.aldxynnnn.droidpilot.core.safety.SafetyGuard
 import com.aldxynnnn.droidpilot.guardian.ScreenGuardianMonitor
+import com.aldxynnnn.droidpilot.overlay.FloatingHudManager
 import com.aldxynnnn.droidpilot.service.AgentForegroundService
 import com.aldxynnnn.droidpilot.voice.AndroidLiveVoiceInputAdapter
 import com.aldxynnnn.droidpilot.voice.AndroidVoiceAcknowledgmentAdapter
@@ -50,6 +52,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Container dependensi manual untuk seluruh aplikasi DroidPilot v3.0 ("True Jarvis").
@@ -61,6 +64,13 @@ class AppContainer(context: Context) {
     }
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + appScopeExceptionHandler)
     private val useMockAiFlag = AtomicBoolean(false)
+    private val activeBlockedPackages = AtomicReference<Set<String>>(DefaultSafetyConfig.DEFAULT_BLOCKED_PACKAGES)
+
+    init {
+        AgentAccessibilityService.setPackageBlockChecker { packageName ->
+            safetyGuard.isPackageBlocked(packageName, activeBlockedPackages.get())
+        }
+    }
 
     val database: DroidPilotDatabase by lazy {
         DroidPilotDatabase.getInstance(appContext)
@@ -100,10 +110,19 @@ class AppContainer(context: Context) {
             }
             applicationScope.launch {
                 repo.settingsFlow
+                    .map { it.blockedPackages }
+                    .distinctUntilChanged()
+                    .collect { blocked ->
+                        activeBlockedPackages.set(blocked)
+                    }
+            }
+            applicationScope.launch {
+                repo.settingsFlow
                     .map { it.liveVoiceBargeInEnabled }
                     .distinctUntilChanged()
                     .collect { enabled ->
                         liveVoiceSessionController.setLiveModeEnabled(enabled)
+                        floatingHudManager.setVoiceBargeInEnabled(enabled)
                     }
             }
         }
@@ -175,6 +194,14 @@ class AppContainer(context: Context) {
         ScreenGuardianEngine(hostPackageName = appContext.packageName)
     }
 
+    val floatingHudManager: FloatingHudManager by lazy {
+        FloatingHudManager(
+            context = appContext,
+            onGuardianSafeReturn = { screenGuardianMonitor.triggerSafeReturn() },
+            onGuardianDismissOnce = { screenGuardianMonitor.dismissActiveAlertOnce() },
+        )
+    }
+
     val screenGuardianMonitor: ScreenGuardianMonitor by lazy {
         ScreenGuardianMonitor(
             context = appContext,
@@ -191,6 +218,12 @@ class AppContainer(context: Context) {
                         voiceSummarySpeaker.speakAcknowledgment(text)
                     }
                 }
+            },
+            onRenderGuardianAlert = { alert ->
+                floatingHudManager.renderGuardianAlert(alert)
+            },
+            isAgentMissionActive = {
+                agentOrchestrator.isAgentActive()
             },
         )
     }
@@ -239,7 +272,7 @@ class AppContainer(context: Context) {
                         mode = mode,
                         correlationId = correlationId,
                         emitMeshArtifact = true,
-                    )
+                    ).getOrThrow()
                     "Misi '${goal.take(64)}' dimulai (${mode.name})."
                 }
 
@@ -336,7 +369,7 @@ class AppContainer(context: Context) {
                         parameters = parameters,
                         correlationId = correlationId,
                         emitMeshArtifact = true,
-                    )
+                    ).getOrThrow()
                     val paramInfo = if (parameters.isEmpty()) "" else " (${parameters.size} parameter)"
                     "Skill '${target.skill.name}' (#${target.skill.id}) dimulai$paramInfo."
                 }

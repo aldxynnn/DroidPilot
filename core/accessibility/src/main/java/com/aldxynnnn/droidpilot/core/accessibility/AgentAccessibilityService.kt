@@ -23,6 +23,11 @@ class AgentAccessibilityService : AccessibilityService(), ScreenObserver, UiActi
         ActionExecutor(
             service = this,
             targetLookup = { nodeId -> latestSnapshot.get()?.targets?.get(nodeId) },
+            isPackageBlocked = { packageName ->
+                val customChecker = packageBlockCheckerRef.get()
+                ActionExecutor.isDefaultBlockedPackage(packageName) ||
+                    (customChecker?.invoke(packageName) == true)
+            },
         )
     }
 
@@ -69,6 +74,14 @@ class AgentAccessibilityService : AccessibilityService(), ScreenObserver, UiActi
     }
 
     override fun captureScreen(): CompressedScreen? {
+        return captureScreenInternal(updateActionSnapshot = true)
+    }
+
+    override fun captureScreenReadOnly(): CompressedScreen? {
+        return captureScreenInternal(updateActionSnapshot = false)
+    }
+
+    private fun captureScreenInternal(updateActionSnapshot: Boolean): CompressedScreen? {
         val root = findActiveRootNode() ?: return null
         return try {
             val metrics = resources.displayMetrics
@@ -83,7 +96,9 @@ class AgentAccessibilityService : AccessibilityService(), ScreenObserver, UiActi
                 screenWidth = metrics.widthPixels,
                 screenHeight = metrics.heightPixels,
             )
-            latestSnapshot.set(result)
+            if (updateActionSnapshot) {
+                latestSnapshot.set(result)
+            }
             _latestPackageName.value = result.screen.packageName
             result.screen
         } finally {
@@ -125,6 +140,7 @@ class AgentAccessibilityService : AccessibilityService(), ScreenObserver, UiActi
 
         private val eventListenerRef = AtomicReference<AccessibilityEventListener?>(null)
         private val guardianEventListenerRef = AtomicReference<AccessibilityEventListener?>(null)
+        private val packageBlockCheckerRef = AtomicReference<((String) -> Boolean)?>(null)
 
         private val _isConnected = MutableStateFlow(false)
         val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
@@ -140,6 +156,10 @@ class AgentAccessibilityService : AccessibilityService(), ScreenObserver, UiActi
 
         fun setGuardianEventListener(listener: AccessibilityEventListener?) {
             guardianEventListenerRef.set(listener)
+        }
+
+        fun setPackageBlockChecker(checker: ((String) -> Boolean)?) {
+            packageBlockCheckerRef.set(checker)
         }
     }
 }

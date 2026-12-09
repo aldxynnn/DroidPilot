@@ -133,8 +133,11 @@ fun SkillsScreen(
                     context = context,
                     skillId = skillWithSteps.skill.id,
                     parameters = params,
-                )
-                minimizeAppToBackground(context)
+                ).onSuccess {
+                    minimizeAppToBackground(context)
+                }.onFailure { err ->
+                    onShowMessage("Gagal memulai replay skill: ${err.message ?: err.javaClass.simpleName}")
+                }
             }
         }
     }
@@ -284,7 +287,10 @@ fun SkillsScreen(
                                     else -> {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         AgentForegroundService.startSkillRecording(context)
-                                        minimizeAppToBackground(context)
+                                            .onSuccess { minimizeAppToBackground(context) }
+                                            .onFailure { err ->
+                                                onShowMessage("Gagal memulai rekaman skill: ${err.message ?: err.javaClass.simpleName}")
+                                            }
                                     }
                                 }
                             },

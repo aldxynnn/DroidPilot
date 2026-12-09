@@ -80,7 +80,7 @@ fun LiveUiTreeInspectorDialog(
             statusMessage = "AgentAccessibilityService belum aktif atau belum terhubung. Aktifkan di Android Settings."
             return
         }
-        val screen = service.captureScreen()
+        val screen = service.captureScreenReadOnly()
         if (screen == null) {
             statusMessage = "Gagal membaca rootInActiveWindow. Pastikan layar target aktif dan dapat diakses."
             return
