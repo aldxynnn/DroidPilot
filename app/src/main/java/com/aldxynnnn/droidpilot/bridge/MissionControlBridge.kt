@@ -4,6 +4,7 @@ import com.aldxynnnn.droidpilot.core.agent.AgentOrchestrator
 import com.aldxynnnn.droidpilot.core.model.MissionControlEvent
 import com.aldxynnnn.droidpilot.core.model.MissionControlEventType
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -191,7 +192,7 @@ class MissionControlBridge(
 
     private fun startOrchestratorObservers() {
         stateObserverJob?.cancel()
-        stateObserverJob = scope.launch {
+        stateObserverJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             orchestrator.uiState.collect { uiState ->
                 val event = MissionControlProtocol.mapUiStateToEvent(
                     state = uiState,
@@ -202,7 +203,7 @@ class MissionControlBridge(
         }
 
         telemetryObserverJob?.cancel()
-        telemetryObserverJob = scope.launch {
+        telemetryObserverJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             orchestrator.telemetryEvents.collect { event ->
                 val outgoing = when (event.type) {
                     MissionControlEventType.MESH_ARTIFACT ->
@@ -222,7 +223,7 @@ class MissionControlBridge(
 
         guardianObserverJob?.cancel()
         guardianTelemetryEvents?.let { events ->
-            guardianObserverJob = scope.launch {
+            guardianObserverJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 events.collect { event ->
                     broadcastEvent(event.copy(deviceModel = event.deviceModel ?: deviceModelProvider()))
                 }
@@ -339,10 +340,9 @@ class MissionControlBridge(
 
             val activeSession = ClientSession(socket, output)
             session = activeSession
-            clients.add(activeSession)
-            updateClientCount()
 
-            // Kirim event HELLO + snapshot state terkini segera setelah tersambung
+            // Kirim event HELLO + snapshot state terkini sebelum mendaftarkan ke broadcast list
+            // agar event broadcast konkuren tidak pernah mendahului handshake HELLO.
             val helloEvent = MissionControlEvent(
                 type = MissionControlEventType.HELLO,
                 deviceModel = deviceModelProvider(),
@@ -356,6 +356,9 @@ class MissionControlBridge(
                 deviceModel = deviceModelProvider(),
             )
             activeSession.sendText(MissionControlProtocol.encodeEvent(initialSnapshot))
+
+            clients.add(activeSession)
+            updateClientCount()
 
             // Loop baca frame perintah dari Web Mission Control
             while (!socket.isClosed) {
