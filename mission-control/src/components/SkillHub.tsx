@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import {
+  AlertCircle,
   Check,
   Code2,
   Copy,
@@ -29,7 +30,11 @@ export const SkillHub: React.FC<SkillHubProps> = ({
 }) => {
   const [selectedId, setSelectedId] = useState<string>(PRESET_SKILLS[0].id);
   const [copied, setCopied] = useState(false);
-  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [qrState, setQrState] = useState<
+    | { status: 'loading' }
+    | { status: 'ready'; dataUrl: string }
+    | { status: 'error'; message: string }
+  >({ status: 'loading' });
   const [showRawJson, setShowRawJson] = useState(false);
 
   const selected: PresetSkillEntry = useMemo(
@@ -49,6 +54,7 @@ export const SkillHub: React.FC<SkillHubProps> = ({
 
   useEffect(() => {
     let active = true;
+    setQrState({ status: 'loading' });
     QRCode.toDataURL(compactJson, {
       errorCorrectionLevel: 'L',
       margin: 2,
@@ -59,10 +65,15 @@ export const SkillHub: React.FC<SkillHubProps> = ({
       },
     })
       .then((url) => {
-        if (active) setQrDataUrl(url);
+        if (active) setQrState({ status: 'ready', dataUrl: url });
       })
-      .catch(() => {
-        if (active) setQrDataUrl('');
+      .catch((err) => {
+        if (!active) return;
+        const message =
+          err instanceof Error && err.message.toLowerCase().includes('big')
+            ? 'JSON exceeds QR capacity. Use Copy JSON, Export, or Push to Android.'
+            : 'Unable to generate QR code. Use Copy JSON, Export, or Push to Android.';
+        setQrState({ status: 'error', message });
       });
 
     return () => {
@@ -297,12 +308,22 @@ export const SkillHub: React.FC<SkillHubProps> = ({
               </div>
 
               <div className="my-3 flex items-center justify-center rounded-xl border border-[#38BDF8]/30 bg-[#0B0E14] p-2.5 shadow-[0_0_24px_rgba(56,189,248,0.1)]">
-                {qrDataUrl ? (
+                {qrState.status === 'ready' ? (
                   <img
-                    src={qrDataUrl}
+                    src={qrState.dataUrl}
                     alt={`QR code for ${selected.document.name}`}
                     className="h-44 w-44 rounded-lg"
                   />
+                ) : qrState.status === 'error' ? (
+                  <div className="flex h-44 w-44 flex-col items-center justify-center gap-2 px-3 text-center">
+                    <AlertCircle className="h-5 w-5 text-amber-400" />
+                    <span className="font-mono text-[11px] font-bold text-amber-300">
+                      QR Unavailable
+                    </span>
+                    <span className="text-[10.5px] leading-snug text-slate-400">
+                      {qrState.message}
+                    </span>
+                  </div>
                 ) : (
                   <div className="flex h-44 w-44 items-center justify-center font-mono text-xs text-slate-500">
                     Generating QR...
@@ -311,7 +332,7 @@ export const SkillHub: React.FC<SkillHubProps> = ({
               </div>
 
               <p className="text-center text-[11px] leading-relaxed text-slate-400">
-                Scan on Android to import directly into <strong className="text-slate-200">Skills → Import JSON</strong>. Every step remains protected by SafetyGuard.
+                Click <strong className="text-slate-200">Copy JSON</strong> (or decode this QR on your phone) then paste into Android <strong className="text-slate-200">Skills → Import JSON</strong>, or push directly over the ADB bridge. Every step remains protected by SafetyGuard.
               </p>
             </div>
           </div>

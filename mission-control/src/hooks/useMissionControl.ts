@@ -65,6 +65,50 @@ const INITIAL_METRICS: MissionControlMetrics = {
   guardianAlerts: 0,
 };
 
+function toSafeNonNegativeInt(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+    ? Math.trunc(value)
+    : fallback;
+}
+
+function mergeMetrics(
+  incoming: Partial<MissionControlMetrics> | undefined | null,
+  fallback: MissionControlMetrics,
+): MissionControlMetrics {
+  const safeFallbackMax = Math.max(
+    1,
+    toSafeNonNegativeInt(fallback.maxSteps, INITIAL_METRICS.maxSteps),
+  );
+  const incomingMax = toSafeNonNegativeInt(incoming?.maxSteps, 0);
+  return {
+    currentStep: toSafeNonNegativeInt(
+      incoming?.currentStep,
+      toSafeNonNegativeInt(fallback.currentStep, 0),
+    ),
+    maxSteps: incomingMax > 0 ? incomingMax : safeFallbackMax,
+    zeroTokenSteps: toSafeNonNegativeInt(
+      incoming?.zeroTokenSteps,
+      toSafeNonNegativeInt(fallback.zeroTokenSteps, 0),
+    ),
+    healedSteps: toSafeNonNegativeInt(
+      incoming?.healedSteps,
+      toSafeNonNegativeInt(fallback.healedSteps, 0),
+    ),
+    visionSteps: toSafeNonNegativeInt(
+      incoming?.visionSteps,
+      toSafeNonNegativeInt(fallback.visionSteps, 0),
+    ),
+    voiceInterrupts: toSafeNonNegativeInt(
+      incoming?.voiceInterrupts,
+      toSafeNonNegativeInt(fallback.voiceInterrupts, 0),
+    ),
+    guardianAlerts: toSafeNonNegativeInt(
+      incoming?.guardianAlerts,
+      toSafeNonNegativeInt(fallback.guardianAlerts, 0),
+    ),
+  };
+}
+
 function buildLocalVoiceAck(correctionText: string): {
   spokenAcknowledgment: string;
   isAbortToHome: boolean;
@@ -184,6 +228,13 @@ export function useMissionControl() {
 
   const handleIncomingEvent = useCallback(
     (event: MissionControlEvent) => {
+      if (event.type === 'COMMAND_ACK') {
+        if (event.message) {
+          showToast(`${event.accepted ? '✓' : '✕'} ${event.message}`);
+        }
+        return;
+      }
+
       setState((prev) => {
         if (event.type === 'HELLO') {
           return {
@@ -191,13 +242,6 @@ export function useMissionControl() {
             deviceModel: event.deviceModel || prev.deviceModel,
             lastThought: event.message || prev.lastThought,
           };
-        }
-
-        if (event.type === 'COMMAND_ACK') {
-          if (event.message) {
-            showToast(`${event.accepted ? '✓' : '✕'} ${event.message}`);
-          }
-          return prev;
         }
 
         if (event.type === 'VOICE_INTERRUPT') {
@@ -233,9 +277,10 @@ export function useMissionControl() {
             frameIndex,
           };
           const nextTimeline = [entry, ...prev.timeline].slice(0, 60);
+          const baseMetrics = mergeMetrics(event.metrics, prev.metrics);
           const nextMetrics: MissionControlMetrics = {
-            ...(event.metrics ?? prev.metrics),
-            voiceInterrupts: (prev.metrics.voiceInterrupts ?? 0) + 1,
+            ...baseMetrics,
+            voiceInterrupts: (baseMetrics.voiceInterrupts ?? 0) + 1,
           };
           const uiDiff: UiDiffSummary = {
             packageName: 'live.android.session',
@@ -312,9 +357,10 @@ export function useMissionControl() {
             frameIndex,
           };
           const nextTimeline = [entry, ...prev.timeline].slice(0, 60);
+          const baseMetrics = mergeMetrics(event.metrics, prev.metrics);
           const nextMetrics: MissionControlMetrics = {
-            ...prev.metrics,
-            guardianAlerts: (prev.metrics.guardianAlerts ?? 0) + (isResolved ? 0 : 1),
+            ...baseMetrics,
+            guardianAlerts: (baseMetrics.guardianAlerts ?? 0) + (isResolved ? 0 : 1),
           };
           const frame: SessionReplayFrame = {
             frameIndex,
@@ -386,11 +432,7 @@ export function useMissionControl() {
             ...prev.nodeHitCounts,
             [activeNode]: (prev.nodeHitCounts[activeNode] ?? 0) + 1,
           };
-          const nextMetrics: MissionControlMetrics = {
-            ...(event.metrics ?? prev.metrics),
-            voiceInterrupts: prev.metrics.voiceInterrupts ?? 0,
-            guardianAlerts: prev.metrics.guardianAlerts ?? 0,
-          };
+          const nextMetrics = mergeMetrics(event.metrics, prev.metrics);
           const nextTimeline = [entry, ...prev.timeline].slice(0, 60);
           const frame: SessionReplayFrame = {
             frameIndex,
@@ -457,13 +499,7 @@ export function useMissionControl() {
             visitedNodes: nextVisited,
             lastThought: event.thought ?? prev.lastThought,
             lastActionSummary: event.actionSummary ?? prev.lastActionSummary,
-            metrics: event.metrics
-              ? {
-                  ...event.metrics,
-                  voiceInterrupts: prev.metrics.voiceInterrupts ?? 0,
-                  guardianAlerts: prev.metrics.guardianAlerts ?? 0,
-                }
-              : prev.metrics,
+            metrics: mergeMetrics(event.metrics, prev.metrics),
             pendingSafety: event.pendingSafety ?? null,
             researchReport: event.researchComparison ?? prev.researchReport,
             finalSummary: event.finalSummary ?? prev.finalSummary,
@@ -1088,7 +1124,7 @@ export function useMissionControl() {
         showToast(`Pushed '${skillName}' to Android via IMPORT_SKILL.`);
       } else {
         showToast(
-          `Connect Android via ADB loopback to push '${skillName}' directly, or scan QR / Copy JSON.`,
+          `Connect Android via ADB loopback to push '${skillName}' directly, or Copy JSON and paste into Android Skills → Import JSON.`,
         );
       }
     },

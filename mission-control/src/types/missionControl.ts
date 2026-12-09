@@ -134,7 +134,7 @@ export interface MissionControlEvent {
   stepNumber?: number;
   durationMs?: number;
   succeeded?: boolean;
-  metrics?: MissionControlMetrics;
+  metrics?: Partial<MissionControlMetrics>;
   pendingSafety?: PendingSafetyPayload | null;
   researchComparison?: ResearchComparisonReport | null;
   voiceInterrupt?: VoiceInterruptPayload | null;

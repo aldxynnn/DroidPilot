@@ -194,7 +194,7 @@ class LlmClient(
         when (config.mode) {
             LlmMode.MANAGED_PROXY -> planViaManagedProxy(
                 config = config,
-                goal = if (failureContext.isNullOrBlank()) goal else "$goal\n\n[$failureContext]",
+                goal = composeProxyGoal(goal = goal, failureContext = failureContext),
                 screen = screen,
                 history = history,
                 currentStep = currentStep,
@@ -342,15 +342,13 @@ class LlmClient(
         )
         when (config.mode) {
             LlmMode.MANAGED_PROXY -> {
-                val visionGoal = buildString {
-                    append("[VISION SET-OF-MARK] ").append(goal.trim())
-                    if (!failureContext.isNullOrBlank()) {
-                        append("\n[").append(failureContext.take(350)).append("]")
-                    }
-                }
+                val visionGoal = composeProxyGoal(
+                    goal = "[VISION SET-OF-MARK] ${goal.trim()}",
+                    failureContext = failureContext,
+                )
                 planViaManagedProxy(
                     config = config,
-                    goal = visionGoal.take(1_850),
+                    goal = visionGoal,
                     screen = screen,
                     history = history,
                     currentStep = currentStep,
@@ -392,14 +390,31 @@ class LlmClient(
         visionPayload: VisionCapturePayload? = null,
     ): LlmPlanResponse {
         val normalizedUrl = validateProxyUrl(config.proxyUrl)
+        val safeGoal = sanitizeProxyGoal(goal)
+        val hasVisionImage = !visionPayload?.imageBase64.isNullOrBlank()
+        val proxyVisionMarks = visionPayload?.marks
+            ?.takeIf { it.isNotEmpty() }
+            ?.take(MAX_PROXY_VISION_MARKS)
+            ?.map { mark ->
+                ProxyVisionMark(
+                    markId = mark.markId,
+                    label = mark.label?.trim()?.take(64),
+                    bounds = mark.bounds,
+                    centerX = if (mark.hasValidBounds) mark.centerX else null,
+                    centerY = if (mark.hasValidBounds) mark.centerY else null,
+                    sourceNodeId = mark.sourceNodeId,
+                    isSyntheticGrid = mark.isSyntheticGrid,
+                )
+            }
         val payload = ProxyPlanRequest(
-            goal = goal,
+            goal = safeGoal,
             screen = screen,
             history = history.takeLast(PromptBuilder.MAX_HISTORY_STEPS),
             currentStep = currentStep,
             maxSteps = maxSteps,
-            visionImageBase64 = visionPayload?.imageBase64?.takeIf { it.isNotBlank() },
-            visionMimeType = visionPayload?.mimeType?.takeIf { visionPayload.imageBase64.isNotBlank() },
+            visionImageBase64 = if (hasVisionImage) visionPayload?.imageBase64 else null,
+            visionMimeType = if (hasVisionImage) visionPayload?.mimeType else null,
+            visionMarks = proxyVisionMarks,
         )
         val bodyJson = json.encodeToString(payload)
         val requestBuilder = Request.Builder()
@@ -1049,6 +1064,17 @@ class LlmClient(
     }
 
     @Serializable
+    private data class ProxyVisionMark(
+        val markId: Int,
+        val label: String? = null,
+        val bounds: List<Int> = emptyList(),
+        val centerX: Int? = null,
+        val centerY: Int? = null,
+        val sourceNodeId: Int? = null,
+        val isSyntheticGrid: Boolean = false,
+    )
+
+    @Serializable
     private data class ProxyPlanRequest(
         val goal: String,
         val screen: CompressedScreen,
@@ -1057,7 +1083,42 @@ class LlmClient(
         val maxSteps: Int,
         val visionImageBase64: String? = null,
         val visionMimeType: String? = null,
+        val visionMarks: List<ProxyVisionMark>? = null,
     )
+
+    private fun composeProxyGoal(
+        goal: String,
+        failureContext: String? = null,
+        maxLength: Int = MAX_PROXY_GOAL_LENGTH,
+    ): String {
+        val cleanGoal = goal.trim()
+        val cleanContext = failureContext?.trim().orEmpty()
+        if (cleanContext.isEmpty()) {
+            return sanitizeProxyGoal(cleanGoal, maxLength)
+        }
+
+        val combined = "$cleanGoal\n\n[$cleanContext]"
+        if (combined.length <= maxLength) {
+            return combined
+        }
+
+        // Prioritaskan konteks recovery / koreksi suara agar tidak terpotong habis
+        val wrapperOverhead = 4 // "\n\n[]"
+        val maxContextBudget = (maxLength / 2).coerceAtMost(900)
+        val trimmedContext = cleanContext.take(maxContextBudget)
+        val goalBudget = (maxLength - trimmedContext.length - wrapperOverhead).coerceAtLeast(1)
+        val trimmedGoal = cleanGoal.take(goalBudget)
+        return sanitizeProxyGoal("$trimmedGoal\n\n[$trimmedContext]", maxLength)
+    }
+
+    private fun sanitizeProxyGoal(
+        rawGoal: String,
+        maxLength: Int = MAX_PROXY_GOAL_LENGTH,
+    ): String {
+        val trimmed = rawGoal.trim()
+        val candidate = if (trimmed.isNotEmpty()) trimmed else rawGoal
+        return candidate.take(maxLength)
+    }
 
     private data class HttpCallResult(
         val statusCode: Int,
@@ -1069,6 +1130,8 @@ class LlmClient(
 
     companion object {
         internal const val MIN_OPENAI_MAX_TOKENS = 1536
+        internal const val MAX_PROXY_GOAL_LENGTH = 1_950
+        internal const val MAX_PROXY_VISION_MARKS = 64
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private const val MAX_RETRY_ATTEMPTS = 3
         private const val DEFAULT_RETRY_DELAY_MS = 4_000L

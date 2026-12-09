@@ -30,6 +30,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -351,6 +354,58 @@ class MissionControlProtocolTest {
         assertEquals("req-fgs-fail", ack.requestId)
         assertEquals(false, ack.accepted)
         assertTrue(ack.message?.contains("ForegroundServiceStartNotAllowedException") == true)
+    }
+
+    @Test
+    fun `encodeEvent always serializes all default MissionControlMetrics fields to prevent partial JSON and NaN`() {
+        val defaultStateEvent = MissionControlProtocol.mapUiStateToEvent(
+            state = AgentRunUiState(
+                currentStep = 0,
+                maxSteps = AppSettings.DEFAULT_MAX_STEPS,
+                zeroTokenSteps = 0,
+                healedSteps = 0,
+                visionSteps = 0,
+            ),
+            deviceModel = "Pixel 9 Test",
+            timestamp = 1_733_071_200_000L,
+        )
+
+        val encodedDefault = MissionControlProtocol.encodeEvent(defaultStateEvent)
+        val defaultMetricsObj = MissionControlProtocol.json
+            .parseToJsonElement(encodedDefault)
+            .jsonObject["metrics"]
+            ?.jsonObject
+
+        assertTrue("Expected metrics object in STATE_UPDATE JSON", defaultMetricsObj != null)
+        assertEquals(0, defaultMetricsObj!!["currentStep"]?.jsonPrimitive?.int)
+        assertEquals(AppSettings.DEFAULT_MAX_STEPS, defaultMetricsObj["maxSteps"]?.jsonPrimitive?.int)
+        assertEquals(0, defaultMetricsObj["zeroTokenSteps"]?.jsonPrimitive?.int)
+        assertEquals(0, defaultMetricsObj["healedSteps"]?.jsonPrimitive?.int)
+        assertEquals(0, defaultMetricsObj["visionSteps"]?.jsonPrimitive?.int)
+
+        val stepOneStateEvent = MissionControlProtocol.mapUiStateToEvent(
+            state = AgentRunUiState(
+                currentStep = 1,
+                maxSteps = AppSettings.DEFAULT_MAX_STEPS,
+                zeroTokenSteps = 0,
+                healedSteps = 0,
+                visionSteps = 0,
+            ),
+            deviceModel = "Pixel 9 Test",
+            timestamp = 1_733_071_205_000L,
+        )
+        val encodedStepOne = MissionControlProtocol.encodeEvent(stepOneStateEvent)
+        val stepOneMetricsObj = MissionControlProtocol.json
+            .parseToJsonElement(encodedStepOne)
+            .jsonObject["metrics"]
+            ?.jsonObject
+
+        assertTrue("Expected metrics object in Step 1 STATE_UPDATE JSON", stepOneMetricsObj != null)
+        assertEquals(1, stepOneMetricsObj!!["currentStep"]?.jsonPrimitive?.int)
+        assertEquals(AppSettings.DEFAULT_MAX_STEPS, stepOneMetricsObj["maxSteps"]?.jsonPrimitive?.int)
+        assertEquals(0, stepOneMetricsObj["zeroTokenSteps"]?.jsonPrimitive?.int)
+        assertEquals(0, stepOneMetricsObj["healedSteps"]?.jsonPrimitive?.int)
+        assertEquals(0, stepOneMetricsObj["visionSteps"]?.jsonPrimitive?.int)
     }
 
     private fun readHttpResponseHeaders(input: BufferedInputStream): String {

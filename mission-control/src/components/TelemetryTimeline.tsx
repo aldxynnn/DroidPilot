@@ -56,16 +56,53 @@ export const TelemetryTimeline: React.FC<TelemetryTimelineProps> = ({
   activeFrameIndex,
   onSelectFrame,
 }) => {
+  const safeCurrentStep =
+    typeof metrics?.currentStep === 'number' && Number.isFinite(metrics.currentStep)
+      ? Math.max(0, Math.trunc(metrics.currentStep))
+      : 0;
+  const safeMaxSteps =
+    typeof metrics?.maxSteps === 'number' && Number.isFinite(metrics.maxSteps) && metrics.maxSteps > 0
+      ? Math.trunc(metrics.maxSteps)
+      : 15;
+  const safeZeroTokenSteps =
+    typeof metrics?.zeroTokenSteps === 'number' && Number.isFinite(metrics.zeroTokenSteps)
+      ? Math.max(0, Math.trunc(metrics.zeroTokenSteps))
+      : 0;
+  const safeHealedSteps =
+    typeof metrics?.healedSteps === 'number' && Number.isFinite(metrics.healedSteps)
+      ? Math.max(0, Math.trunc(metrics.healedSteps))
+      : 0;
+  const safeVisionSteps =
+    typeof metrics?.visionSteps === 'number' && Number.isFinite(metrics.visionSteps)
+      ? Math.max(0, Math.trunc(metrics.visionSteps))
+      : 0;
+  const safeVoiceInterrupts =
+    typeof metrics?.voiceInterrupts === 'number' && Number.isFinite(metrics.voiceInterrupts)
+      ? Math.max(0, Math.trunc(metrics.voiceInterrupts))
+      : 0;
+  const safeGuardianAlerts =
+    typeof metrics?.guardianAlerts === 'number' && Number.isFinite(metrics.guardianAlerts)
+      ? Math.max(0, Math.trunc(metrics.guardianAlerts))
+      : 0;
+
   const totalRecorded = timeline.length;
+  const zeroTokenDenominator = Math.max(totalRecorded, safeZeroTokenSteps);
   const zeroTokenRatio =
-    totalRecorded > 0
-      ? Math.round(
-          (metrics.zeroTokenSteps / Math.max(totalRecorded, metrics.zeroTokenSteps)) * 100,
-        )
+    zeroTokenDenominator > 0
+      ? Math.round((safeZeroTokenSteps / zeroTokenDenominator) * 100)
       : 0;
   const avgDurationMs =
     totalRecorded > 0
-      ? Math.round(timeline.reduce((acc, item) => acc + item.durationMs, 0) / totalRecorded)
+      ? Math.round(
+          timeline.reduce(
+            (acc, item) =>
+              acc +
+              (typeof item.durationMs === 'number' && Number.isFinite(item.durationMs)
+                ? Math.max(0, item.durationMs)
+                : 0),
+            0,
+          ) / totalRecorded,
+        )
       : 0;
 
   return (
@@ -86,7 +123,7 @@ export const TelemetryTimeline: React.FC<TelemetryTimelineProps> = ({
         </div>
 
         <span className="rounded-lg border border-[#1F2633] bg-[#0B0E14] px-2.5 py-1 font-mono text-[11px] text-slate-300">
-          Step {metrics.currentStep}/{metrics.maxSteps}
+          Step {safeCurrentStep}/{safeMaxSteps}
         </span>
       </div>
 
@@ -98,7 +135,7 @@ export const TelemetryTimeline: React.FC<TelemetryTimelineProps> = ({
             <span>0-Token</span>
           </div>
           <div className="mt-1 flex items-baseline gap-1 font-mono">
-            <span className="text-base font-bold text-emerald-400">{metrics.zeroTokenSteps}</span>
+            <span className="text-base font-bold text-emerald-400">{safeZeroTokenSteps}</span>
             <span className="text-[10.5px] text-slate-500">({zeroTokenRatio}%)</span>
           </div>
         </div>
@@ -109,7 +146,7 @@ export const TelemetryTimeline: React.FC<TelemetryTimelineProps> = ({
             <span>Voice Cut</span>
           </div>
           <div className="mt-1 font-mono text-base font-bold text-[#7DD3FC]">
-            {metrics.voiceInterrupts ?? 0}
+            {safeVoiceInterrupts}
           </div>
         </div>
 
@@ -119,7 +156,7 @@ export const TelemetryTimeline: React.FC<TelemetryTimelineProps> = ({
             <span>Guardian</span>
           </div>
           <div className="mt-1 font-mono text-base font-bold text-rose-300">
-            {metrics.guardianAlerts ?? 0}
+            {safeGuardianAlerts}
           </div>
         </div>
 
@@ -129,10 +166,10 @@ export const TelemetryTimeline: React.FC<TelemetryTimelineProps> = ({
             <span>Healed / SoM</span>
           </div>
           <div className="mt-1 flex items-center gap-1 font-mono text-base font-bold">
-            <span className="text-amber-300">{metrics.healedSteps}</span>
+            <span className="text-amber-300">{safeHealedSteps}</span>
             <span className="text-xs text-slate-600">/</span>
             <Eye className="h-3 w-3 text-[#38BDF8]" />
-            <span className="text-[#38BDF8]">{metrics.visionSteps}</span>
+            <span className="text-[#38BDF8]">{safeVisionSteps}</span>
           </div>
         </div>
 

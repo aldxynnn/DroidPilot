@@ -238,7 +238,11 @@ export const VisualSkillBuilder: React.FC<VisualSkillBuilderProps> = ({
     hydrateSteps(initialDocument ?? DEFAULT_STUDIO_DOCUMENT),
   );
   const [dragIndex, setDragIndex] = useState<number | null>(null);
-  const [qrDataUrl, setQrDataUrl] = useState('');
+  const [qrState, setQrState] = useState<
+    | { status: 'loading' }
+    | { status: 'ready'; dataUrl: string }
+    | { status: 'error'; message: string }
+  >({ status: 'loading' });
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -303,6 +307,7 @@ export const VisualSkillBuilder: React.FC<VisualSkillBuilderProps> = ({
 
   useEffect(() => {
     let active = true;
+    setQrState({ status: 'loading' });
     QRCode.toDataURL(compactJson, {
       errorCorrectionLevel: 'L',
       margin: 2,
@@ -313,10 +318,15 @@ export const VisualSkillBuilder: React.FC<VisualSkillBuilderProps> = ({
       },
     })
       .then((url) => {
-        if (active) setQrDataUrl(url);
+        if (active) setQrState({ status: 'ready', dataUrl: url });
       })
-      .catch(() => {
-        if (active) setQrDataUrl('');
+      .catch((err) => {
+        if (!active) return;
+        const message =
+          err instanceof Error && err.message.toLowerCase().includes('big')
+            ? 'JSON payload exceeds QR capacity. Use Copy, Export, or Push to Android Bridge.'
+            : 'Unable to render QR code for this payload. Use Copy, Export, or Push to Android Bridge.';
+        setQrState({ status: 'error', message });
       });
     return () => {
       active = false;
@@ -945,12 +955,22 @@ export const VisualSkillBuilder: React.FC<VisualSkillBuilderProps> = ({
             </div>
 
             <div className="my-3 rounded-xl border border-[#38BDF8]/35 bg-[#0B0E14] p-2.5 shadow-[0_0_24px_rgba(56,189,248,0.12)]">
-              {qrDataUrl ? (
+              {qrState.status === 'ready' ? (
                 <img
-                  src={qrDataUrl}
+                  src={qrState.dataUrl}
                   alt="Live generated DroidPilot Skill QR Code"
                   className="h-44 w-44 rounded-lg"
                 />
+              ) : qrState.status === 'error' ? (
+                <div className="flex h-44 w-44 flex-col items-center justify-center gap-2 px-3 text-center">
+                  <AlertCircle className="h-5 w-5 text-amber-400" />
+                  <span className="font-mono text-[11px] font-bold text-amber-300">
+                    QR Unavailable
+                  </span>
+                  <span className="text-[10.5px] leading-snug text-slate-400">
+                    {qrState.message}
+                  </span>
+                </div>
               ) : (
                 <div className="flex h-44 w-44 items-center justify-center font-mono text-xs text-slate-500">
                   Generating QR...
@@ -958,7 +978,7 @@ export const VisualSkillBuilder: React.FC<VisualSkillBuilderProps> = ({
               )}
             </div>
             <p className="text-center text-[11px] leading-relaxed text-slate-400">
-              Updates live as you edit steps. Scan on Android or push over loopback WebSocket (<code className="text-slate-200">127.0.0.1:8765</code>). All pushed skills remain enforced by <strong className="text-slate-200">SafetyGuard</strong>.
+              Updates live as you edit steps. Click <strong className="text-slate-200">Copy</strong> (or decode this QR on your phone) and paste into Android <strong className="text-slate-200">Skills → Import JSON</strong>, or push directly over loopback WebSocket (<code className="text-slate-200">127.0.0.1:8765</code>). All imported skills remain enforced by <strong className="text-slate-200">SafetyGuard</strong>.
             </p>
           </div>
 

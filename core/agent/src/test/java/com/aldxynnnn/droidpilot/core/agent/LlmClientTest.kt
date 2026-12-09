@@ -5,12 +5,19 @@ import com.aldxynnnn.droidpilot.core.model.CompressedScreen
 import com.aldxynnnn.droidpilot.core.model.ConnectionTestResult
 import com.aldxynnnn.droidpilot.core.model.LlmMode
 import com.aldxynnnn.droidpilot.core.model.LlmProviderConfig
+import com.aldxynnnn.droidpilot.core.model.SetOfMarkItem
 import com.aldxynnnn.droidpilot.core.model.UiNode
+import com.aldxynnnn.droidpilot.core.model.VisionCapturePayload
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -805,5 +812,144 @@ class LlmClientTest {
             runCatching { server.close() }
             acceptThread.interrupt()
         }
+    }
+
+    @Test
+    fun `managed proxy sends visionMarks legend with bounds and coordinates during Vision Fallback`() = runBlocking {
+        var capturedBody = ""
+        val client = buildClient { request, body ->
+            capturedBody = body
+            jsonResponse(
+                request = request,
+                code = 200,
+                body = """
+                    {
+                      "thought": "Ketuk marker [2] pada WebView checkout",
+                      "action": "CLICK",
+                      "targetNodeId": 2,
+                      "text": null,
+                      "requiresConfirmation": false
+                    }
+                """.trimIndent(),
+            )
+        }
+
+        val visionPayload = VisionCapturePayload(
+            imageBase64 = "ZmFrZS1qcGVnLWJ5dGVz",
+            mimeType = VisionCapturePayload.MIME_JPEG,
+            width = 720,
+            height = 1280,
+            marks = listOf(
+                SetOfMarkItem(
+                    markId = 1,
+                    bounds = listOf(40, 120, 320, 220),
+                    label = "Promo Banner",
+                    sourceNodeId = 10,
+                    isSyntheticGrid = false,
+                ),
+                SetOfMarkItem(
+                    markId = 2,
+                    bounds = listOf(360, 500, 680, 620),
+                    label = "Region R2C2",
+                    sourceNodeId = null,
+                    isSyntheticGrid = true,
+                ),
+            ),
+            reason = "Opaque WebView surface",
+        )
+
+        val response = client.planNextActionWithVision(
+            config = LlmProviderConfig(
+                mode = LlmMode.MANAGED_PROXY,
+                proxyUrl = "https://droidpilot.workers.dev",
+                deviceId = "dev-vision-1",
+            ),
+            goal = "Ketuk tombol lanjut pada WebView",
+            screen = sampleScreen,
+            visionPayload = visionPayload,
+            history = emptyList(),
+            currentStep = 3,
+            maxSteps = 15,
+            failureContext = "Previous text click missed opaque WebView",
+        )
+
+        val root = Json.parseToJsonElement(capturedBody).jsonObject
+        assertEquals("ZmFrZS1qcGVnLWJ5dGVz", root["visionImageBase64"]?.jsonPrimitive?.content)
+        assertEquals("image/jpeg", root["visionMimeType"]?.jsonPrimitive?.content)
+        val marks = root["visionMarks"]?.jsonArray
+        assertTrue("Expected visionMarks array in proxy payload", marks != null && marks.size == 2)
+        val firstMark = marks!![0].jsonObject
+        assertEquals(1, firstMark["markId"]?.jsonPrimitive?.int)
+        assertEquals("Promo Banner", firstMark["label"]?.jsonPrimitive?.content)
+        assertEquals(180, firstMark["centerX"]?.jsonPrimitive?.int)
+        assertEquals(170, firstMark["centerY"]?.jsonPrimitive?.int)
+        assertEquals(10, firstMark["sourceNodeId"]?.jsonPrimitive?.int)
+
+        val secondMark = marks[1].jsonObject
+        assertEquals(2, secondMark["markId"]?.jsonPrimitive?.int)
+        assertEquals("Region R2C2", secondMark["label"]?.jsonPrimitive?.content)
+        assertEquals(520, secondMark["centerX"]?.jsonPrimitive?.int)
+        assertEquals(560, secondMark["centerY"]?.jsonPrimitive?.int)
+        assertEquals("true", secondMark["isSyntheticGrid"]?.jsonPrimitive?.content)
+        assertEquals(2, response.action.targetNodeId)
+    }
+
+    @Test
+    fun `managed proxy truncates goal and failureContext safely under proxy 2000-char limit`() = runBlocking {
+        val capturedGoals = mutableListOf<String>()
+        val client = buildClient { request, body ->
+            val root = Json.parseToJsonElement(body).jsonObject
+            capturedGoals += root["goal"]?.jsonPrimitive?.content.orEmpty()
+            jsonResponse(
+                request = request,
+                code = 200,
+                body = """{"thought":"OK","action":"WAIT","targetNodeId":null,"text":null,"requiresConfirmation":false}""",
+            )
+        }
+
+        val proxyConfig = LlmProviderConfig(
+            mode = LlmMode.MANAGED_PROXY,
+            proxyUrl = "https://droidpilot.workers.dev",
+            deviceId = "dev-goal-cap",
+        )
+
+        val hugeGoal = "Cari produk terbaik " + "A".repeat(2_400)
+        val hugeFailureContext = "LIVE_VOICE_CORRECTION: ganti ke warna hitam " + "B".repeat(1_200)
+
+        client.planNextActionWithContext(
+            config = proxyConfig,
+            goal = hugeGoal,
+            screen = sampleScreen,
+            history = emptyList(),
+            currentStep = 2,
+            maxSteps = 15,
+            failureContext = hugeFailureContext,
+        )
+
+        client.planNextAction(
+            config = proxyConfig,
+            goal = hugeGoal,
+            screen = sampleScreen,
+            history = emptyList(),
+            currentStep = 1,
+            maxSteps = 15,
+        )
+
+        assertEquals(2, capturedGoals.size)
+        capturedGoals.forEach { sentGoal ->
+            assertTrue(
+                "Proxy goal length (${sentGoal.length}) must stay <= 2000 (MAX_GOAL_LENGTH)",
+                sentGoal.length <= 2_000,
+            )
+            assertTrue(
+                "Proxy goal length (${sentGoal.length}) must stay <= MAX_PROXY_GOAL_LENGTH",
+                sentGoal.length <= LlmClient.MAX_PROXY_GOAL_LENGTH,
+            )
+            assertTrue(sentGoal.isNotBlank())
+        }
+        assertTrue(
+            "Voice/failure context should be preserved when goal is truncated",
+            capturedGoals[0].contains("LIVE_VOICE_CORRECTION"),
+        )
     }
 }

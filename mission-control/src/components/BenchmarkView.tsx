@@ -65,7 +65,7 @@ export const BenchmarkView: React.FC = () => {
                 20-Scenario Deterministic Benchmark Suite
               </h2>
               <p className="text-xs text-slate-400">
-                Verified by JUnit <code className="text-[#7DD3FC]">DroidPilotBenchmarkSuiteTest</code> — Baseline Pure-LLM vs DroidPilot Hybrid v2.0
+                Verified by JUnit <code className="text-[#7DD3FC]">DroidPilotBenchmarkSuiteTest</code> — Baseline Pure-LLM vs DroidPilot Hybrid v3.0
               </p>
             </div>
           </div>
@@ -111,7 +111,7 @@ export const BenchmarkView: React.FC = () => {
                 <th className="px-4 py-2.5">Scenario Suite</th>
                 <th className="px-4 py-2.5 text-center">Count</th>
                 <th className="px-4 py-2.5 text-center">Baseline Pure-LLM</th>
-                <th className="px-4 py-2.5 text-center">DroidPilot v2.0</th>
+                <th className="px-4 py-2.5 text-center">DroidPilot v3.0</th>
                 <th className="px-4 py-2.5 text-right">0-Token Ratio</th>
                 <th className="px-4 py-2.5">Key Architecture Advantage</th>
               </tr>

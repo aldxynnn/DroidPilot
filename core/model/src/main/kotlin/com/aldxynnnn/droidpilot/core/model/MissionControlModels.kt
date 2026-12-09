@@ -86,10 +86,15 @@ data class PendingSafetyPayload(
 
 @Serializable
 data class MissionControlMetrics(
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
     val currentStep: Int = 0,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
     val maxSteps: Int = AppSettings.DEFAULT_MAX_STEPS,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
     val zeroTokenSteps: Int = 0,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
     val healedSteps: Int = 0,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
     val visionSteps: Int = 0,
 )
 

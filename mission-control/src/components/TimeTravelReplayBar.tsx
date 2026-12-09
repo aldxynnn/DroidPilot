@@ -43,6 +43,27 @@ function getMarkerDotColor(source: StepTelemetrySource): string {
   }
 }
 
+function getSourcePillLabel(source: StepTelemetrySource): string {
+  switch (source) {
+    case 'ZERO_TOKEN':
+      return '0-Tok';
+    case 'AI_PLAN':
+      return 'AI Plan';
+    case 'AI_HEALED':
+      return 'Healed';
+    case 'VISION_SOM':
+      return 'SoM';
+    case 'VOICE_INTERRUPT':
+      return 'Voice';
+    case 'GUARDIAN_LOCAL':
+      return 'Guardian';
+    case 'SAFETY':
+      return 'Safety';
+    case 'RESEARCH':
+      return 'Research';
+  }
+}
+
 export const TimeTravelReplayBar: React.FC<TimeTravelReplayBarProps> = ({
   frames,
   replayIndex,
@@ -189,17 +210,7 @@ export const TimeTravelReplayBar: React.FC<TimeTravelReplayBarProps> = ({
                     <span className={`h-2 w-2 rounded-full ${getMarkerDotColor(frame.entry.source)}`} />
                     <span>#{idx + 1}</span>
                     <span className="hidden sm:inline">
-                      {frame.entry.source === 'VOICE_INTERRUPT'
-                        ? 'Voice'
-                        : frame.entry.source === 'GUARDIAN_LOCAL'
-                          ? 'Guardian'
-                          : frame.entry.source === 'VISION_SOM'
-                            ? 'SoM'
-                            : frame.entry.source === 'AI_HEALED'
-                              ? 'Healed'
-                              : frame.entry.source === 'SAFETY'
-                                ? 'Safety'
-                                : '0-Tok'}
+                      {getSourcePillLabel(frame.entry.source)}
                     </span>
                   </button>
                 );
