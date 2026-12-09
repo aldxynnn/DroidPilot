@@ -68,7 +68,7 @@ class MissionControlV3ProtocolTest {
         val decodedVoice = MissionControlProtocol.json.decodeFromString<MissionControlEvent>(voiceJson)
 
         assertEquals(MissionControlEventType.VOICE_INTERRUPT, decodedVoice.type)
-        assertEquals("3.0.0", decodedVoice.appVersion)
+        assertEquals("3.0.1", decodedVoice.appVersion)
         assertEquals(BrainGraphNode.VOICE_INTERRUPT, decodedVoice.activeNode)
         assertEquals(StepTelemetrySource.VOICE_INTERRUPT, decodedVoice.stepSource)
         assertEquals("Siap, beralih ke opsi hitam.", decodedVoice.voiceInterrupt?.spokenAcknowledgment)

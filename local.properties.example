@@ -1,0 +1,13 @@
+# DroidPilot local configuration template
+# Copy this file to `local.properties` (which is gitignored) and fill in your local paths.
+# NEVER commit `local.properties`, API keys, or release keystore credentials.
+
+# Path to your local Android SDK installation:
+# Windows example: sdk.dir=C\:\\Users\\<your-user>\\AppData\\Local\\Android\\Sdk
+# macOS example:   sdk.dir=/Users/<your-user>/Library/Android/sdk
+# Linux example:   sdk.dir=/home/<your-user>/Android/Sdk
+sdk.dir=/path/to/your/Android/Sdk
+
+# Managed Cloudflare Workers proxy URL used as BuildConfig.DEFAULT_PROXY_URL.
+# Leave blank to fall back to the placeholder URL in app/build.gradle.kts, or set your deployed Worker URL:
+DEFAULT_PROXY_URL=https://droidpilot-proxy.<your-subdomain>.workers.dev

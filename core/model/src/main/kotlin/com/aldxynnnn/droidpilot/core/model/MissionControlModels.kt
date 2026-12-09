@@ -117,7 +117,7 @@ data class MeshHandshakePayload(
     @EncodeDefault(EncodeDefault.Mode.ALWAYS)
     val device: String = "android",
     @EncodeDefault(EncodeDefault.Mode.ALWAYS)
-    val appVersion: String = "3.0.0",
+    val appVersion: String = "3.0.1",
     @EncodeDefault(EncodeDefault.Mode.ALWAYS)
     val protocolVersion: String = "3.1",
     @EncodeDefault(EncodeDefault.Mode.ALWAYS)
@@ -208,7 +208,7 @@ enum class MissionControlEventType {
 data class MissionControlEvent(
     val type: MissionControlEventType,
     val timestamp: Long = System.currentTimeMillis(),
-    val appVersion: String = "3.0.0",
+    val appVersion: String = "3.0.1",
     val deviceModel: String? = null,
     val taskRunId: Long? = null,
     val goal: String? = null,

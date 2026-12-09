@@ -25,7 +25,7 @@ import kotlinx.serialization.json.Json
 object MeshArtifactFactory {
 
     const val SOURCE_DEVICE_ANDROID = "android"
-    const val APP_VERSION = "3.0.0"
+    const val APP_VERSION = "3.0.1"
     const val PROTOCOL_VERSION = "3.1"
     const val MODE_SKILL_REPLAY = "SKILL_REPLAY"
     private const val MAX_STEP_SUMMARIES = 50

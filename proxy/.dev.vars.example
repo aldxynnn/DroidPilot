@@ -1,0 +1,8 @@
+# Local Wrangler development secrets template for `proxy/` (`npm run dev`).
+# Copy this file to `proxy/.dev.vars` (gitignored) for local testing.
+# For production deployment, ALWAYS use Cloudflare Worker Secrets instead:
+#   npx wrangler secret put GEMINI_API_KEY
+#   npx wrangler secret put GROQ_API_KEY
+
+GEMINI_API_KEY=your_google_ai_studio_gemini_api_key_here
+GROQ_API_KEY=your_optional_groq_fallback_api_key_here

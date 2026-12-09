@@ -72,7 +72,7 @@ export function App() {
         };
       case 'simulation':
         return {
-          label: 'True Jarvis v3.0 Studio',
+          label: 'True Jarvis v3.0.1 Studio',
           dot: 'bg-[#38BDF8] animate-pulse',
           cls: 'border-[#38BDF8]/40 bg-[#38BDF8]/15 text-[#7DD3FC]',
         };
@@ -101,7 +101,7 @@ export function App() {
                   DroidPilot Studio
                 </h1>
                 <span className="rounded-md border border-[#38BDF8]/40 bg-[#38BDF8]/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#7DD3FC]">
-                  v3.0
+                  v3.0.1
                 </span>
               </div>
               <p className="hidden text-[11px] text-slate-400 xl:block">

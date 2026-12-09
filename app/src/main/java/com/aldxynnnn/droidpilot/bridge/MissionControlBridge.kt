@@ -47,7 +47,7 @@ data class MissionControlBridgeStatus(
 }
 
 /**
- * Server WebSocket lokal ringan (**Real-Time Mission Control Bridge** v2.0) untuk DroidPilot Android.
+ * Server WebSocket lokal ringan (**Real-Time Mission Control Bridge** v3.0.1) untuk DroidPilot Android.
  *
  * Keamanan ketat:
  * - **WAJIB** hanya bind ke loopback `127.0.0.1` (tidak dapat diakses perangkat lain di Wi-Fi;
@@ -347,7 +347,7 @@ class MissionControlBridge(
                 type = MissionControlEventType.HELLO,
                 deviceModel = deviceModelProvider(),
                 protocolVersion = MissionControlProtocol.MESH_PROTOCOL_VERSION,
-                message = "Connected to DroidPilot v3.0 Mission Control Bridge (${MissionControlProtocol.LOOPBACK_BIND_HOST}:${_status.value.port}).",
+                message = "Connected to DroidPilot v3.0.1 Mission Control Bridge (${MissionControlProtocol.LOOPBACK_BIND_HOST}:${_status.value.port}).",
             )
             activeSession.sendText(MissionControlProtocol.encodeEvent(helloEvent))
 

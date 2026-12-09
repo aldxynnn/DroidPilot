@@ -124,7 +124,7 @@ class MissionControlMeshProtocolTest {
 
                 // Pastikan seluruh field wajib (termasuk nilai default) benar-benar hadir di wire JSON untuk GhostOS
                 assertEquals("android", payloadObj["device"]?.jsonPrimitive?.content)
-                assertEquals("3.0.0", payloadObj["appVersion"]?.jsonPrimitive?.content)
+                assertEquals("3.0.1", payloadObj["appVersion"]?.jsonPrimitive?.content)
                 assertEquals("3.1", payloadObj["protocolVersion"]?.jsonPrimitive?.content)
                 assertEquals("true", payloadObj["accessibilityReady"]?.jsonPrimitive?.content)
                 assertEquals("true", payloadObj["guardianEnabled"]?.jsonPrimitive?.content)

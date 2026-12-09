@@ -1,11 +1,11 @@
-# DroidPilot v3.0 — True Jarvis
+# DroidPilot v3.0.1 — True Jarvis
 
 **Interruptible Live Voice Co-Pilot, Zero-Token Anti-Scam Screen Guardian, Multimodal Set-of-Mark Vision Fallback, Self-Healing Semantic Skills & Mission Control Studio**
 
 [![CI](https://github.com/aldxynnn/DroidPilot/actions/workflows/ci.yml/badge.svg)](https://github.com/aldxynnn/DroidPilot/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/Release-v3.0.0-38BDF8)](https://github.com/aldxynnn/DroidPilot/releases/tag/v3.0.0)
+[![Release](https://img.shields.io/badge/Release-v3.0.1-38BDF8)](https://github.com/aldxynnn/DroidPilot/releases/tag/v3.0.1)
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Mission%20Control%20Studio-000000?logo=vercel&logoColor=white)](https://droidpilot-mission-control.vercel.app)
-[![Unit Tests](https://img.shields.io/badge/Unit%20Tests-115%20Passing-10B981)](https://github.com/aldxynnn/DroidPilot/actions/workflows/ci.yml)
+[![Unit Tests](https://img.shields.io/badge/Unit%20Tests-146%20Passing-10B981)](https://github.com/aldxynnn/DroidPilot/actions/workflows/ci.yml)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
 ![React + Vite](https://img.shields.io/badge/Mission%20Control-React%2019%20%2B%20Vite-61DAFB?logo=react&logoColor=white)
@@ -14,12 +14,12 @@
 
 DroidPilot is a modular, security-hardened Android AI execution agent and studio built on `AccessibilityService`, deterministic local reliability engines, **Interruptible Mid-Flight Voice Barge-In ("True Jarvis")**, **Zero-Token Real-Time Anti-Scam Screen Guardian**, **Set-of-Mark (SoM) multimodal Vision Fallback**, and **Web Mission Control Studio**. It resolves start-state mismatches and benign pop-ups at **0 tokens**, lets you interrupt and steer the agent mid-flight by voice without restarting from scratch, protects against APK sideloading and OTP/PIN phishing 100% on-device with zero cloud data transfer, replays **Teach-by-Showing Semantic Skills** with **Persistent Room DB Self-Healing**, and enforces a non-bypassable three-layer **SafetyGuard**.
 
-> **Live Web Mission Control Studio v3.0:** [**Launch on Vercel (droidpilot-mission-control.vercel.app)**](https://droidpilot-mission-control.vercel.app) — explore **Visual Skill Builder**, **Time-Travel Session Replay**, and **True Jarvis & Guardian Live Simulation** in any browser (zero hardware required).  
-> **Get Android APK (v3.0.0):** [**Download DroidPilot-v3.0.0.apk**](https://github.com/aldxynnn/DroidPilot/releases/tag/v3.0.0) for Android 10+ (API 29+).
+> **Live Web Mission Control Studio v3.0.1:** [**Launch on Vercel (droidpilot-mission-control.vercel.app)**](https://droidpilot-mission-control.vercel.app) — explore **Visual Skill Builder**, **Time-Travel Session Replay**, and **True Jarvis & Guardian Live Simulation** in any browser (zero hardware required).  
+> **Get Android APK (v3.0.1):** [**Download DroidPilot-v3.0.1.apk**](https://github.com/aldxynnn/DroidPilot/releases/tag/v3.0.1) for Android 10+ (API 29+).
 
 ---
 
-## What's New in v3.0.0 ("True Jarvis")
+## What's New in v3.0.1 ("True Jarvis")
 
 ### 1. Interruptible Live Voice Co-Pilot — Mid-Flight Barge-In (`core/agent/voice`, `app`)
 - **Atomic Mid-Flight Cancellation (`MidFlightInterruptCoordinator`):** Speak or tap **Potong** (*Potong & Koreksi*) on the Floating Dynamic Pill HUD while a mission is running (e.g., *"Tunggu, jangan yang itu, pilih yang warna hitam"* or *"Batal, kembali ke halaman awal"*). Active flight tokens are invalidated atomically so any queued or in-flight step is aborted safely **before** executing on the device.
@@ -36,11 +36,11 @@ DroidPilot is a modular, security-hardened Android AI execution agent and studio
 - **Instant Guardian HUD Alert:** Displays a high-contrast Tactile Flagship alert card in `FloatingHudManager` with **Kembali Aman** (executes safe `HOME`/`BACK` return) and **Abaikan Sekali** (scoped once to the current `screenHash`).
 - **Strict Zero-Leak Sanitization (`GuardianSanitizer`):** Sensitive digits (OTP, PIN, CVV, card numbers) and raw screen text are **never** written to logs, alert descriptions, cloud servers, or WebSocket telemetry.
 
-### 3. Mission Control Studio v3.0 (`mission-control/`, `app/bridge`)
-- **Visual Skill Builder:** Interactive visual editor to create, edit, and drag/reorder steps (`OPEN_APP`, `CLICK`, `TYPE` with `{{var}}` variable pills, `SCROLL`, `SAFETY_GATE`), complete with a real-time Android Schema v1 JSON validator, JSON copy/export, live QR Code generator, and **Push to Android** over loopback WebSocket.
+### 3. Mission Control Studio v3.0.1 (`mission-control/`, `app/bridge`)
+- **Visual Skill Builder:** Interactive visual editor to create, edit, and drag/reorder steps (`OPEN_APP`, `CLICK`, `TYPE` with `{{var}}` variable pills, `SCROLL`, `SAFETY_GATE`), complete with a real-time Android Schema v1 JSON validator, JSON copy/export, live QR Code generator (decode on phone or copy JSON, then paste into Android **Skills → Import JSON**), and direct **Push to Android** (`IMPORT_SKILL`) over loopback WebSocket.
 - **Time-Travel Session Replay:** Interactive timeline scrubber (`Play`/`Pause`, `Prev`/`Next` frame stepping, color-coded event pills) to inspect every chronological frame—Brain Graph node transitions, before/after **UI Diff**, Set-of-Mark box, `0-Token` vs `AI Healed` steps, **Voice Interrupt** barge-in moments, **Screen Guardian** alerts, and **Safety Gate** decisions.
 - **True Jarvis & Guardian Live Simulation:** Expanded interactive browser simulation showcasing mid-flight Voice Barge-In, Zero-Token Anti-Scam Guardian Alert (`Kembali Aman` / `Abaikan Sekali`), AI Self-Healing, Vision Set-of-Mark, Cross-App Research, and Safety Gate approval.
-- **Extended Hardened Bridge Protocol (`MissionControlBridge` v3.0):** Adds `VOICE_INTERRUPT` and sanitized `GUARDIAN_ALERT` events/commands while remaining strictly bound to loopback `127.0.0.1` with 192-bit cryptographic token authentication and non-bypassable `SafetyGuard` enforcement.
+- **Extended Hardened Bridge Protocol (`MissionControlBridge` v3.0.1 + GhostOS Mesh v3.1 Protocol):** Adds `VOICE_INTERRUPT` and sanitized `GUARDIAN_ALERT` events/commands alongside Android-side **GhostOS Cross-Device Mesh v3.1** protocol support (`PING_MESH` → `MESH_HANDSHAKE`, `RUN_SKILL`, and sanitized `MESH_ARTIFACT`), while remaining strictly bound to loopback `127.0.0.1` with 192-bit cryptographic token authentication and non-bypassable `SafetyGuard` enforcement. *(Note: Dedicated Cross-Device Mesh UI controls in Web Mission Control Studio are not yet added in v3.0.1.)*
 
 ---
 
@@ -95,19 +95,23 @@ flowchart LR
 
 ---
 
-## Core Platform Capabilities (v0.1.0 – v3.0.0)
+## Core Platform Capabilities (v0.1.0 – v3.0.1)
 
-- **Interruptible Live Voice Co-Pilot (v3.0):** Atomic mid-flight barge-in via `MidFlightInterruptCoordinator` & `LiveVoiceSessionController`, live re-plan from the current screen without restart, spoken TTS acknowledgment, and offline `MockAiProvider` debug simulation.
-- **Zero-Token Anti-Scam Screen Guardian (v3.0):** Passive on-device `ScreenGuardianEngine` protecting against APK sideloads, coerced OTP/PIN/CVV phishing, and urgent transfer scams at 0 tokens with Instant Guardian HUD alerts (**Kembali Aman** / **Abaikan Sekali**) and strict redaction.
-- **Mission Control Studio & Loopback Bridge (v2.0 – v3.0):** React 19 + Vite + TypeScript + Tailwind CSS Studio featuring **Visual Skill Builder**, **Time-Travel Session Replay**, **Live AI Brain Graph**, **Skill Hub & QR Share**, and **20-Scenario Benchmark** over a hardened loopback (`127.0.0.1`) RFC 6455 WebSocket bridge.
-- **Multimodal Vision Fallback — Set-of-Mark (v2.0):** API 30+ `ScreenVisionCapture`, deterministic `SetOfMarkAnnotator` (`[1]..[N]`), and automatic `VisionFallbackPolicy` escalation on opaque WebView/Canvas screens or 2× text healing failure.
+- **Interruptible Live Voice Co-Pilot (v3.0+):** Atomic mid-flight barge-in via `MidFlightInterruptCoordinator` & `LiveVoiceSessionController`, live re-plan from the current screen without restart, spoken TTS acknowledgment, and offline `MockAiProvider` debug simulation.
+- **Zero-Token Anti-Scam Screen Guardian (v3.0+):** Passive on-device `ScreenGuardianEngine` protecting against APK sideloads, coerced OTP/PIN/CVV phishing, and urgent transfer scams at 0 tokens with Instant Guardian HUD alerts (**Kembali Aman** / **Abaikan Sekali**) and strict redaction.
+- **Mission Control Studio & Loopback Bridge (v2.0 – v3.0.1):** React 19 + Vite + TypeScript + Tailwind CSS Studio featuring **Visual Skill Builder**, **Time-Travel Session Replay**, **Live AI Brain Graph**, **Skill Hub & QR Share** (import on Android via **Skills → Import JSON** copy/paste or direct WebSocket `IMPORT_SKILL` push), and **20-Scenario Benchmark** over a hardened loopback (`127.0.0.1`) RFC 6455 WebSocket bridge.
+- **GhostOS Cross-Device Mesh Protocol (v3.1 Protocol on Android Bridge):** Android `MissionControlBridge` / `MissionControlProtocol` / `MeshArtifactFactory` already support `PING_MESH` → `MESH_HANDSHAKE`, `RUN_SKILL`, and sanitized `MESH_ARTIFACT` events; a dedicated Mesh management UI in Web Mission Control Studio is not yet included in v3.0.1.
+- **Multimodal Vision Fallback — Set-of-Mark (v2.0+):** API 30+ `ScreenVisionCapture`, deterministic `SetOfMarkAnnotator` (`[1]..[N]`), and automatic `VisionFallbackPolicy` escalation on opaque WebView/Canvas screens or 2× text healing failure, wired end-to-end through the Cloudflare Workers proxy.
 - **Zero-Token Reliability, Live AR Co-Pilot, Self-Healing Skills & Cross-App Research (v1.0 – v1.5):** `StartStateNormalizer`, `LocalPopupInterceptor`, `ActionVerificationEngine`, non-touchable AR focus overlay, Teach-by-Showing `{{var}}` skills persisted in Room DB (`MIGRATION_1_2`), and `ResearchWorkingMemory` with Tactile Flagship Floating Comparison Card.
 
 ---
 
 ## 20-Scenario Deterministic Performance Benchmark
 
-Verified directly by JUnit (`DroidPilotBenchmarkSuiteTest`) across **20 deterministic scenarios** spanning 7 categories, comparing a **Baseline Pure-LLM** agent loop against **DroidPilot Hybrid**:
+Verified directly by JUnit (`DroidPilotBenchmarkSuiteTest`) across **20 deterministic scenarios** spanning 7 categories, comparing a **Baseline Pure-LLM** loop against **DroidPilot Hybrid**:
+
+> [!NOTE]
+> **Methodology Transparency:** The **Baseline Pure-LLM** outcomes and **Avg Task Latency** metrics below come from a **deterministic JUnit simulation model** (`DroidPilotBenchmarkSuite` / `DroidPilotBenchmarkSuiteTest`) designed for reproducible architectural regression testing—**not** a live wall-clock benchmark against external cloud LLM APIs.
 
 | Metric | Baseline Pure-LLM | DroidPilot Hybrid | Delta |
 | :--- | :---: | :---: | :---: |
@@ -136,7 +140,7 @@ Verified directly by JUnit (`DroidPilotBenchmarkSuiteTest`) across **20 determin
 
 ## Security & Privacy Guardrails
 
-DroidPilot v3.0 applies defense-in-depth across device execution, local bridging, privacy protection, and network transport:
+DroidPilot v3.0.1 applies defense-in-depth across device execution, local bridging, privacy protection, and network transport:
 
 - **Zero-Token Local Privacy Shield (`ScreenGuardianEngine` & `GuardianSanitizer`):** Runs 100% locally on-device with zero cloud calls. OTP codes, PINs, CVVs, card numbers, and raw screen contents are never logged, never stored in alert descriptions, and never transmitted over WebSocket or HTTP.
 - **Strict Loopback Binding (`127.0.0.1` Only):** `MissionControlBridge` binds exclusively to `InetAddress.getByName("127.0.0.1")`—never `0.0.0.0`—preventing exposure on shared Wi-Fi networks. Desktop access requires an explicit USB `adb forward` tunnel.
@@ -155,7 +159,7 @@ DroidPilot v3.0 applies defense-in-depth across device execution, local bridging
 ```text
 DroidPilot/
 ├── app/                          # Jetpack Compose UI (CommandHub, Skills, History, Settings),
-│                                 # bridge/ (MissionControlBridge v3, MissionControlProtocol),
+│                                 # bridge/ (MissionControlBridge v3.0.1, MissionControlProtocol + GhostOS Mesh v3.1),
 │                                 # guardian/ (ScreenGuardianMonitor), voice/ (AndroidLiveVoiceAdapter),
 │                                 # overlay/ (FloatingHudManager, ArGuidanceOverlayManager), AgentForegroundService
 ├── core/
@@ -166,17 +170,18 @@ DroidPilot/
 │   ├── safety/                   # Deterministic SafetyGuard (Blocklist, Keyword Gate, Stuck & Budget Guard)
 │   ├── agent/                    # AgentOrchestrator (atomic mid-flight cancel), LlmClient, PromptBuilder, MockAiProvider,
 │   │                             # voice/ (MidFlightInterruptCoordinator, LiveVoiceSessionController),
-│   │                             # guardian/ (ScreenGuardianEngine, GuardianSanitizer),
-│   │                             # recovery/, skills/, research/, vision/, benchmark/ (20 deterministic scenarios)
+│   │                             # guardian/ (ScreenGuardianEngine, GuardianSanitizer), mesh/ (MeshArtifactFactory),
+│   │                             # recovery/, skills/, research/, vision/, benchmark/ (20 deterministic simulation scenarios)
 │   └── data/                     # Room Database v2 (MIGRATION_1_2), SkillJsonCodec, SettingsRepository (Keystore)
-├── mission-control/              # React 19 + Vite + TypeScript + Tailwind CSS Studio v3.0 (Vercel-ready)
+├── mission-control/              # React 19 + Vite + TypeScript + Tailwind CSS Studio v3.0.1 (Vercel-ready)
 │                                 # VisualSkillBuilder, TimeTravelReplayBar, BrainGraph, CommandConsole, SkillHub, Benchmark
-├── proxy/                        # Cloudflare Workers TypeScript proxy with Gemini -> Groq failover + Vision support
+├── proxy/                        # Cloudflare Workers TypeScript proxy with Gemini -> Groq failover + Vision SoM + 50/day quota
 ├── docs/
 │   ├── screenshots/              # Verified v2.0 & v3.0 Mission Control Studio 1440x900 screenshots
-│   └── SPEC.md                   # Technical architecture specification
+│   └── SPEC.md                   # Technical architecture specification (v3.0.1)
+├── local.properties.example      # Template for local Android SDK path & DEFAULT_PROXY_URL
 └── .github/workflows/
-    └── ci.yml                    # GitHub Actions CI (115 Android unit tests, proxy typecheck, mission-control build)
+    └── ci.yml                    # GitHub Actions CI (JDK 25: 146 Android unit tests + lintDebug + assembleDebug, proxy typecheck, web build)
 ```
 
 ---
@@ -184,9 +189,11 @@ DroidPilot/
 ## Quick Start
 
 ### 1. Install the APK (Android 10+ / API 29+)
-Download **`DroidPilot-v3.0.0.apk`** from **[GitHub Releases](https://github.com/aldxynnn/DroidPilot/releases/tag/v3.0.0)** or build from source:
+Download **`DroidPilot-v3.0.1.apk`** from **[GitHub Releases](https://github.com/aldxynnn/DroidPilot/releases/tag/v3.0.1)** or build from source:
 ```bash
-./gradlew assembleDebug
+cp local.properties.example local.properties
+# Fill in sdk.dir and optionally DEFAULT_PROXY_URL in local.properties
+./gradlew :app:assembleDebug
 # Output: app/build/outputs/apk/debug/app-debug.apk
 ```
 Open **DroidPilot → Hub**, enable **Accessibility Service** and **Display Over Other Apps**, and optionally enable **Settings → Zero-Token Screen Guardian** for passive on-device anti-scam protection.
@@ -198,8 +205,9 @@ Open **DroidPilot → Hub**, enable **Accessibility Service** and **Display Over
 - **Offline Mock AI Mode (`BuildConfig.DEBUG`):** Open **Settings → Emulator Dev Kit** and enable **MockAiProvider (0 Kuota API)** to test **Mid-Flight Voice Interrupt**, **Zero-Token Screen Guardian** alert simulation, Auto-Act recovery, Live AR Co-Pilot, Skill Self-Healing, Vision Set-of-Mark, and 3-option Cross-App Research with zero API calls.
 - **Local Emulator Ollama:** In **Settings → AI Connection (BYOK → OpenAI-Compatible)**, tap the **Emulator Ollama (`10.0.2.2:11434`)** preset (no API key required for loopback/emulator endpoints).
 
-### 3. Launch Web Mission Control Studio v3.0 (`mission-control/`)
+### 3. Launch Web Mission Control Studio v3.0.1 (`mission-control/`)
 - **Live Hosted Studio (Zero Setup):** Open [**https://droidpilot-mission-control.vercel.app**](https://droidpilot-mission-control.vercel.app), click **Run Live Simulation**, scrub **Time-Travel Session Replay**, or craft skills in **Visual Skill Builder**.
+- **Import Skills to Android:** Copy JSON from **Visual Skill Builder** or **Skill Hub** (or decode the generated QR code on your phone) and paste it into Android **Skills → Import JSON**, or click **Push to Android** over the loopback WebSocket bridge.
 - **Run Locally:**
 ```bash
 cd mission-control
@@ -219,26 +227,27 @@ npm run dev
 <summary><strong>Developer Verification Commands &amp; Cloudflare Worker Proxy</strong></summary>
 
 ```bash
-# 1. Run all 115 Android unit tests (including Mid-Flight Voice Interrupt, Screen Guardian, v3 Bridge & 20-Scenario Benchmark) & build debug APK
-./gradlew testDebugUnitTest assembleDebug --stacktrace
+# 1. Run all 146 Android unit tests (across :core:model + all Android modules), lint, and debug APK build
+./gradlew :core:model:test testDebugUnitTest :app:lintDebug :app:assembleDebug --stacktrace
 
-# 2. Typecheck & build Web Mission Control Studio v3.0
+# 2. Typecheck & build Web Mission Control Studio v3.0.1
 cd mission-control && npm ci && npm run typecheck && npm run build
 
 # 3. Typecheck Cloudflare Worker Proxy
 cd proxy && npm ci && npm run typecheck
 ```
 
-To deploy your own managed edge proxy on Cloudflare Workers:
+To test locally or deploy your own managed edge proxy on Cloudflare Workers (default `DAILY_LIMIT = "50"`):
 ```bash
 cd proxy
 npm install
+cp .dev.vars.example .dev.vars   # Optional: local `npm run dev` secrets (gitignored)
 npx wrangler login
 npx wrangler secret put GEMINI_API_KEY
 npx wrangler secret put GROQ_API_KEY
 npx wrangler deploy
 ```
-Set `DEFAULT_PROXY_URL=https://droidpilot-proxy.<subdomain>.workers.dev` in root `local.properties`.
+Copy `local.properties.example` to `local.properties` and set `DEFAULT_PROXY_URL=https://droidpilot-proxy.<subdomain>.workers.dev`.
 
 </details>
 
