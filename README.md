@@ -1,106 +1,110 @@
 # DroidPilot
 
-An experimental Android agent that operates apps using `AccessibilityService` and an LLM.
+Experimental Android UI automation agent built on `AccessibilityService`, local skill replay, and LLM planning.
 
-> **Experimental project.** An exploration of AI agents that operate apps through the Android `AccessibilityService` and an LLM. Built to learn; not a production app.
+> **Experimental project.** Built to explore how LLM-driven agents observe mobile UI hierarchies, plan multi-step actions across real Android apps, recover from UI drift, and enforce deterministic safety boundaries. Not a production app.
 
 [![CI](https://github.com/aldxynnn/DroidPilot/actions/workflows/ci.yml/badge.svg)](https://github.com/aldxynnn/DroidPilot/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-0EA5E9)](LICENSE)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white)
 ![Android](https://img.shields.io/badge/Android-10%2B-3DDC84?logo=android&logoColor=white)
 
-**Links:** [Web Studio Demo](https://droidpilot-mission-control.vercel.app) · [Android APK Releases](https://github.com/aldxynnn/DroidPilot/releases) · [Changelog](CHANGELOG.md)
+**Web Studio Demo:** [droidpilot-mission-control.vercel.app](https://droidpilot-mission-control.vercel.app) · **Android APK Releases:** [GitHub Releases](https://github.com/aldxynnn/DroidPilot/releases) · **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
 ---
 
-**What:** An Android app that reads the active UI tree through `AccessibilityService`, plans the next UI action with an LLM (or replays a recorded step), and executes clicks, typing, and scrolling on-device.
+## Overview & Core Design
 
-**Why I built it:** To learn how LLM agents can see a mobile screen, plan multi-step actions on real apps, and where they break in practice (pop-ups, changing UI layouts, and safety risks).
+Running an LLM on every screen frame is slow, fragile when pop-ups appear, and risky around sensitive apps. DroidPilot explores a hybrid loop:
 
-**Core idea**
-- **Observe → Plan → Act:** Compresses the Android accessibility tree into a compact node list, asks an LLM for the next action, executes it, and checks the UI diff.
-- **Reuse recorded steps to save LLM calls:** Saves recurring flows as parameterized skills (`{{var}}`) in Room and handles common pop-ups locally without calling an LLM.
-- **Safety confirmation before risky actions:** Blocks banking, e-wallet, password manager, and authenticator apps, and pauses for manual approval before sensitive buttons (`pay`, `transfer`, `delete`, `OTP`, `PIN`).
-
-**What I learned**
-- Reading accessibility trees reliably is messy — WebViews and custom canvases often lack useful text nodes, which led to trying screenshot-based fallback.
-- Guardrails (app blocklists, step budgets, and explicit confirmation gates) have to live in deterministic code, never in the LLM prompt alone.
-
-**How I built this:** AI-assisted development; I designed the agent loop, safety boundaries, and tested on Android devices and emulators.
+- **Compressed accessibility tree (`Observe → Plan → Act`):** `UiTreeCompressor` distills the active Android accessibility tree (up to 60 relevant nodes), plans the next action via an LLM (or local replay), executes clicks/typing/scrolling, and checks the UI diff (`ActionVerificationEngine`).
+- **Local recovery & recorded skills (no LLM calls on routine steps):** `StartStateNormalizer` and `LocalPopupInterceptor` resolve start-app mismatches and benign dialogs locally, while recurring flows can be saved as parameterized `{{var}}` skills in Room with automatic selector repair when UI layouts drift.
+- **Deterministic three-layer `SafetyGuard`:** Enforced in native code rather than prompts — blocks banking, e-wallet, password manager, and authenticator apps; pauses for explicit user approval before sensitive buttons (`pay`, `transfer`, `checkout`, `delete`, `OTP`, `PIN`); and halts stuck loops via step budgets and `screenHash` cycle detection.
+- **Privacy & transport hygiene:** BYOK API keys are encrypted with Android Keystore (`AES-256-GCM`), the companion WebSocket bridge binds strictly to loopback (`127.0.0.1`) with a 192-bit constant-time session token over USB `adb forward`, and cleartext traffic is disabled globally outside loopback.
 
 ---
 
-## Architecture
+## System Architecture
 
 ```mermaid
 flowchart LR
-    A["1. Observe\nAccessibility Tree Compressor"] --> B["2. Local Recovery\nStart-App & Pop-Up Handling"]
+    A["1. Observe\nUiTreeObserver + Compressor"] --> B["2. Local Recovery\nStartStateNormalizer + PopupInterceptor"]
     B --> S["3. SafetyGuard\nApp Blocklist · Keyword Gate · Step Budget"]
     S --> C{"4. Planner"}
-    C -->|"Recorded Skill"| F["Skill Replay (Room DB)"]
-    C -->|"LLM Step"| D["LLM Planner (Proxy / BYOK / Mock)"]
-    D -->|"Opaque UI Fallback"| V["Vision Fallback (Set-of-Mark)"]
+    C -->|"Recorded Skill"| F["SkillReplayEngine (Room DB)"]
+    C -->|"LLM Step"| D["RoutingAgentPlanner (Proxy / BYOK / Mock)"]
+    D -->|"Opaque UI Fallback"| V["Set-of-Mark Vision Fallback (API 30+)"]
     F --> H["5. ActionExecutor"]
     D --> H
     V --> H
-    H --> I["6. Verify UI Diff"] --> A
+    H --> I["6. ActionVerificationEngine (UI Diff)"] --> A
 ```
 
-Technical details are in [docs/SPEC.md](docs/SPEC.md).
+Full architecture specification is in [docs/SPEC.md](docs/SPEC.md).
 
 ---
 
-## Tech Stack
+## Multi-Module Structure
 
-- **Android:** Kotlin, Jetpack Compose (Material 3), `AccessibilityService`, Room, Android Keystore (`AES-256-GCM`)
-- **Web Companion (`mission-control/`):** React 19, Vite, TypeScript, Tailwind CSS
-- **Optional Proxy (`proxy/`):** Cloudflare Workers (TypeScript)
-- **CI:** GitHub Actions (JUnit, Android Lint, Debug APK, TypeScript checks)
+```text
+DroidPilot/
+├── app/                          # Jetpack Compose UI (CommandHub, Skills, History, Settings),
+│                                 # loopback MissionControlBridge, voice/guardian adapters, overlays
+├── core/
+│   ├── model/                    # Shared agent, selector, vision, safety & protocol contracts
+│   ├── accessibility/            # AgentAccessibilityService, UiTreeCompressor, ActionExecutor,
+│   │                             # SemanticMatcher, SkillRecorder & Set-of-Mark vision capture
+│   ├── safety/                   # Deterministic SafetyGuard (blocklist, keyword gate, step budget)
+│   ├── agent/                    # AgentOrchestrator, LlmClient, PromptBuilder, MockAiProvider,
+│   │                             # recovery/, skills/, voice/, guardian/, vision/, benchmark/
+│   └── data/                     # Room DB (migrations), SkillJsonCodec, Keystore SettingsRepository
+├── mission-control/              # React 19 + Vite + TypeScript companion web studio (Vercel)
+├── proxy/                        # Optional Cloudflare Workers proxy (Gemini → Groq failover)
+├── docs/                         # SPEC.md & screenshots/
+└── .github/workflows/ci.yml      # Android unit tests, lint, debug APK, proxy & web typechecks
+```
 
 ---
 
-## Getting Started
+## Getting Started & Testing
 
-1. Download the APK from [GitHub Releases](https://github.com/aldxynnn/DroidPilot/releases) or build locally:
+1. Download an APK from [GitHub Releases](https://github.com/aldxynnn/DroidPilot/releases) or build from source:
    ```bash
    cp local.properties.example local.properties
    ./gradlew :app:assembleDebug
    ```
-2. On Android 10+, enable **Accessibility Service** and **Display Over Other Apps** for DroidPilot. *(On Android 13+ sideloaded APKs, enable "Allow restricted settings" in App Info first.)*
-3. For offline testing without an API key, enable **MockAiProvider** in **Settings → Emulator Dev Kit**, or point BYOK settings to local Ollama (`10.0.2.2:11434` on emulator).
-
----
-
-## Testing
+2. On Android 10+, enable **Accessibility Service** and **Display Over Other Apps** for DroidPilot. *(On Android 13+ sideloaded APKs, allow restricted settings in App Info first.)*
+3. For offline testing without an API key, enable **MockAiProvider** under **Settings → Emulator Dev Kit**, or use local Ollama (`10.0.2.2:11434` on emulator).
 
 ```bash
+# Run Android unit tests, lint, and debug APK build
 ./gradlew :core:model:test testDebugUnitTest :app:lintDebug :app:assembleDebug
+
+# Typecheck & build companion web studio and proxy
 cd mission-control && npm ci && npm run typecheck && npm run build
-cd proxy && npm ci && npm run typecheck
+cd ../proxy && npm ci && npm run typecheck
 ```
 
 ---
 
-## Extras / Experimental Features
+## Additional Experiments
 
-Over time I added several side experiments into this repo (all kept in the codebase, not core to the basic agent loop):
+Side features explored inside the same repository (outside the core accessibility agent loop):
 
-- **Voice interrupt & live replan:** Mid-flight voice cancellation and spoken correction without restarting the run.
-- **On-device Screen Guardian:** Passive local rules alerting on APK sideload prompts, OTP/PIN phishing, and urgent transfer scams.
-- **Web Mission Control Studio (`mission-control/`):** Browser UI for editing skill JSON, viewing session replay timelines, and connecting over loopback (`127.0.0.1:8765`) via `adb forward` with a 192-bit session token.
-- **Vision fallback (Set-of-Mark):** Screenshot annotation (`[1]..[N]`) for opaque WebViews/canvases.
+- **Mid-flight voice interrupt & live replan:** Cancel and redirect an active run by voice without restarting from the beginning.
+- **On-device Screen Guardian:** Local passive rules warning on APK sideload prompts, OTP/PIN phishing, and urgent transfer scams (zero cloud calls, redacted telemetry).
+- **Web Mission Control Studio (`mission-control/`):** Visual JSON skill editor, QR import/export, session timeline replay, and USB `adb forward` loopback bridge (`ws://127.0.0.1:8765`).
+- **Set-of-Mark vision fallback:** Screenshot bounding-box annotation (`[1]..[N]`) for opaque WebViews and canvases.
 - **Cross-device bridge protocol:** Loopback WebSocket protocol for pairing with the companion Windows experiment ([GhostOS](https://github.com/aldxynnn/ghost-os)).
-- **20-scenario JUnit simulation benchmark:** Deterministic regression suite (`DroidPilotBenchmarkSuiteTest`) comparing local recovery + replay against a simulated pure-LLM loop.
+- **Deterministic JUnit benchmark (`DroidPilotBenchmarkSuiteTest`):** 20 simulated scenarios comparing local recovery + skill replay against a simulated pure-LLM loop.
 
 <details>
-<summary>Screenshots from the Web Studio experiment</summary>
+<summary>Screenshots from the Web Studio</summary>
 
 ![Visual Skill Builder](docs/screenshots/mission-control-skill-builder.png)
 ![Session Replay](docs/screenshots/mission-control-timetravel-guardian.png)
 
 </details>
-
----
 
 ## License
 
