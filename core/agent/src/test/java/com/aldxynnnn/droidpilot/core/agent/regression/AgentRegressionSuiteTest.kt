@@ -1,4 +1,4 @@
-package com.aldxynnnn.droidpilot.core.agent.benchmark
+package com.aldxynnnn.droidpilot.core.agent.regression
 
 import com.aldxynnnn.droidpilot.core.accessibility.ScreenObserver
 import com.aldxynnnn.droidpilot.core.accessibility.UiActionExecutor
@@ -48,7 +48,7 @@ import org.junit.Test
  * Deterministic JUnit regression suite covering the 6 core DroidPilot subsystems (18 scenarios).
  * Does not fabricate baseline comparisons or artificial latency claims.
  */
-class DroidPilotBenchmarkSuiteTest {
+class AgentRegressionSuiteTest {
 
     private val safetyGuard = SafetyGuard()
     private val normalizer = StartStateNormalizer()
