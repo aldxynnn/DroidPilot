@@ -1,5 +1,5 @@
 {
-  "name": "droidpilot-debug-console",
+  "name": "droidpilot-debug-inspector",
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -11,13 +11,11 @@
   },
   "dependencies": {
     "lucide-react": "^0.511.0",
-    "qrcode": "^1.5.4",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.4",
-    "@types/qrcode": "^1.5.5",
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
     "@vitejs/plugin-react": "^4.4.1",

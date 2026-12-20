@@ -40,3 +40,10 @@ Defined in `app/src/main/java/com/aldxynnnn/droidpilot/ui/theme/Color.kt` and `T
 - **Long Content:** `maxLines` + `TextOverflow.Ellipsis` on card titles, summaries, and HUD status text; horizontal/vertical scroll containers for JSON output.
 - **Safety / Destructive:** Explicit Safety Gate confirmation card (`WAITING_CONFIRMATION`) before sensitive actions; emergency STOP always reachable on the floating HUD and Hub active status panel.
 - **Copywriting:** Concrete technical Indonesian/English copy; zero bombastic labels, zero emoji icons, zero fabricated benchmark claims.
+
+## 6. Web Debug Inspector (`mission-control/`)
+- **Surface:** Single-page read-only developer trace inspector (`Sample Trace (Demo)` and `Live ADB Bridge` modes; 100% English copy).
+- **Typography:** `IBM Plex Sans` for UI labels/body, `JetBrains Mono` with `tabular-nums` for package names, `screenHash` transitions, node tables, timestamps, and step counters. Minimum font size `12px` (`text-xs`).
+- **Tokens:** Semantic Tailwind v4 `@theme` palette in `mission-control/src/index.css` matching the Android dark instrument palette (`bg-canvas`, `bg-surface`, `bg-elevated`, `bg-deep`, `border-line`, `border-line-strong`, `text-ink`, `text-ink-secondary`, `text-ink-muted`, `text-accent`, `text-ok`, `text-warn`, `text-danger`).
+- **Shape & Focus:** 3-token radius scale (`rounded-md`, `rounded-lg`, `rounded-full`), hairline `1px` borders, flat fills (no glow shadows, no backdrop blur on cards, no grid-dot background), global `2px` `:focus-visible` accent outline.
+- **Decision Log:** Retained dark-first single theme for the developer trace inspector because it mirrors Android's technical diagnostics panel and is used side-by-side with terminals/emulators.

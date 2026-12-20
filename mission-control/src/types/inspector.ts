@@ -25,6 +25,10 @@ export type MissionControlEventType =
   | 'COMMAND_ACK'
   | 'PONG';
 
+export type InspectorMode = 'sample' | 'live';
+
+export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'error';
+
 export interface UiNodePayload {
   id: number;
   role: string;
@@ -42,16 +46,6 @@ export interface CompressedScreenPayload {
   timestamp: number;
   screenHash: string;
   nodes: UiNodePayload[];
-}
-
-export interface UiDiffSummary {
-  packageName: string;
-  beforeHash: string;
-  afterHash: string;
-  changed: boolean;
-  addedLabels: string[];
-  removedLabels: string[];
-  summary: string;
 }
 
 export interface PendingSafetyPayload {
@@ -103,20 +97,6 @@ export interface MissionControlCommand {
   requestId?: string;
 }
 
-export interface TelemetryLogEntry {
-  id: string;
-  stepNumber: number;
-  timestamp: number;
-  activeNode: BrainGraphNode;
-  source: StepTelemetrySource;
-  actionType: string;
-  targetLabel: string;
-  thought: string;
-  durationMs: number;
-  succeeded: boolean;
-  frameIndex?: number;
-}
-
 export interface VisionSomMarker {
   markId: number;
   label: string;
@@ -124,69 +104,60 @@ export interface VisionSomMarker {
   yPct: number;
   wPct: number;
   hPct: number;
+  bounds: [number, number, number, number];
   selected?: boolean;
 }
 
 export interface VisionSomSnapshot {
-  screenLabel: string;
-  reason: string;
   packageName: string;
+  reason: string;
+  width: number;
+  height: number;
+  selectedMarkId: number;
   markers: VisionSomMarker[];
-  selectedMarkId: number | null;
 }
 
-export interface SessionReplayFrame {
-  frameIndex: number;
+export interface TraceStep {
+  id: string;
   stepNumber: number;
   timestamp: number;
-  status: string;
   phase: string;
   activeNode: BrainGraphNode;
-  visitedNodes: BrainGraphNode[];
-  nodeHitCounts: Record<BrainGraphNode, number>;
-  lastThought: string;
-  lastActionSummary: string;
-  metrics: MissionControlMetrics;
-  uiDiff: UiDiffSummary;
+  source: StepTelemetrySource;
+  actionType: string;
+  targetLabel: string;
+  thought: string;
+  durationMs: number;
+  succeeded: boolean;
+  screenHashBefore: string;
+  screenHashAfter: string;
+  summary: string;
+  uiSnapshot: CompressedScreenPayload | null;
   visionSnapshot: VisionSomSnapshot | null;
   pendingSafety: PendingSafetyPayload | null;
-  safetyDecision?: 'PENDING' | 'APPROVED' | 'DENIED' | null;
+}
+
+export interface InspectorNotice {
+  tone: 'info' | 'ok' | 'error';
+  message: string;
+}
+
+export interface InspectorState {
+  mode: InspectorMode;
+  connectionStatus: ConnectionStatus;
+  connectionError: string | null;
+  wsPort: string;
+  sessionToken: string;
+  deviceModel: string;
+  goal: string;
+  runStatus: string;
+  phase: string;
+  metrics: MissionControlMetrics;
+  steps: TraceStep[];
+  selectedStepIndex: number | null;
+  latestUiSnapshot: CompressedScreenPayload | null;
+  livePendingSafety: PendingSafetyPayload | null;
+  lastThought: string;
   finalSummary: string | null;
-  entry: TelemetryLogEntry;
-  timelineSnapshot: TelemetryLogEntry[];
-}
-
-export interface SemanticSelector {
-  packageName: string;
-  resourceId?: string | null;
-  text?: string | null;
-  contentDescription?: string | null;
-  className?: string | null;
-  boundsRatio?: number[];
-}
-
-export interface SkillStepJsonItem {
-  orderIndex: number;
-  actionType: string;
-  selector: SemanticSelector;
-  inputText?: string | null;
-  parameterKey?: string | null;
-  isSensitive: boolean;
-}
-
-export interface SkillJsonDocument {
-  schemaVersion: number;
-  name: string;
-  description: string;
-  targetPackage: string;
-  steps: SkillStepJsonItem[];
-}
-
-export interface PresetSkillEntry {
-  id: string;
-  badge: string;
-  category: 'Local' | 'Parameterized' | 'Vision SoM';
-  estimatedTokens: string;
-  parameters: string[];
-  document: SkillJsonDocument;
+  notice: InspectorNotice | null;
 }
