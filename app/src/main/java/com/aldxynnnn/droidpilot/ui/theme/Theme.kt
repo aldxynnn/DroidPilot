@@ -1,14 +1,11 @@
 package com.aldxynnnn.droidpilot.ui.theme
 
 import android.app.Activity
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -16,7 +13,6 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -24,121 +20,124 @@ import androidx.core.view.WindowCompat
 @Immutable
 data class DroidPilotExtendedColors(
     val isDark: Boolean,
-    val cardSurface: Color,
-    val elevatedSurface: Color,
+    val canvas: Color,
+    val surface: Color,
+    val elevated: Color,
     val deepSurface: Color,
-    val cardBorder: Color,
-    val accentCyan: Color,
-    val accentSecondary: Color,
+    val hairline: Color,
+    val accent: Color,
+    val onAccent: Color,
+    val accentSoft: Color,
     val success: Color,
-    val successContainer: Color,
+    val successSoft: Color,
     val warning: Color,
-    val warningContainer: Color,
+    val warningSoft: Color,
     val danger: Color,
-    val dangerContainer: Color,
-    val runningContainer: Color,
+    val dangerSoft: Color,
 )
 
 private val DarkExtendedColors = DroidPilotExtendedColors(
     isDark = true,
-    cardSurface = DarkCardSurface,
-    elevatedSurface = DarkElevatedSurface,
-    deepSurface = DarkDeepSurface,
-    cardBorder = DarkCardBorder,
-    accentCyan = ElectricCyan,
-    accentSecondary = SecondarySky,
-    success = EmeraldDark,
-    successContainer = EmeraldDarkContainer,
-    warning = AmberDark,
-    warningContainer = AmberDarkContainer,
-    danger = RoseDark,
-    dangerContainer = RoseDarkContainer,
-    runningContainer = CyanDarkContainer,
+    canvas = DarkCanvas,
+    surface = DarkSurface,
+    elevated = DarkElevated,
+    deepSurface = DarkDeep,
+    hairline = DarkHairline,
+    accent = TerracottaDark,
+    onAccent = TerracottaDarkOnAccent,
+    accentSoft = TerracottaDarkSoft,
+    success = ReadyDark,
+    successSoft = ReadyDarkSoft,
+    warning = WarnDark,
+    warningSoft = WarnDarkSoft,
+    danger = DangerDark,
+    dangerSoft = DangerDarkSoft,
 )
 
 private val LightExtendedColors = DroidPilotExtendedColors(
     isDark = false,
-    cardSurface = LightCardSurface,
-    elevatedSurface = LightElevatedSurface,
-    deepSurface = LightDeepSurface,
-    cardBorder = LightCardBorder,
-    accentCyan = ElectricCyanLight,
-    accentSecondary = SecondarySkyLight,
-    success = EmeraldLight,
-    successContainer = EmeraldLightContainer,
-    warning = AmberLight,
-    warningContainer = AmberLightContainer,
-    danger = RoseLight,
-    dangerContainer = RoseLightContainer,
-    runningContainer = CyanLightContainer,
+    canvas = LightCanvas,
+    surface = LightSurface,
+    elevated = LightElevated,
+    deepSurface = LightDeep,
+    hairline = LightHairline,
+    accent = TerracottaLight,
+    onAccent = TerracottaLightOnAccent,
+    accentSoft = TerracottaLightSoft,
+    success = ReadyLight,
+    successSoft = ReadyLightSoft,
+    warning = WarnLight,
+    warningSoft = WarnLightSoft,
+    danger = DangerLight,
+    dangerSoft = DangerLightSoft,
 )
 
 val LocalDroidPilotColors = staticCompositionLocalOf { DarkExtendedColors }
 
 private val DarkColorScheme = darkColorScheme(
-    primary = ElectricCyan,
-    onPrimary = Color(0xFF042F49),
-    primaryContainer = CyanDarkContainer,
-    onPrimaryContainer = Color(0xFFBAE6FD),
-    secondary = SecondarySky,
-    onSecondary = Color(0xFF042F49),
-    secondaryContainer = Color(0xFF0C2D48),
-    onSecondaryContainer = Color(0xFFBAE6FD),
-    tertiary = EmeraldDark,
-    onTertiary = Color(0xFF022C22),
-    background = DarkBackground,
-    onBackground = DarkTextPrimary,
-    surface = DarkBackground,
-    onSurface = DarkTextPrimary,
-    surfaceVariant = DarkElevatedSurface,
-    onSurfaceVariant = DarkTextSecondary,
-    surfaceContainerLowest = DarkDeepSurface,
-    surfaceContainerLow = DarkCardSurface,
-    surfaceContainer = DarkCardSurface,
-    surfaceContainerHigh = DarkElevatedSurface,
-    surfaceContainerHighest = DarkElevatedSurface,
-    outline = DarkCardBorder,
-    outlineVariant = DarkCardBorder,
-    error = RoseDark,
+    primary = TerracottaDark,
+    onPrimary = TerracottaDarkOnAccent,
+    primaryContainer = TerracottaDarkSoft,
+    onPrimaryContainer = TerracottaDark,
+    secondary = DarkInkSecondary,
+    onSecondary = DarkCanvas,
+    secondaryContainer = DarkElevated,
+    onSecondaryContainer = DarkInkPrimary,
+    tertiary = ReadyDark,
+    onTertiary = DarkCanvas,
+    background = DarkCanvas,
+    onBackground = DarkInkPrimary,
+    surface = DarkSurface,
+    onSurface = DarkInkPrimary,
+    surfaceVariant = DarkElevated,
+    onSurfaceVariant = DarkInkSecondary,
+    surfaceContainerLowest = DarkDeep,
+    surfaceContainerLow = DarkSurface,
+    surfaceContainer = DarkSurface,
+    surfaceContainerHigh = DarkElevated,
+    surfaceContainerHighest = DarkElevated,
+    outline = DarkHairline,
+    outlineVariant = DarkHairline,
+    error = DangerDark,
     onError = Color.White,
-    errorContainer = RoseDarkContainer,
-    onErrorContainer = Color(0xFFFECDD3),
+    errorContainer = DangerDarkSoft,
+    onErrorContainer = DangerDark,
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = ElectricCyanLight,
-    onPrimary = Color.White,
-    primaryContainer = CyanLightContainer,
-    onPrimaryContainer = Color(0xFF0C4A6E),
-    secondary = SecondarySkyLight,
+    primary = TerracottaLight,
+    onPrimary = TerracottaLightOnAccent,
+    primaryContainer = TerracottaLightSoft,
+    onPrimaryContainer = TerracottaLight,
+    secondary = LightInkSecondary,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE0F2FE),
-    onSecondaryContainer = Color(0xFF075985),
-    tertiary = EmeraldLight,
+    secondaryContainer = LightElevated,
+    onSecondaryContainer = LightInkPrimary,
+    tertiary = ReadyLight,
     onTertiary = Color.White,
-    background = LightBackground,
-    onBackground = LightTextPrimary,
-    surface = LightBackground,
-    onSurface = LightTextPrimary,
-    surfaceVariant = LightElevatedSurface,
-    onSurfaceVariant = LightTextSecondary,
-    surfaceContainerLowest = LightCardSurface,
-    surfaceContainerLow = LightCardSurface,
-    surfaceContainer = LightElevatedSurface,
-    surfaceContainerHigh = LightElevatedSurface,
-    surfaceContainerHighest = LightDeepSurface,
-    outline = LightCardBorder,
-    outlineVariant = LightCardBorder,
-    error = RoseLight,
+    background = LightCanvas,
+    onBackground = LightInkPrimary,
+    surface = LightSurface,
+    onSurface = LightInkPrimary,
+    surfaceVariant = LightElevated,
+    onSurfaceVariant = LightInkSecondary,
+    surfaceContainerLowest = LightSurface,
+    surfaceContainerLow = LightSurface,
+    surfaceContainer = LightElevated,
+    surfaceContainerHigh = LightElevated,
+    surfaceContainerHighest = LightDeep,
+    outline = LightHairline,
+    outlineVariant = LightHairline,
+    error = DangerLight,
     onError = Color.White,
-    errorContainer = RoseLightContainer,
-    onErrorContainer = Color(0xFF881337),
+    errorContainer = DangerLightSoft,
+    onErrorContainer = DangerLight,
 )
 
 val DroidPilotShapes = Shapes(
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(20.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(18.dp),
     extraLarge = RoundedCornerShape(24.dp),
 )
 
@@ -151,19 +150,9 @@ object DroidPilotTheme {
 @Composable
 fun DroidPilotTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
-    }
-
+    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
     val extendedColors = if (darkTheme) DarkExtendedColors else LightExtendedColors
 
     val view = LocalView.current

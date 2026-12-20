@@ -168,7 +168,11 @@ class AppContainer(context: Context) {
             scope = applicationScope,
             skillReplayEngine = skillReplayEngine,
             visionCapturer = visionCapturer,
-        )
+        ).also { orchestrator ->
+            llmClient.statusListener = { message ->
+                orchestrator.reportTransientStatus(message)
+            }
+        }
     }
 
     val missionControlBridge: MissionControlBridge by lazy {

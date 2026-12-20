@@ -6,7 +6,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,8 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Mic
@@ -46,11 +44,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.aldxynnnn.droidpilot.ui.components.DroidPilotMark
 import com.aldxynnnn.droidpilot.ui.components.VoiceWaveformVisualizer
 import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
 import com.aldxynnnn.droidpilot.voice.VoiceInputController
@@ -63,7 +62,7 @@ internal fun AssistSheetHeader(
     onDismiss: () -> Unit,
 ) {
     val colors = DroidPilotTheme.colors
-    val isIndo = voiceState.languageTag == VoiceInputController.DEFAULT_LANGUAGE_TAG
+    val isIndo = voiceState.languageTag == VoiceInputController.INDONESIAN_LANGUAGE_TAG
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -74,31 +73,17 @@ internal fun AssistSheetHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(colors.runningContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = colors.accentCyan,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
+            DroidPilotMark(size = 30.dp)
             Column {
                 Text(
-                    text = "DroidPilot Assistant",
+                    text = "DroidPilot",
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = if (voiceState.isListening) "Mendengarkan suara..." else "Ucapkan atau ketik perintah",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (voiceState.isListening) colors.accentCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = if (voiceState.isListening) "Listening..." else "Speak or type a command",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (voiceState.isListening) colors.accent else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -110,21 +95,21 @@ internal fun AssistSheetHeader(
             Surface(
                 onClick = onToggleLanguage,
                 shape = CircleShape,
-                color = colors.elevatedSurface,
-                border = BorderStroke(1.dp, colors.cardBorder),
+                color = colors.elevated,
+                border = BorderStroke(1.dp, colors.hairline),
             ) {
                 Text(
                     text = if (isIndo) "ID" else "EN",
                     style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.accentCyan,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                 )
             }
             IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
-                    contentDescription = "Tutup",
+                    contentDescription = "Close",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -151,7 +136,7 @@ internal fun AssistCommandInputArea(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
                 color = colors.deepSurface,
-                border = BorderStroke(1.dp, colors.accentCyan.copy(alpha = 0.45f)),
+                border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.45f)),
             ) {
                 Column(
                     modifier = Modifier
@@ -163,11 +148,10 @@ internal fun AssistCommandInputArea(
                     VoiceWaveformVisualizer(
                         amplitude = voiceState.amplitude,
                         isListening = true,
-                        modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
                         text = voiceState.partialText.ifBlank {
-                            "Silakan bicara, misalnya \"Buka Settings dan cek baterai\""
+                            "Try saying \"Open Settings and check battery\""
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (voiceState.partialText.isBlank()) {
@@ -182,9 +166,9 @@ internal fun AssistCommandInputArea(
                         onClick = onStopListening,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
                     ) {
-                        Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(15.dp), tint = colors.accentCyan)
+                        Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(15.dp), tint = colors.accent)
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Beralih ke Ketik Teks", style = MaterialTheme.typography.labelMedium, color = colors.accentCyan)
+                        Text("Switch to typing", style = MaterialTheme.typography.labelMedium, color = colors.accent)
                     }
                 }
             }
@@ -199,10 +183,10 @@ internal fun AssistCommandInputArea(
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = colors.deepSurface,
                     unfocusedContainerColor = colors.deepSurface,
-                    focusedBorderColor = colors.accentCyan,
-                    unfocusedBorderColor = colors.cardBorder,
+                    focusedBorderColor = colors.accent,
+                    unfocusedBorderColor = colors.hairline,
                 ),
-                placeholder = { Text("Tulis perintah untuk DroidPilot...") },
+                placeholder = { Text("Ask DroidPilot to handle a task...") },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { onSubmit() }),
             )
@@ -214,9 +198,9 @@ internal fun AssistCommandInputArea(
 internal fun AssistWarningBanner(issue: AssistBannerIssue) {
     val colors = DroidPilotTheme.colors
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = colors.warningContainer,
-        border = BorderStroke(1.dp, colors.warning.copy(alpha = 0.45f)),
+        shape = RoundedCornerShape(12.dp),
+        color = colors.warningSoft,
+        border = BorderStroke(1.dp, colors.warning.copy(alpha = 0.4f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -239,8 +223,8 @@ internal fun AssistWarningBanner(issue: AssistBannerIssue) {
                     Text(
                         text = issue.actionLabel,
                         style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = colors.accentCyan,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.accent,
                     )
                 }
             }
@@ -259,8 +243,8 @@ internal fun AssistQuickChipsRow(
             Surface(
                 onClick = { onChipSelected(chip) },
                 shape = CircleShape,
-                color = colors.elevatedSurface,
-                border = BorderStroke(1.dp, colors.cardBorder),
+                color = colors.elevated,
+                border = BorderStroke(1.dp, colors.hairline),
             ) {
                 Text(
                     text = chip.label,
@@ -290,29 +274,29 @@ internal fun AssistBottomActionBar(
         OutlinedButton(
             onClick = onCancel,
             shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(1.dp, colors.cardBorder),
+            border = BorderStroke(1.dp, colors.hairline),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
-            modifier = Modifier.height(48.dp),
+            modifier = Modifier.height(46.dp),
         ) {
-            Text("Batal", fontWeight = FontWeight.SemiBold)
+            Text("Cancel")
         }
 
         Surface(
             onClick = onMicClick,
-            modifier = Modifier.size(48.dp),
+            modifier = Modifier.size(46.dp),
             shape = CircleShape,
-            color = if (isListening) colors.danger else colors.elevatedSurface,
+            color = if (isListening) colors.danger else colors.elevated,
             border = BorderStroke(
-                1.5.dp,
-                if (isListening) colors.danger else colors.accentCyan.copy(alpha = 0.6f),
+                1.dp,
+                if (isListening) colors.danger else colors.hairline,
             ),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                    contentDescription = if (isListening) "Hentikan suara" else "Mulai bicara",
-                    tint = if (isListening) MaterialTheme.colorScheme.onError else colors.accentCyan,
-                    modifier = Modifier.size(22.dp),
+                    contentDescription = if (isListening) "Stop voice input" else "Start voice input",
+                    tint = if (isListening) Color.White else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
@@ -322,18 +306,18 @@ internal fun AssistBottomActionBar(
             enabled = canSend,
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = colors.accentCyan,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                disabledContainerColor = colors.elevatedSurface,
+                containerColor = colors.accent,
+                contentColor = colors.onAccent,
+                disabledContainerColor = colors.elevated,
                 disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             ),
             modifier = Modifier
                 .weight(1f)
-                .height(48.dp),
+                .height(46.dp),
         ) {
-            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Kirim", fontWeight = FontWeight.Bold)
+            Icon(Icons.Rounded.ArrowUpward, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Run", fontWeight = FontWeight.SemiBold)
         }
     }
 }

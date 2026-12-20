@@ -41,7 +41,7 @@ class VoiceInputController(
     private var isDestroyed = false
 
     fun setLanguage(languageTag: String) {
-        val normalized = if (languageTag == ENGLISH_LANGUAGE_TAG) ENGLISH_LANGUAGE_TAG else DEFAULT_LANGUAGE_TAG
+        val normalized = if (languageTag == INDONESIAN_LANGUAGE_TAG) INDONESIAN_LANGUAGE_TAG else ENGLISH_LANGUAGE_TAG
         _state.update { it.copy(languageTag = normalized) }
     }
 
@@ -54,7 +54,7 @@ class VoiceInputController(
                     it.copy(
                         isListening = false,
                         amplitude = 0f,
-                        errorMessage = "Layanan pengenalan suara tidak tersedia di perangkat ini.",
+                        errorMessage = "Speech recognition is not available on this device.",
                     )
                 }
                 return@runOnMain
@@ -72,7 +72,7 @@ class VoiceInputController(
                     it.copy(
                         isListening = false,
                         amplitude = 0f,
-                        errorMessage = "Gagal menginisialisasi mikrofon pengenalan suara.",
+                        errorMessage = "Failed to initialize speech recognizer.",
                     )
                 }
                 return@runOnMain
@@ -81,7 +81,7 @@ class VoiceInputController(
             speechRecognizer = recognizer
             recognizer.setRecognitionListener(createListener())
 
-            val activeLang = if (languageTag == ENGLISH_LANGUAGE_TAG) ENGLISH_LANGUAGE_TAG else DEFAULT_LANGUAGE_TAG
+            val activeLang = if (languageTag == INDONESIAN_LANGUAGE_TAG) INDONESIAN_LANGUAGE_TAG else ENGLISH_LANGUAGE_TAG
             _state.update {
                 it.copy(
                     isListening = true,
@@ -109,7 +109,7 @@ class VoiceInputController(
                     it.copy(
                         isListening = false,
                         amplitude = 0f,
-                        errorMessage = err.message ?: "Tidak dapat memulai pengenalan suara.",
+                        errorMessage = err.message ?: "Unable to start speech recognition.",
                     )
                 }
             }
@@ -232,7 +232,7 @@ class VoiceInputController(
                     amplitude = 0f,
                     partialText = "",
                     finalText = recognized.ifEmpty { null },
-                    errorMessage = if (recognized.isEmpty()) "Tidak ada suara yang terdeteksi." else null,
+                    errorMessage = if (recognized.isEmpty()) "No speech detected." else null,
                 )
             }
         }
@@ -257,27 +257,27 @@ class VoiceInputController(
     }
 
     companion object {
-        const val DEFAULT_LANGUAGE_TAG = "id-ID"
         const val ENGLISH_LANGUAGE_TAG = "en-US"
+        const val INDONESIAN_LANGUAGE_TAG = "id-ID"
+        const val DEFAULT_LANGUAGE_TAG = ENGLISH_LANGUAGE_TAG
 
         fun normalizeRmsToAmplitude(rmsDb: Float): Float {
             if (!rmsDb.isFinite()) return 0f
-            // Android SpeechRecognizer umumnya mengirim nilai rmsdB antara -2 dB (hening) s/d 10+ dB (lantang).
             return ((rmsDb + 2f) / 12f).coerceIn(0f, 1f)
         }
 
         fun mapSpeechErrorCode(errorCode: Int): String {
             return when (errorCode) {
-                SpeechRecognizer.ERROR_AUDIO -> "Gagal merekam audio mikrofon."
-                SpeechRecognizer.ERROR_CLIENT -> "Sesi suara dibatalkan."
-                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Izin mikrofon (RECORD_AUDIO) diperlukan."
+                SpeechRecognizer.ERROR_AUDIO -> "Microphone recording error."
+                SpeechRecognizer.ERROR_CLIENT -> "Voice session cancelled."
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission (RECORD_AUDIO) is required."
                 SpeechRecognizer.ERROR_NETWORK,
-                SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Koneksi internet dibutuhkan untuk pengenalan suara."
-                SpeechRecognizer.ERROR_NO_MATCH -> "Suara belum jelas tertangkap. Coba ucapkan lagi."
-                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Layanan suara sedang sibuk. Coba sesaat lagi."
-                SpeechRecognizer.ERROR_SERVER -> "Server pengenalan suara mengalami gangguan."
-                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Tidak ada suara terdengar."
-                else -> "Pengenalan suara gagal (kode $errorCode)."
+                SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Internet connection required for speech recognition."
+                SpeechRecognizer.ERROR_NO_MATCH -> "Could not recognize speech. Please try again."
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Speech service is busy. Try again shortly."
+                SpeechRecognizer.ERROR_SERVER -> "Speech recognition service error."
+                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech heard."
+                else -> "Speech recognition failed (code $errorCode)."
             }
         }
     }

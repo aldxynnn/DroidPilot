@@ -128,32 +128,32 @@ abstract class DroidPilotDatabase : RoomDatabase() {
 object DefaultRoutines {
     val items: List<RoutineEntity> = listOf(
         RoutineEntity(
-            title = "Cek Baterai & Storage",
-            description = "Buka Settings perangkat untuk memeriksa sisa penyimpanan internal dan status baterai.",
-            prompt = "Buka aplikasi Settings HP ini, cek sisa penyimpanan internal dan status baterai, lalu laporkan ringkasannya.",
+            title = "Check battery usage",
+            description = "Open Settings and check current battery level and usage.",
+            prompt = "Open Settings, check the current battery level and usage, and summarize it.",
+            iconName = "battery",
+            isBuiltIn = true,
+        ),
+        RoutineEntity(
+            title = "Turn on Do Not Disturb",
+            description = "Open Settings and enable Do Not Disturb mode.",
+            prompt = "Open Settings, navigate to Sound or Modes, and turn on Do Not Disturb.",
+            iconName = "bolt",
+            isBuiltIn = true,
+        ),
+        RoutineEntity(
+            title = "Open Settings & check storage",
+            description = "Check available internal storage in Settings.",
+            prompt = "Open Settings, check available internal storage, and report the summary.",
             iconName = "storage",
-            isBuiltIn = true,
-        ),
-        RoutineEntity(
-            title = "Cari & Rangkum di Chrome",
-            description = "Buka Chrome, cari kurs USD ke IDR hari ini, lalu buat ringkasannya.",
-            prompt = "Buka Chrome, cari kurs USD ke IDR hari ini, lalu rangkum hasilnya secara singkat.",
-            iconName = "search",
-            isBuiltIn = true,
-        ),
-        RoutineEntity(
-            title = "Bandingkan 2 Item di Chrome",
-            description = "Buka Chrome dan bandingkan perbedaan utama antara Pixel 9 dan Samsung Galaxy S25.",
-            prompt = "Buka Chrome, cari perbandingan singkat Pixel 9 dan Samsung Galaxy S25, lalu rangkum perbedaan utamanya.",
-            iconName = "compare",
             isBuiltIn = true,
         ),
     )
 }
 
 /**
- * 2 Preset Demo Semantic Skill bawaan agar pengguna dapat langsung menguji
- * replay deterministik, parameterisasi `{{query}}`, dan AI self-healing di Android Emulator.
+ * Built-in Semantic Skill presets for testing deterministic replay,
+ * `{{query}}` parameterization, and AI self-healing on Android.
  */
 object DefaultSkills {
     private const val SETTINGS_PKG = "com.android.settings"
@@ -162,8 +162,8 @@ object DefaultSkills {
         val now = System.currentTimeMillis()
         listOf(
             SkillEntity(
-                name = "Cek Baterai & Penyimpanan",
-                description = "Skill 0-token bawaan: membuka Settings, mengetuk Battery, kembali, lalu mengetuk Storage secara deterministik.",
+                name = "Check Battery & Storage",
+                description = "Opens Settings, inspects Battery, returns, and opens Storage deterministically with zero LLM calls.",
                 targetPackage = SETTINGS_PKG,
                 createdAt = now - 1_000L,
             ) to listOf(
@@ -216,8 +216,8 @@ object DefaultSkills {
                 ),
             ),
             SkillEntity(
-                name = "Cari di Settings ({{query}})",
-                description = "Skill berparameter dinamis: membuka Settings, ketuk bilah pencarian, dan mengetikkan kata kunci {{query}} dengan 0 token AI.",
+                name = "Search Settings ({{query}})",
+                description = "Parameterized skill: opens Settings, taps the search bar, and types {{query}} locally.",
                 targetPackage = SETTINGS_PKG,
                 createdAt = now,
             ) to listOf(

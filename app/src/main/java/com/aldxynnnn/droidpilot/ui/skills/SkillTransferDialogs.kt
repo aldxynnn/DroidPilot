@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -36,7 +37,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
 
@@ -51,18 +51,19 @@ internal fun ExportSkillJsonDialog(
     val colors = DroidPilotTheme.colors
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Export Skill JSON", fontWeight = FontWeight.Bold) },
+        containerColor = colors.surface,
+        title = { Text("Export Skill JSON", style = MaterialTheme.typography.titleLarge) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "JSON untuk '$skillName' sudah disalin ke clipboard dan siap dibagikan:",
+                    text = "JSON for '$skillName' has been copied to your clipboard:",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = colors.deepSurface,
-                    border = BorderStroke(1.dp, colors.cardBorder),
+                    border = BorderStroke(1.dp, colors.hairline),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 260.dp),
@@ -82,17 +83,20 @@ internal fun ExportSkillJsonDialog(
                 OutlinedButton(onClick = onCopy) {
                     Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Salin")
+                    Text("Copy")
                 }
-                Button(onClick = onShare) {
+                Button(
+                    onClick = onShare,
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+                ) {
                     Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Bagikan")
+                    Text("Share")
                 }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Tutup") }
+            TextButton(onClick = onDismiss) { Text("Close") }
         },
     )
 }
@@ -103,12 +107,14 @@ internal fun ImportSkillJsonDialog(
     onImport: (String, (String) -> Unit) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val colors = DroidPilotTheme.colors
     var rawJson by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Import Skill JSON", fontWeight = FontWeight.Bold) },
+        containerColor = colors.surface,
+        title = { Text("Import Skill JSON", style = MaterialTheme.typography.titleLarge) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
@@ -117,7 +123,7 @@ internal fun ImportSkillJsonDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Tempel dokumen JSON DroidPilot Skill:",
+                        text = "Paste a DroidPilot Skill JSON document:",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
@@ -134,7 +140,7 @@ internal fun ImportSkillJsonDialog(
                     ) {
                         Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Tempel", style = MaterialTheme.typography.labelMedium)
+                        Text("Paste", style = MaterialTheme.typography.labelMedium)
                     }
                 }
                 OutlinedTextField(
@@ -163,12 +169,13 @@ internal fun ImportSkillJsonDialog(
             Button(
                 onClick = { onImport(rawJson) { err -> errorMessage = err } },
                 enabled = rawJson.trim().isNotEmpty(),
+                colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
             ) {
                 Text("Import")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Batal") }
+            TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
 }

@@ -9,7 +9,7 @@ DroidPilot executes multi-step tasks across Android apps using `AccessibilitySer
 | Surface | Link | Notes |
 | --- | --- | --- |
 | **Android APK (`v1.0.0`)** | [Download from GitHub Releases](https://github.com/aldxynnn/DroidPilot/releases/tag/v1.0.0) | Android 10+ (API 29+). Debug-signed evaluation APK (includes offline Debug Mock AI mode). On Android 13+, sideloaded APKs require manually enabling **Allow restricted settings** in App Info before turning on AccessibilityService. |
-| **Web Debug Inspector** | [droidpilot-mission-control.vercel.app](https://droidpilot-mission-control.vercel.app) | Read-only trace inspector and **Recorded Sample Trace (Demo Mode)** viewer. Connects strictly to `ws://127.0.0.1:8765` via `adb forward` with a 192-bit session token; cannot execute actions or approve SafetyGuard prompts remotely. |
+| **Web Debug Inspector** | [droidpilot-mission-control.vercel.app](https://droidpilot-mission-control.vercel.app) | Read-only trace inspector and **Recorded Sample Trace (Demo Mode)** viewer with Dark/Light themes. Connects strictly to `ws://127.0.0.1:8765` via `adb forward` with a 192-bit session token; cannot execute actions or approve SafetyGuard prompts remotely. |
 
 ## Screenshots
 
@@ -52,7 +52,6 @@ flowchart LR
 - **Android 13+ Restricted Settings on sideloaded APKs:** Users installing `DroidPilot-v1.0.0.apk` directly must open **Settings → Apps → DroidPilot → ⋮ → Allow restricted settings** before Android allows enabling `AgentAccessibilityService`.
 - **Opaque WebViews, Canvas apps, and games:** Screens without `AccessibilityNodeInfo` metadata fall back to API 30+ Set-of-Mark screenshot capture, which is slower and less accurate than native node targeting. Apps with `FLAG_SECURE` block screenshot capture altogether.
 - **External LLM latency and quotas:** Multi-step runs depend on network round-trips to Gemini, Groq, or a BYOK endpoint (or local Ollama at `10.0.2.2:11434` on the emulator). The managed proxy demo quota resets daily at `00:00 UTC`.
-- **App-local UI language:** The Android app UI uses Indonesian/English technical strings; the Web Debug Inspector is 100% English.
 
 ## Quick Start
 

@@ -1,231 +1,193 @@
 package com.aldxynnnn.droidpilot.ui.skills
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FiberManualRecord
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aldxynnnn.droidpilot.core.data.local.dao.SkillWithSteps
 import com.aldxynnnn.droidpilot.core.model.SkillParameterUtils
-import com.aldxynnnn.droidpilot.ui.components.DroidPilotCard
-import com.aldxynnnn.droidpilot.ui.components.StatusPill
-import com.aldxynnnn.droidpilot.ui.components.TintedIconBox
+import com.aldxynnnn.droidpilot.ui.components.SurfaceGroup
 import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun SkillLibraryCard(
+internal fun SkillListRow(
     skillWithSteps: SkillWithSteps,
     isAgentBusy: Boolean,
+    onRowClick: () -> Unit,
     onRunClick: () -> Unit,
-    onExportClick: () -> Unit,
-    onDeleteClick: () -> Unit,
 ) {
     val colors = DroidPilotTheme.colors
     val skill = skillWithSteps.skill
-    val steps = skillWithSteps.orderedSteps
-    val parameterKeys = skillWithSteps.parameterKeys
-    val friendlyApp = skill.targetPackage
+    val stepCount = skillWithSteps.orderedSteps.size
+    val appLabel = skill.targetPackage
         .substringAfterLast('.')
         .replaceFirstChar { it.uppercase() }
-        .ifBlank { "Multi-App" }
+        .ifBlank { "Multi-app" }
+    val paramSummary = skillWithSteps.parameterKeys
+        .takeIf { it.isNotEmpty() }
+        ?.joinToString(", ") { SkillParameterUtils.formatPlaceholder(it) }
+    val subtitle = buildString {
+        append("$appLabel · $stepCount ${if (stepCount == 1) "step" else "steps"}")
+        if (paramSummary != null) append(" · $paramSummary")
+    }
 
-    val successRateText = skill.successRatePercent?.let { "$it% (${skill.successCount}/${skill.runCount})" }
-        ?: "Siap diuji"
-
-    DroidPilotCard(modifier = Modifier.fillMaxWidth()) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onRowClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    TintedIconBox(
-                        icon = if (parameterKeys.isNotEmpty()) Icons.Rounded.Tune else Icons.Rounded.Bolt,
-                        tint = colors.accentCyan,
-                        containerColor = colors.runningContainer,
-                        boxSize = 40.dp,
-                        iconSize = 20.dp,
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = skill.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "$friendlyApp • ${skill.targetPackage.ifBlank { "auto" }}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                IconButton(onClick = onDeleteClick, modifier = Modifier.size(32.dp)) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = "Hapus Skill",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
+            Text(
+                text = skill.name,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
 
-            if (skill.description.isNotBlank()) {
-                Text(
-                    text = skill.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
+        Surface(
+            onClick = onRunClick,
+            enabled = !isAgentBusy,
+            modifier = Modifier.size(38.dp),
+            shape = CircleShape,
+            color = if (isAgentBusy) colors.elevated else colors.accent,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = "Run ${skill.name}",
+                    tint = if (isAgentBusy) MaterialTheme.colorScheme.onSurfaceVariant else colors.onAccent,
+                    modifier = Modifier.size(20.dp),
                 )
-            }
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                StatusPill(
-                    label = "Deterministik",
-                    containerColor = colors.successContainer,
-                    contentColor = colors.success,
-                    icon = Icons.Rounded.Bolt,
-                )
-                StatusPill(
-                    label = "${steps.size} langkah",
-                    containerColor = colors.elevatedSurface,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                parameterKeys.forEach { key ->
-                    StatusPill(
-                        label = SkillParameterUtils.formatPlaceholder(key),
-                        containerColor = colors.runningContainer,
-                        contentColor = colors.accentCyan,
-                    )
-                }
-            }
-
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = colors.deepSurface,
-                border = BorderStroke(1.dp, colors.cardBorder),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    SkillMetricItem(
-                        label = "Success Rate",
-                        value = successRateText,
-                        valueColor = if (skill.successRatePercent != null) colors.success else MaterialTheme.colorScheme.onSurface,
-                    )
-                    SkillMetricItem(
-                        label = "Langkah Lokal",
-                        value = "${skill.totalZeroTokenSteps}",
-                        valueColor = colors.accentCyan,
-                    )
-                    SkillMetricItem(
-                        label = "Self-Healed",
-                        value = "${skill.totalHealedSteps}",
-                        valueColor = if (skill.totalHealedSteps > 0) colors.warning else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Button(
-                    onClick = onRunClick,
-                    enabled = !isAgentBusy,
-                    modifier = Modifier.weight(1.3f),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.accentCyan,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(if (parameterKeys.isNotEmpty()) "Jalankan…" else "Jalankan", fontWeight = FontWeight.Bold)
-                }
-
-                OutlinedButton(
-                    onClick = onExportClick,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, colors.cardBorder),
-                ) {
-                    Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text("Export JSON", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                }
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SkillMetricItem(
-    label: String,
-    value: String,
-    valueColor: Color,
+internal fun AddSkillBottomSheet(
+    isAgentBusy: Boolean,
+    onRecordClick: () -> Unit,
+    onImportClick: () -> Unit,
+    onDismiss: () -> Unit,
 ) {
-    Column(horizontalAlignment = Alignment.Start) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            color = valueColor,
-        )
+    val colors = DroidPilotTheme.colors
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.surface,
+        tonalElevation = 0.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "Add Skill",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+            SurfaceGroup(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !isAgentBusy) {
+                            onDismiss()
+                            onRecordClick()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FiberManualRecord,
+                        contentDescription = null,
+                        tint = colors.accent,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Record new skill", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                        Text(
+                            "Capture taps and typing in any app for local replay",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                HorizontalDivider(color = colors.hairline)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            onDismiss()
+                            onImportClick()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FileUpload,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Import JSON", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                        Text(
+                            "Paste a shared DroidPilot Skill JSON document",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
     }
 }

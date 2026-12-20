@@ -7,18 +7,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -37,227 +33,182 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.aldxynnnn.droidpilot.core.model.AppSettings
-import com.aldxynnnn.droidpilot.ui.components.DroidPilotCard
-import com.aldxynnnn.droidpilot.ui.components.TintedIconBox
+import com.aldxynnnn.droidpilot.ui.components.SectionLabel
+import com.aldxynnnn.droidpilot.ui.components.SurfaceGroup
 import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
 import kotlin.math.roundToInt
 
-@Composable
-internal fun ExecutionLimitsCard(
-    maxSteps: Int,
-    stepDelayMs: Long,
-    onMaxStepsChanged: (Int) -> Unit,
-    onStepDelayChanged: (Long) -> Unit,
-) {
-    val colors = DroidPilotTheme.colors
-    DroidPilotCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                TintedIconBox(
-                    icon = Icons.Rounded.Tune,
-                    tint = colors.accentSecondary,
-                    containerColor = colors.accentSecondary.copy(alpha = 0.16f),
-                )
-                Text(
-                    text = "Batas Eksekusi",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Maksimal Langkah per Tugas", style = MaterialTheme.typography.bodyMedium)
-                Surface(color = colors.runningContainer, shape = RoundedCornerShape(8.dp)) {
-                    Text(
-                        text = "$maxSteps langkah",
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.accentCyan,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-            }
-            Slider(
-                value = maxSteps.toFloat(),
-                onValueChange = { onMaxStepsChanged(it.roundToInt()) },
-                valueRange = AppSettings.MIN_MAX_STEPS.toFloat()..AppSettings.MAX_MAX_STEPS.toFloat(),
-                steps = AppSettings.MAX_MAX_STEPS - AppSettings.MIN_MAX_STEPS - 1,
-                colors = SliderDefaults.colors(
-                    thumbColor = colors.accentCyan,
-                    activeTrackColor = colors.accentCyan,
-                    inactiveTrackColor = colors.cardBorder,
-                ),
-            )
-
-            HorizontalDivider(color = colors.cardBorder)
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Jeda Antar Langkah", style = MaterialTheme.typography.bodyMedium)
-                Surface(color = colors.runningContainer, shape = RoundedCornerShape(8.dp)) {
-                    Text(
-                        text = "$stepDelayMs ms",
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = colors.accentCyan,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-            }
-            Slider(
-                value = stepDelayMs.toFloat(),
-                onValueChange = {
-                    val snapped = ((it / 100f).roundToInt() * 100L)
-                    onStepDelayChanged(snapped)
-                },
-                valueRange = AppSettings.MIN_STEP_DELAY_MS.toFloat()..AppSettings.MAX_STEP_DELAY_MS.toFloat(),
-                colors = SliderDefaults.colors(
-                    thumbColor = colors.accentCyan,
-                    activeTrackColor = colors.accentCyan,
-                    inactiveTrackColor = colors.cardBorder,
-                ),
-            )
-        }
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun AppBlocklistCard(
+internal fun SafetyGuardrailsSettingsSection(
+    maxSteps: Int,
+    stepDelayMs: Long,
     blockedPackages: List<String>,
     newPackageInput: String,
+    onMaxStepsChanged: (Int) -> Unit,
+    onStepDelayChanged: (Long) -> Unit,
     onNewPackageInputChanged: (String) -> Unit,
     onAddPackage: () -> Unit,
     onRemovePackage: (String) -> Unit,
     onResetDefaults: () -> Unit,
 ) {
     val colors = DroidPilotTheme.colors
-    DroidPilotCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionLabel("Safety & Guardrails")
+        SurfaceGroup(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    TintedIconBox(
-                        icon = Icons.Rounded.Security,
-                        tint = colors.warning,
-                        containerColor = colors.warningContainer,
-                    )
+                    Text("Max steps per task", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        text = "App Blocklist (${blockedPackages.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        text = "$maxSteps steps",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontFamily = FontFamily.Monospace,
+                        color = colors.accent,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
-                TextButton(onClick = onResetDefaults) {
-                    Text("Reset Default", color = colors.accentCyan)
-                }
-            }
-
-            Text(
-                text = "Agen otomatis berhenti (BLOCKED_BY_SAFETY) jika layar aktif berasal dari paket berikut.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedTextField(
-                    value = newPackageInput,
-                    onValueChange = onNewPackageInputChanged,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = colors.deepSurface,
-                        unfocusedContainerColor = colors.deepSurface,
-                        focusedBorderColor = colors.accentCyan,
-                        unfocusedBorderColor = colors.cardBorder,
+                Slider(
+                    value = maxSteps.toFloat(),
+                    onValueChange = { onMaxStepsChanged(it.roundToInt()) },
+                    valueRange = AppSettings.MIN_MAX_STEPS.toFloat()..AppSettings.MAX_MAX_STEPS.toFloat(),
+                    steps = AppSettings.MAX_MAX_STEPS - AppSettings.MIN_MAX_STEPS - 1,
+                    colors = SliderDefaults.colors(
+                        thumbColor = colors.accent,
+                        activeTrackColor = colors.accent,
+                        inactiveTrackColor = colors.hairline,
                     ),
-                    label = { Text("Nama Paket Aplikasi") },
-                    placeholder = { Text("com.example.bank") },
-                    singleLine = true,
                 )
-                OutlinedButton(
-                    onClick = onAddPackage,
-                    enabled = newPackageInput.isNotBlank(),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(
-                        1.dp,
-                        if (newPackageInput.isNotBlank()) colors.accentCyan else colors.cardBorder,
-                    ),
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Tambah")
-                }
-            }
 
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                blockedPackages.forEach { pkg ->
-                    Surface(
-                        color = colors.deepSurface,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, colors.cardBorder),
+                HorizontalDivider(color = colors.hairline)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Delay between steps", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = "${stepDelayMs}ms",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontFamily = FontFamily.Monospace,
+                        color = colors.accent,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Slider(
+                    value = stepDelayMs.toFloat(),
+                    onValueChange = {
+                        val snapped = ((it / 100f).roundToInt() * 100L)
+                        onStepDelayChanged(snapped)
+                    },
+                    valueRange = AppSettings.MIN_STEP_DELAY_MS.toFloat()..AppSettings.MAX_STEP_DELAY_MS.toFloat(),
+                    colors = SliderDefaults.colors(
+                        thumbColor = colors.accent,
+                        activeTrackColor = colors.accent,
+                        inactiveTrackColor = colors.hairline,
+                    ),
+                )
+
+                HorizontalDivider(color = colors.hairline)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "App blocklist (${blockedPackages.size})",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = "Agent halts automatically on blocked apps",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(onClick = onResetDefaults) {
+                        Text("Reset", color = colors.accent)
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = newPackageInput,
+                        onValueChange = onNewPackageInputChanged,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = colors.deepSurface,
+                            unfocusedContainerColor = colors.deepSurface,
+                            focusedBorderColor = colors.accent,
+                            unfocusedBorderColor = colors.hairline,
+                        ),
+                        placeholder = { Text("com.example.bank") },
+                        singleLine = true,
+                    )
+                    OutlinedButton(
+                        onClick = onAddPackage,
+                        enabled = newPackageInput.isNotBlank(),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (newPackageInput.isNotBlank()) colors.accent else colors.hairline,
+                        ),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        Icon(Icons.Rounded.Add, contentDescription = "Add package", modifier = Modifier.size(18.dp))
+                    }
+                }
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    blockedPackages.forEach { pkg ->
+                        Surface(
+                            color = colors.elevated,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, colors.hairline),
                         ) {
-                            Text(
-                                text = pkg,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Surface(
-                                onClick = { onRemovePackage(pkg) },
-                                shape = CircleShape,
-                                color = colors.elevatedSurface,
-                                modifier = Modifier.size(20.dp),
+                            Row(
+                                modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Hapus $pkg",
-                                        modifier = Modifier.size(12.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                Text(
+                                    text = pkg,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Surface(
+                                    onClick = { onRemovePackage(pkg) },
+                                    shape = CircleShape,
+                                    color = colors.surface,
+                                    modifier = Modifier.size(18.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Remove $pkg",
+                                            modifier = Modifier.size(11.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             }
                         }

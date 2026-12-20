@@ -15,12 +15,12 @@ import com.aldxynnnn.droidpilot.core.model.AppSettings
 import com.aldxynnnn.droidpilot.service.AgentForegroundService
 import com.aldxynnnn.droidpilot.util.DevicePermissionsState
 import com.aldxynnnn.droidpilot.util.PermissionChecker
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class CommandHubUiState(
@@ -38,13 +38,17 @@ data class CommandHubUiState(
 class CommandHubViewModel(
     private val appContext: Context,
     settingsRepository: SettingsRepository,
-    private val routineDao: RoutineDao,
+    routineDao: RoutineDao,
     taskRunDao: TaskRunDao,
     private val agentOrchestrator: AgentOrchestrator,
 ) : ViewModel() {
 
     private val commandTextFlow = MutableStateFlow("")
-    private val permissionsFlow = MutableStateFlow(PermissionChecker.readState(appContext))
+    private val permissionsFlow = MutableStateFlow(DevicePermissionsState())
+
+    init {
+        refreshPermissions()
+    }
 
     private val baseStateFlow = combine(
         commandTextFlow,
@@ -70,54 +74,30 @@ class CommandHubViewModel(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
-        initialValue = CommandHubUiState(permissions = PermissionChecker.readState(appContext)),
+        initialValue = CommandHubUiState(),
     )
 
     fun refreshPermissions() {
-        permissionsFlow.value = PermissionChecker.readState(appContext)
+        viewModelScope.launch(Dispatchers.IO) {
+            permissionsFlow.value = PermissionChecker.readState(appContext)
+        }
     }
 
     fun onCommandTextChanged(newText: String) {
         commandTextFlow.value = newText
     }
 
-    fun applyRoutine(routine: RoutineEntity) {
-        commandTextFlow.update { routine.prompt }
-    }
-
-    fun addCustomRoutine(
-        title: String,
-        description: String,
-        prompt: String,
-        iconName: String,
-    ) {
-        val cleanTitle = title.trim()
-        val cleanPrompt = prompt.trim()
-        val cleanDescription = description.trim().ifBlank { cleanPrompt }
-        if (cleanTitle.isEmpty() || cleanPrompt.isEmpty()) return
-
-        viewModelScope.launch {
-            routineDao.insertRoutine(
-                RoutineEntity(
-                    title = cleanTitle,
-                    description = cleanDescription,
-                    prompt = cleanPrompt,
-                    iconName = iconName.ifBlank { "bolt" },
-                    isBuiltIn = false,
-                ),
-            )
-        }
-    }
-
-    fun deleteRoutine(id: Long) {
-        viewModelScope.launch {
-            routineDao.deleteRoutine(id)
-        }
-    }
-
     fun stopActiveTask() {
         AgentForegroundService.stopTask(appContext)
         agentOrchestrator.cancelTask()
+    }
+
+    fun confirmPendingAction() {
+        agentOrchestrator.confirmPendingAction()
+    }
+
+    fun denyPendingAction() {
+        agentOrchestrator.denyPendingAction()
     }
 
     fun dismissCompletedBanner() {

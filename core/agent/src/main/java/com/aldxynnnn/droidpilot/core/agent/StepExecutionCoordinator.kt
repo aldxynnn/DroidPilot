@@ -129,7 +129,7 @@ internal class StepExecutionCoordinator(
             finishTaskWithFailure(
                 session.currentTaskRun,
                 session.currentStep - 1,
-                "Tidak dapat membaca layar aktif. Pastikan AccessibilityService DroidPilot aktif.",
+                "Unable to read the active screen. Enable DroidPilot Accessibility Service in Settings.",
             )
             return false
         }
@@ -348,7 +348,7 @@ internal class StepExecutionCoordinator(
     private suspend fun handleCancellation(currentTaskRun: TaskRunEntity) = withContext(NonCancellable) {
         safetyGateHandler.cancelPending()
         onResetPauseFlag()
-        val cancelMsg = "Tugas dihentikan oleh pengguna."
+        val cancelMsg = "Stopped by user."
         persistence.updateTaskRun(currentTaskRun.copy(status = TaskStatus.CANCELLED, errorMessage = cancelMsg, finishedAt = clock()))
         updateUiState { it.copy(status = AgentState.CANCELLED, phase = AgentPhase.IDLE, pendingConfirmation = null, errorMessage = cancelMsg) }
     }

@@ -2,7 +2,6 @@ package com.aldxynnnn.droidpilot.ui.skills
 
 import android.content.Intent
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,23 +10,22 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.FiberManualRecord
-import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -37,11 +35,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -49,8 +46,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aldxynnnn.droidpilot.core.data.local.dao.SkillWithSteps
 import com.aldxynnnn.droidpilot.core.model.AgentState
 import com.aldxynnnn.droidpilot.service.AgentForegroundService
-import com.aldxynnnn.droidpilot.ui.components.DroidPilotCard
-import com.aldxynnnn.droidpilot.ui.components.TintedIconBox
+import com.aldxynnnn.droidpilot.ui.components.SurfaceGroup
 import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
 import com.aldxynnnn.droidpilot.util.PermissionChecker
 import com.aldxynnnn.droidpilot.util.copyTextToClipboard
@@ -68,9 +64,15 @@ fun SkillsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = DroidPilotTheme.colors
 
+    var showAddSheet by rememberSaveable { mutableStateOf(false) }
+    var selectedSkillId by rememberSaveable { mutableStateOf<Long?>(null) }
     var skillAwaitingParams by remember { mutableStateOf<SkillWithSteps?>(null) }
     var exportedSkillDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
     var showImportDialog by rememberSaveable { mutableStateOf(false) }
+
+    val selectedSkill = remember(state.skills, selectedSkillId) {
+        selectedSkillId?.let { id -> state.skills.firstOrNull { it.skill.id == id } }
+    }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshPermissions()
@@ -81,14 +83,33 @@ fun SkillsScreen(
         state.agentRunState.status == AgentState.WAITING_CONFIRMATION ||
         state.recordingState.isRecording
 
+    fun startRecording() {
+        val freshPerms = PermissionChecker.readState(context)
+        viewModel.refreshPermissions()
+        when {
+            !freshPerms.accessibilityEnabled ->
+                onShowMessage("Enable Accessibility Service before recording a skill.")
+            !freshPerms.overlayGranted ->
+                onShowMessage("Enable Display Over Other Apps to show recording controls.")
+            else -> {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                AgentForegroundService.startSkillRecording(context)
+                    .onSuccess { context.minimizeAppToBackground() }
+                    .onFailure { err ->
+                        onShowMessage("Could not start skill recording: ${err.message ?: err.javaClass.simpleName}")
+                    }
+            }
+        }
+    }
+
     fun launchSkillReplay(skillWithSteps: SkillWithSteps, params: Map<String, String>) {
         val freshPerms = PermissionChecker.readState(context)
         viewModel.refreshPermissions()
         when {
             !freshPerms.accessibilityEnabled ->
-                onShowMessage("Aktifkan izin AccessibilityService terlebih dahulu.")
+                onShowMessage("Enable Accessibility Service first.")
             !freshPerms.overlayGranted ->
-                onShowMessage("Aktifkan izin Display Over Other Apps (Overlay) terlebih dahulu.")
+                onShowMessage("Enable Display Over Other Apps first.")
             else -> {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 AgentForegroundService.startSkillReplay(
@@ -98,10 +119,50 @@ fun SkillsScreen(
                 ).onSuccess {
                     context.minimizeAppToBackground()
                 }.onFailure { err ->
-                    onShowMessage("Gagal memulai replay skill: ${err.message ?: err.javaClass.simpleName}")
+                    onShowMessage("Could not start skill replay: ${err.message ?: err.javaClass.simpleName}")
                 }
             }
         }
+    }
+
+    fun triggerSkill(skillWithSteps: SkillWithSteps) {
+        if (skillWithSteps.parameterKeys.isNotEmpty()) {
+            skillAwaitingParams = skillWithSteps
+        } else {
+            launchSkillReplay(skillWithSteps, emptyMap())
+        }
+    }
+
+    if (showAddSheet) {
+        AddSkillBottomSheet(
+            isAgentBusy = isAgentBusy,
+            onRecordClick = ::startRecording,
+            onImportClick = { showImportDialog = true },
+            onDismiss = { showAddSheet = false },
+        )
+    }
+
+    selectedSkill?.let { skillWithSteps ->
+        SkillDetailBottomSheet(
+            skillWithSteps = skillWithSteps,
+            isAgentBusy = isAgentBusy,
+            onRunClick = { triggerSkill(skillWithSteps) },
+            onSaveEdit = { newName, newDesc ->
+                viewModel.updateSkillMetadata(skillWithSteps.skill, newName, newDesc) {
+                    onShowMessage("Skill updated.")
+                }
+            },
+            onExportClick = {
+                val json = viewModel.exportSkillJson(skillWithSteps)
+                context.copyTextToClipboard("DroidPilot Skill: ${skillWithSteps.skill.name}", json)
+                exportedSkillDialog = skillWithSteps.skill.name to json
+            },
+            onDeleteClick = {
+                viewModel.deleteSkill(skillWithSteps.skill.id)
+                onShowMessage("Deleted '${skillWithSteps.skill.name}'.")
+            },
+            onDismiss = { selectedSkillId = null },
+        )
     }
 
     skillAwaitingParams?.let { targetSkill ->
@@ -126,7 +187,7 @@ fun SkillsScreen(
                     targetPackage = draft.targetPackage,
                     steps = editedSteps,
                     onSaved = { savedName ->
-                        onShowMessage("Skill '$savedName' disimpan dan siap diputar ulang secara deterministik.")
+                        onShowMessage("Saved '$savedName' for deterministic replay.")
                     },
                 )
             },
@@ -139,7 +200,7 @@ fun SkillsScreen(
             jsonText = jsonText,
             onCopy = {
                 context.copyTextToClipboard("DroidPilot Skill: $skillName", jsonText)
-                onShowMessage("JSON Skill '$skillName' disalin ke clipboard.")
+                onShowMessage("Copied JSON for '$skillName'.")
             },
             onShare = {
                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
@@ -147,9 +208,7 @@ fun SkillsScreen(
                     putExtra(Intent.EXTRA_SUBJECT, "DroidPilot Skill: $skillName")
                     putExtra(Intent.EXTRA_TEXT, jsonText)
                 }
-                runCatching {
-                    context.startActivity(Intent.createChooser(shareIntent, "Bagikan Skill JSON"))
-                }
+                runCatching { context.startActivity(Intent.createChooser(shareIntent, "Share Skill JSON")) }
             },
             onDismiss = { exportedSkillDialog = null },
         )
@@ -162,9 +221,9 @@ fun SkillsScreen(
                 viewModel.importSkillJson(rawJson) { result ->
                     result.onSuccess { importedName ->
                         showImportDialog = false
-                        onShowMessage("Skill '$importedName' berhasil diimpor.")
+                        onShowMessage("Imported '$importedName'.")
                     }.onFailure { err ->
-                        onError(err.message ?: "Format Skill JSON tidak valid.")
+                        onError(err.message ?: "Invalid skill JSON format.")
                     }
                 }
             },
@@ -172,150 +231,107 @@ fun SkillsScreen(
         )
     }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(colors.runningContainer),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Bolt,
-                            contentDescription = null,
-                            tint = colors.accentCyan,
-                            modifier = Modifier.size(24.dp),
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Semantic Skills",
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = "Teach-by-Showing • Replay Deterministik • AI Self-Healing",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Button(
-                        onClick = {
-                            val freshPerms = PermissionChecker.readState(context)
-                            viewModel.refreshPermissions()
-                            when {
-                                !freshPerms.accessibilityEnabled ->
-                                    onShowMessage("Aktifkan izin AccessibilityService untuk merekam Skill.")
-                                !freshPerms.overlayGranted ->
-                                    onShowMessage("Aktifkan izin Overlay agar tombol rekam tampil.")
-                                else -> {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    AgentForegroundService.startSkillRecording(context)
-                                        .onSuccess { context.minimizeAppToBackground() }
-                                        .onFailure { err ->
-                                            onShowMessage("Gagal memulai rekaman skill: ${err.message ?: err.javaClass.simpleName}")
-                                        }
-                                }
-                            }
-                        },
-                        enabled = !isAgentBusy,
-                        modifier = Modifier
-                            .weight(1.35f)
-                            .height(48.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.accentCyan,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            disabledContainerColor = colors.elevatedSurface,
-                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        ),
-                    ) {
-                        Icon(Icons.Rounded.FiberManualRecord, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Rekam Skill Baru", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
-                    }
-
-                    OutlinedButton(
-                        onClick = { showImportDialog = true },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                    ) {
-                        Icon(Icons.Rounded.FileUpload, contentDescription = null, tint = colors.accentCyan, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Import JSON", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    }
+    Column(modifier = modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Skills", style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    text = "Local replay with AI self-healing",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Surface(
+                onClick = { showAddSheet = true },
+                modifier = Modifier.size(40.dp),
+                shape = CircleShape,
+                color = colors.surface,
+                border = BorderStroke(1.dp, colors.hairline),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Add or record skill",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
             }
         }
+        HorizontalDivider(color = colors.hairline)
 
         if (state.skills.isEmpty()) {
-            item {
-                DroidPilotCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        TintedIconBox(
-                            icon = Icons.Rounded.AutoFixHigh,
-                            tint = colors.accentCyan,
-                            containerColor = colors.runningContainer,
-                            boxSize = 48.dp,
-                            iconSize = 24.dp,
-                        )
-                        Text("Belum ada Semantic Skill", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text(
-                            text = "Tekan 'Rekam Skill Baru' untuk merekam urutan aksi sekali saja, lalu putar ulang secara deterministik di perangkat dengan fallback AI saat selector berubah.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 32.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bolt,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(32.dp),
+                    )
+                    Text("No skills saved yet", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Record a workflow once to replay it locally with zero LLM calls, or import a JSON skill.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = ::startRecording,
+                            enabled = !isAgentBusy,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+                        ) {
+                            Text("Record skill")
+                        }
+                        OutlinedButton(
+                            onClick = { showImportDialog = true },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, colors.hairline),
+                        ) {
+                            Text("Import JSON")
+                        }
                     }
                 }
             }
         } else {
-            items(state.skills, key = { it.skill.id }) { skillWithSteps ->
-                SkillLibraryCard(
-                    skillWithSteps = skillWithSteps,
-                    isAgentBusy = isAgentBusy,
-                    onRunClick = {
-                        if (skillWithSteps.parameterKeys.isNotEmpty()) {
-                            skillAwaitingParams = skillWithSteps
-                        } else {
-                            launchSkillReplay(skillWithSteps, emptyMap())
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+            ) {
+                item {
+                    SurfaceGroup(modifier = Modifier.fillMaxWidth()) {
+                        state.skills.forEachIndexed { index, skillWithSteps ->
+                            SkillListRow(
+                                skillWithSteps = skillWithSteps,
+                                isAgentBusy = isAgentBusy,
+                                onRowClick = { selectedSkillId = skillWithSteps.skill.id },
+                                onRunClick = { triggerSkill(skillWithSteps) },
+                            )
+                            if (index < state.skills.lastIndex) {
+                                HorizontalDivider(
+                                    color = colors.hairline,
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                )
+                            }
                         }
-                    },
-                    onExportClick = {
-                        val json = viewModel.exportSkillJson(skillWithSteps)
-                        context.copyTextToClipboard("DroidPilot Skill: ${skillWithSteps.skill.name}", json)
-                        exportedSkillDialog = skillWithSteps.skill.name to json
-                    },
-                    onDeleteClick = {
-                        viewModel.deleteSkill(skillWithSteps.skill.id)
-                        onShowMessage("Skill '${skillWithSteps.skill.name}' dihapus.")
-                    },
-                )
+                    }
+                }
             }
         }
     }

@@ -33,7 +33,7 @@ class DroidPilotTileService : TileService() {
 
         tile.state = if (isAgentActive) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            tile.subtitle = if (isAgentActive) "Agen Aktif" else "Ketuk untuk bicara"
+            tile.subtitle = if (isAgentActive) "Running" else "Tap to run"
         }
         tile.updateTile()
     }

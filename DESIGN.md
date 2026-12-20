@@ -1,49 +1,49 @@
-# DroidPilot Design Contract
+# DroidPilot Design Contract — Calm Precision Instrument
 
 ## 1. Design Brief
-- **Product:** DroidPilot (`1.0.0`), an Android UI execution agent built on `AccessibilityService` with deterministic safety checks, skill recording/replay, Set-of-Mark vision fallback, and a read-only loopback debug bridge.
-- **Users:** Android engineers and power users running or debugging automated tasks on real devices or emulators.
-- **Primary job:** Compose or dictate a task, verify required permissions and safety limits, monitor step progress safely via the floating HUD, and inspect recorded skills, task history, and UI tree snapshots.
-- **Adjectives:** Clear, technical, calm.
-- **Anti-adjectives:** Flashy, hype-driven, cluttered.
-- **Reference anchors:** Hardware testbench instrument panel and Android system diagnostics sheets.
+- **Product:** DroidPilot (`1.0.0`), an Android cross-app UI automation agent built on `AccessibilityService`, LLM planning, Set-of-Mark (SoM) vision fallback, Room-backed semantic skills, and a read-only loopback debug inspector.
+- **Users:** Android developers, QA engineers, and technical power users automating phone workflows and inspecting agent execution traces.
+- **Primary job:** Type or speak a task cleanly on Android, verify permissions on demand without clutter, monitor live progress safely via the Floating HUD, manage semantic skills, and inspect execution traces on the web.
+- **Adjectives:** Calm, precise, tactile.
+- **Anti-adjectives:** Flashy, AI-gimmicky, cluttered.
+- **Reference anchors:** Braun/Dieter Rams desk instruments, Leica rangefinder viewfinders, and modern Play Store productivity tools (Things, Linear, Gemini's spacious composer simplicity).
 
 ## 2. Aesthetic Direction
-- **Chosen direction:** Technical Dark-First Instrument Panel — deep blue-slate neutrals, crisp `1dp` borders, flat fills (no purple/indigo gradients, no glassmorphic glows, no emoji icons), single sky-blue primary accent (`#38BDF8` dark / `#0284C7` light), and restrained semantic status colors strictly for state meaning.
-- **Signature element:** Live status orb + phase pill shared consistently between the in-app Hub status panel and the floating overlay HUD.
+- **Chosen direction:** **Calm Precision Instrument** — generous whitespace, flat warm surfaces separated by `1dp`/`1px` hairlines (no purple/indigo/blue neon gradients, no sparkle icons, no glassmorphism cards, no nested card-in-card soup), and a single purposeful **Signal Terracotta** accent shared across Android (Dark & Light) and the Web Debug Inspector (Dark & Light).
+- **Signature elements:**
+  1. **Geometric Crosshair Mark (`DroidPilotMark`):** A simple rounded-square precision frame with an off-axis directional chevron, replacing generic AI sparkle iconography everywhere.
+  2. **Unified Status Pill & Live Elapsed Counter:** Calm semantic status pill (`Ready` / `Setup required` on the Hub; phase badge + `Step N/M · Xs` elapsed timer in the Floating HUD and live feed) so users always know what the agent is doing without 60fps pulsing animations.
 
-## 3. Color Tokens
-Defined in `app/src/main/java/com/aldxynnnn/droidpilot/ui/theme/Color.kt` and `Theme.kt`, and mirrored for overlay views in `app/src/main/java/com/aldxynnnn/droidpilot/overlay/HudStyleTokens.kt`.
+## 3. Shared Color Tokens (Android & Web)
 
-| Role | Dark | Light | Meaning |
+| Role | Dark (Warm Charcoal) | Light (Warm Paper) | Meaning |
 | --- | --- | --- | --- |
-| Background | `#0B0E14` | `#F4F7FB` | Screen canvas |
-| Card surface | `#111318` | `#FFFFFF` | Primary grouped container |
-| Elevated surface | `#171B24` | `#F0F4FA` | Controls, chips, secondary buttons |
-| Deep surface | `#080A0F` | `#E8EEF7` | Input fields, code/monospace blocks |
-| Border | `#1F2633` | `#DCE4F0` | 1dp structural divider |
-| Primary accent | `#38BDF8` | `#0284C7` | Primary CTA, active selection, AI phase |
-| Secondary accent | `#0EA5E9` | `#0369A1` | Supporting technical accents |
-| Success | `#34D399` | `#059669` | Ready permissions, completed run, local step |
-| Warning | `#FBBF24` | `#D97706` | Missing permission, recovery, Safety Gate pause |
-| Danger | `#FB7185` / `#E11D48` | `#E11D48` | Error, blocked app, emergency STOP |
+| Canvas | `#0E0F11` | `#F7F6F2` | Screen / page background |
+| Surface | `#16181C` | `#FFFFFF` | Primary sheet, grouped list, bottom bar, header |
+| Elevated / Subtle Fill | `#1F2228` | `#EFEDE8` | Chips, pills, secondary controls, code/tree surface |
+| Hairline Border | `#2A2E36` | `#E2DFD7` | `1dp` / `1px` structural divider |
+| Primary Ink | `#F5F4F0` | `#18191B` | Titles, primary copy, active labels |
+| Secondary Ink | `#9CA0AA` (Web `#B2B5BD`) | `#5C5E63` | Subtitles, metadata, captions (≥ 4.5:1 contrast) |
+| Primary Accent (**Signal Terracotta**) | `#F07346` | `#E05A2B` | Primary CTA, active nav/tab, focus indicator, AI phase |
+| Success / Ready | `#34D399` | `#16A34A` | Permissions ready, completed run, local deterministic step |
+| Warning / Safety | `#F59E0B` | `#D97706` | Setup required, SafetyGuard pause, self-healed/recovery |
+| Danger / Stop | `#F87171` (`#DC2626` solid Stop) | `#DC2626` | Emergency Stop, error, blocked app, recording dot |
 
 ## 4. Typography & Shape Scale
-- **Type:** Platform sans-serif mapped to Material 3 roles in `Type.kt`; monospace reserved for package names, `screenHash`, port/token strings, JSON payloads, and step counters.
-- **Radii:** `12dp` (`small` inputs/chips), `16dp` (`medium` secondary cards), `20dp` (`large` primary cards), `24dp` (`extraLarge` dialogs/sheets), pill (`CircleShape`) strictly for badges and status chips.
-- **Targets & Insets:** Interactive controls >= `48dp` height for primary CTAs, edge-to-edge system bar insets, `imePadding()` + `navigationBarsPadding()` on bottom sheets.
+- **Android (`ui/theme/Type.kt`):** System sans-serif with tight headline tracking (`-0.4sp` to `-0.2sp`), sentence case labels, `fontFeatureSettings = "tnum"` on numeric counters/timestamps, and monospace for package names, tokens, `screenHash`, and commands.
+- **Web (`mission-control/src/index.css`):** `IBM Plex Sans` for UI copy and `JetBrains Mono` (`tabular-nums`) for step counters, hashes, package names, and node tables. Minimum text size `12px` (`text-xs`).
+- **Radius scale:** Compact controls & chips (`10–12dp` / `rounded-md`), grouped surfaces & sheets (`16–20dp` / `rounded-lg`), floating composer & pills (`28dp` / `CircleShape` / `rounded-full`).
+- **Targets & Insets:** Interactive controls ≥ `44–48dp` touch target, edge-to-edge system bar insets, `imePadding()` + `navigationBarsPadding()` on bottom composers and modal sheets.
 
-## 5. UX States & Verification Rules
-- **Empty:** Explains value + clear primary action (`SkillsScreen`, `HistoryScreen`, `CommandHubScreen` latest task card).
-- **Loading:** Inline progress indicator for network connection test and task detail fetch.
-- **Error / Permission Denied:** Plain-language message explaining what failed and direct action button to fix (`Aktifkan` settings shortcut).
-- **Long Content:** `maxLines` + `TextOverflow.Ellipsis` on card titles, summaries, and HUD status text; horizontal/vertical scroll containers for JSON output.
-- **Safety / Destructive:** Explicit Safety Gate confirmation card (`WAITING_CONFIRMATION`) before sensitive actions; emergency STOP always reachable on the floating HUD and Hub active status panel.
-- **Copywriting:** Concrete technical Indonesian/English copy; zero bombastic labels, zero emoji icons, zero fabricated benchmark claims.
+## 5. UX States & Copywriting Contract
+- **100% English:** Every screen, dialog, notification, Quick Settings tile, Floating HUD label, and Web Inspector view uses concise, human English. No mixed Indonesian/English strings, no hype words, and zero emoji icons.
+- **Empty:** Explains value clearly with one primary action (e.g., Hub starter chips, Skills record CTA, History run guidance, Disconnected Bridge guidance).
+- **Loading & Waiting:** Live elapsed seconds counter (`Step 2/15 · 4s`) and explicit status copy (`Waiting for AI response...`, `Rate limited — retrying in 4s (1/2)...`) so network latency never looks frozen.
+- **Permissions & Errors:** Hub stays uncluttered; tapping the top status pill opens a clean Permissions bottom sheet with direct `Enable` / `Manage` shortcuts. Errors state what failed and how to recover in plain language.
+- **Long Content:** `maxLines` + `TextOverflow.Ellipsis` on list titles, goals, and HUD status line; scrollable containers for JSON payloads and UI trees.
+- **Safety / Destructive:** Explicit SafetyGuard confirmation card (`Approve` / `Deny`) on device; emergency `Stop` always one tap away in the Hub composer and Floating HUD.
 
-## 6. Web Debug Inspector (`mission-control/`)
-- **Surface:** Single-page read-only developer trace inspector (`Sample Trace (Demo)` and `Live ADB Bridge` modes; 100% English copy).
-- **Typography:** `IBM Plex Sans` for UI labels/body, `JetBrains Mono` with `tabular-nums` for package names, `screenHash` transitions, node tables, timestamps, and step counters. Minimum font size `12px` (`text-xs`).
-- **Tokens:** Semantic Tailwind v4 `@theme` palette in `mission-control/src/index.css` matching the Android dark instrument palette (`bg-canvas`, `bg-surface`, `bg-elevated`, `bg-deep`, `border-line`, `border-line-strong`, `text-ink`, `text-ink-secondary`, `text-ink-muted`, `text-accent`, `text-ok`, `text-warn`, `text-danger`).
-- **Shape & Focus:** 3-token radius scale (`rounded-md`, `rounded-lg`, `rounded-full`), hairline `1px` borders, flat fills (no glow shadows, no backdrop blur on cards, no grid-dot background), global `2px` `:focus-visible` accent outline.
-- **Decision Log:** Retained dark-first single theme for the developer trace inspector because it mirrors Android's technical diagnostics panel and is used side-by-side with terminals/emulators.
+## 6. Decision Log
+- **Static HUD status dot + 1s elapsed timer:** Replaced the 60fps `ObjectAnimator.INFINITE` halo pulse in `HudPillViewHolder` with a static semantic dot and a 1-second elapsed timer, and limited `WindowManager.updateViewLayout` strictly to drag events and confirmation-card visibility transitions to prevent UI jank and touch-blocking hangs.
+- **Warm Charcoal + Warm Paper dual themes on Web:** `mission-control` defaults to Warm Charcoal dark (matching Android dark mode & developer terminals) and provides an instant Dark / Light toggle using `color-mix()` derived soft tokens so both themes stay synchronized with `DESIGN.md` without color sprawl.
+- **Uncluttered Hub:** Moved Default Digital Assistant setup into `Settings → System & Assistant` and moved permission details into an on-demand bottom sheet triggered by the single top-bar status pill.

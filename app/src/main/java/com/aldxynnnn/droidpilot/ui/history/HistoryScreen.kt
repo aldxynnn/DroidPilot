@@ -1,5 +1,6 @@
 package com.aldxynnnn.droidpilot.ui.history
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,19 +11,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,9 +31,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aldxynnnn.droidpilot.core.data.local.entity.TaskRunEntity
 import com.aldxynnnn.droidpilot.core.model.LlmMode
-import com.aldxynnnn.droidpilot.ui.components.DroidPilotCard
+import com.aldxynnnn.droidpilot.ui.components.SurfaceGroup
 import com.aldxynnnn.droidpilot.ui.components.TaskStatusBadge
-import com.aldxynnnn.droidpilot.ui.components.TintedIconBox
 import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
 import java.text.DateFormat
 import java.util.Date
@@ -46,94 +46,107 @@ fun HistoryScreen(
     val taskRuns by viewModel.taskRuns.collectAsStateWithLifecycle()
     val colors = DroidPilotTheme.colors
 
-    if (taskRuns.isEmpty()) {
-        Box(
-            modifier = modifier
-                .fillMaxSize()
-                .padding(24.dp),
-            contentAlignment = Alignment.Center,
+    Column(modifier = modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            DroidPilotCard(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
+            Text(
+                text = "History",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+            Text(
+                text = if (taskRuns.isEmpty()) {
+                    "Executed tasks and step traces"
+                } else {
+                    "${taskRuns.size} ${if (taskRuns.size == 1) "recorded run" else "recorded runs"}"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        HorizontalDivider(color = colors.hairline)
+
+        if (taskRuns.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 32.dp),
+                contentAlignment = Alignment.Center,
             ) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    TintedIconBox(
-                        icon = Icons.Rounded.History,
-                        tint = colors.accentCyan,
-                        containerColor = colors.runningContainer,
-                        boxSize = 52.dp,
-                        iconSize = 28.dp,
+                    Icon(
+                        imageVector = Icons.Rounded.History,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(32.dp),
                     )
                     Text(
-                        text = "Belum Ada Riwayat Tugas",
+                        text = "No task runs yet",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
                     )
                     Text(
-                        text = "Setiap tugas yang dijalankan agen akan tercatat di sini lengkap dengan status, timeline langkah, dan hasil akhir.",
+                        text = "Every run started from the Hub or Skills appears here with its full step trace and outcome.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                     )
                 }
             }
-        }
-    } else {
-        LazyColumn(
-            modifier = modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Riwayat Tugas",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "${taskRuns.size} sesi eksekusi tersimpan",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+            ) {
+                item {
+                    SurfaceGroup(modifier = Modifier.fillMaxWidth()) {
+                        taskRuns.forEachIndexed { index, run ->
+                            HistoryRow(
+                                run = run,
+                                onClick = { onTaskClick(run.id) },
+                            )
+                            if (index < taskRuns.lastIndex) {
+                                HorizontalDivider(
+                                    color = colors.hairline,
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                )
+                            }
+                        }
+                    }
                 }
-            }
-            items(taskRuns, key = { it.id }) { run ->
-                TaskRunCard(
-                    run = run,
-                    onClick = { onTaskClick(run.id) },
-                )
             }
         }
     }
 }
 
 @Composable
-private fun TaskRunCard(
+private fun HistoryRow(
     run: TaskRunEntity,
     onClick: () -> Unit,
 ) {
-    val colors = DroidPilotTheme.colors
     val formattedDate = DateFormat.getDateTimeInstance(
         DateFormat.SHORT,
         DateFormat.SHORT,
     ).format(Date(run.startedAt))
 
-    DroidPilotCard(
-        modifier = Modifier.fillMaxWidth(),
-        onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -141,69 +154,47 @@ private fun TaskRunCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TaskStatusBadge(status = run.status)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = formattedDate,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = "Lihat replay",
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                Text(
+                    text = formattedDate,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
             Text(
                 text = run.goal,
                 style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetadataChip(text = "${run.stepCount}/${run.maxSteps} langkah")
-                MetadataChip(text = formatLlmModeLabel(run.modeUsed))
-            }
+            Text(
+                text = "${run.stepCount}/${run.maxSteps} steps · ${formatLlmModeLabel(run.modeUsed)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
-            val detail = run.summary ?: run.errorMessage
-            if (!detail.isNullOrBlank()) {
-                Surface(
-                    color = colors.deepSurface,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = detail,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+            val detail = run.summary?.takeIf { it.isNotBlank() }
+                ?: run.errorMessage?.takeIf { it.isNotBlank() }
+            if (detail != null) {
+                Text(
+                    text = detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
-    }
-}
 
-@Composable
-private fun MetadataChip(text: String) {
-    Surface(
-        color = DroidPilotTheme.colors.elevatedSurface,
-        shape = RoundedCornerShape(8.dp),
-    ) {
-        Text(
-            text = text,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = "Inspect run",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp),
         )
     }
 }

@@ -49,7 +49,7 @@ internal class VisionEscalationHandler(
                 it.copy(
                     phase = AgentPhase.VISION_FALLBACK,
                     lastThought = visionDecision.reason,
-                    lastActionSummary = "Vision • Set-of-Mark analisis layar",
+                    lastActionSummary = "Analyzing screen with Vision SoM...",
                 )
             }
             visionCapturer.captureAnnotatedScreen(screen, visionDecision.reason)
@@ -60,6 +60,13 @@ internal class VisionEscalationHandler(
         val usedVisionFallback = visionPayload != null
         if (!usedVisionFallback) {
             updatePhase(AgentPhase.AI_PLANNING)
+            updateUiState { state ->
+                if (state.status == com.aldxynnnn.droidpilot.core.model.AgentState.RUNNING) {
+                    state.copy(lastActionSummary = "Waiting for AI response...")
+                } else {
+                    state
+                }
+            }
         }
 
         val planResponse = if (visionPayload != null) {

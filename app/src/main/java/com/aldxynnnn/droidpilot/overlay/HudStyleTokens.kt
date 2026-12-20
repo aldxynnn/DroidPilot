@@ -1,7 +1,6 @@
 package com.aldxynnnn.droidpilot.overlay
 
 import android.content.Context
-import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -15,44 +14,45 @@ import com.aldxynnnn.droidpilot.core.model.AgentState
 import kotlin.math.roundToInt
 
 /**
- * Palet warna dan helper drawable bersama untuk Floating HUD.
- * Selaras dengan token di `DESIGN.md` dan `ui/theme/Color.kt`.
+ * Shared Warm Charcoal + Signal Terracotta palette and drawable helpers for the Floating HUD.
+ * Mirrors DESIGN.md ("Calm Precision Instrument") and ui/theme/Color.kt.
  */
 internal object HudPalette {
-    val PILL_BG = Color.parseColor("#F2111318")
-    val CARD_BG = Color.parseColor("#F7151820")
-    val SURFACE_ELEVATED = Color.parseColor("#1D222D")
-    val DEEP_SURFACE = Color.parseColor("#0D1016")
-    val BORDER_SUBTLE = Color.parseColor("#2B3240")
+    val PILL_BG = 0xF516181C.toInt()
+    val CARD_BG = 0xFA16181C.toInt()
+    val SURFACE_ELEVATED = 0xFF1F2228.toInt()
+    val DEEP_SURFACE = 0xFF0E0F11.toInt()
+    val BORDER_SUBTLE = 0xFF2A2E36.toInt()
 
-    val TEXT_PRIMARY = Color.parseColor("#F8FAFC")
-    val TEXT_SECONDARY = Color.parseColor("#94A3B8")
+    val TEXT_PRIMARY = 0xFFF5F4F0.toInt()
+    val TEXT_SECONDARY = 0xFF9CA0AA.toInt()
+    val TEXT_ON_ACCENT = 0xFF1A0B05.toInt()
+    val TEXT_ON_SOLID = 0xFFFFFFFF.toInt()
 
-    val ACCENT = Color.parseColor("#38BDF8")
-    val ACCENT_TEXT = Color.parseColor("#7DD3FC")
-    val ACCENT_BG = Color.parseColor("#14283A")
-    val ACCENT_BORDER = Color.parseColor("#6638BDF8")
-    val ACCENT_SOLID_BTN = Color.parseColor("#0284C7")
+    val ACCENT = 0xFFF07346.toInt()
+    val ACCENT_TEXT = 0xFFF59A78.toInt()
+    val ACCENT_BG = 0xFF2C1913.toInt()
+    val ACCENT_BORDER = 0x66F07346.toInt()
 
-    val RECORDING_DOT = Color.parseColor("#EF4444")
-    val RECORDING_TEXT = Color.parseColor("#FCA5A5")
-    val RECORDING_BG = Color.parseColor("#351015")
-    val RECORDING_BORDER = Color.parseColor("#66EF4444")
+    val RECORDING_DOT = 0xFFF87171.toInt()
+    val RECORDING_TEXT = 0xFFFCA5A5.toInt()
+    val RECORDING_BG = 0xFF2D1517.toInt()
+    val RECORDING_BORDER = 0x66F87171.toInt()
 
-    val SEMANTIC_FAST = Color.parseColor("#10B981")
-    val SEMANTIC_FAST_TEXT = Color.parseColor("#6EE7B7")
-    val SEMANTIC_FAST_BG = Color.parseColor("#0D261F")
-    val SEMANTIC_FAST_BORDER = Color.parseColor("#4010B981")
+    val SEMANTIC_READY = 0xFF34D399.toInt()
+    val SEMANTIC_READY_TEXT = 0xFF6EE7B7.toInt()
+    val SEMANTIC_READY_BG = 0xFF11261E.toInt()
+    val SEMANTIC_READY_BORDER = 0x4D34D399.toInt()
 
-    val SEMANTIC_WARN = Color.parseColor("#F59E0B")
-    val SEMANTIC_WARN_TEXT = Color.parseColor("#FCD34D")
-    val SEMANTIC_WARN_BG = Color.parseColor("#2A1D0A")
-    val SEMANTIC_WARN_BORDER = Color.parseColor("#66F59E0B")
+    val SEMANTIC_WARN = 0xFFF59E0B.toInt()
+    val SEMANTIC_WARN_TEXT = 0xFFFCD34D.toInt()
+    val SEMANTIC_WARN_BG = 0xFF2B200E.toInt()
+    val SEMANTIC_WARN_BORDER = 0x66F59E0B.toInt()
 
-    val DANGER_BTN = Color.parseColor("#DC2626")
-    val DANGER_BTN_BORDER = Color.parseColor("#F87171")
-    val CONFIRM_BTN = Color.parseColor("#059669")
-    val CONFIRM_BTN_BORDER = Color.parseColor("#34D399")
+    val DANGER_BTN = 0xFFDC2626.toInt()
+    val DANGER_BTN_BORDER = 0xFFEF4444.toInt()
+    val CONFIRM_BTN = 0xFF16A34A.toInt()
+    val CONFIRM_BTN_BORDER = 0xFF34D399.toInt()
 }
 
 internal data class HudPhaseVisual(
@@ -82,10 +82,10 @@ internal fun resolvePhaseVisual(phase: AgentPhase): HudPhaseVisual = when (phase
         chipBorderColor = HudPalette.BORDER_SUBTLE,
     )
     AgentPhase.FAST_LOCAL -> HudPhaseVisual(
-        dotColor = HudPalette.SEMANTIC_FAST,
-        textColor = HudPalette.SEMANTIC_FAST_TEXT,
-        chipBgColor = HudPalette.SEMANTIC_FAST_BG,
-        chipBorderColor = HudPalette.SEMANTIC_FAST_BORDER,
+        dotColor = HudPalette.SEMANTIC_READY,
+        textColor = HudPalette.SEMANTIC_READY_TEXT,
+        chipBgColor = HudPalette.SEMANTIC_READY_BG,
+        chipBorderColor = HudPalette.SEMANTIC_READY_BORDER,
     )
     AgentPhase.AI_PLANNING,
     AgentPhase.VISION_FALLBACK,
@@ -147,6 +147,7 @@ internal fun Context.createPillButton(
     label: String,
     bgColor: Int,
     strokeColor: Int? = null,
+    textColor: Int = HudPalette.TEXT_ON_SOLID,
     hapticKind: HudHapticKind = HudHapticKind.TAP,
     onClick: () -> Unit,
 ): Button = Button(this).apply {
@@ -156,14 +157,14 @@ internal fun Context.createPillButton(
     maxLines = 1
     gravity = Gravity.CENTER
     includeFontPadding = false
-    setTextColor(Color.WHITE)
-    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+    setTextColor(textColor)
+    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
     typeface = Typeface.DEFAULT_BOLD
     minWidth = 0
     minimumWidth = 0
     minHeight = 0
     minimumHeight = 0
-    setPadding(dp(10), dp(6), dp(10), dp(6))
+    setPadding(dp(11), dp(6), dp(11), dp(6))
     background = roundedRect(
         fillColor = bgColor,
         strokeColor = strokeColor,

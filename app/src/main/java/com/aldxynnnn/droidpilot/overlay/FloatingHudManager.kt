@@ -17,7 +17,7 @@ import com.aldxynnnn.droidpilot.core.model.AgentState
 import kotlin.math.roundToInt
 
 /**
- * Callback kontrol pengguna dari [FloatingHudManager].
+ * User control callbacks emitted by [FloatingHudManager].
  */
 data class AgentHudCallbacks(
     val onPauseResume: () -> Unit = {},
@@ -29,10 +29,12 @@ data class AgentHudCallbacks(
 )
 
 /**
- * Mengelola overlay Floating HUD (`TYPE_APPLICATION_OVERLAY`) untuk:
- * - status langkah real-time & kontrol Pause/Resume/STOP saat agen aktif,
- * - kartu konfirmasi Safety Gate saat `AgentState.WAITING_CONFIRMATION`,
- * - mode perekaman Skill Teach-by-Showing (`REC`).
+ * Manages the `TYPE_APPLICATION_OVERLAY` Floating HUD for active task progress,
+ * Safety Gate confirmations, and Teach-by-Showing skill recording.
+ *
+ * Uses `FLAG_NOT_FOCUSABLE or FLAG_NOT_TOUCH_MODAL or FLAG_LAYOUT_IN_SCREEN` so touches
+ * outside the HUD always pass cleanly to the underlying app, and only calls
+ * `WindowManager.updateViewLayout` during drags or confirmation-card visibility toggles.
  */
 class FloatingHudManager(context: Context) {
 
@@ -67,7 +69,7 @@ class FloatingHudManager(context: Context) {
                 state.status == AgentState.PAUSED ||
                 state.status == AgentState.WAITING_CONFIRMATION
 
-            if (!shouldShow || !Settings.canDrawOverlays(appContext)) {
+            if (!shouldShow || (!isAttached && !Settings.canDrawOverlays(appContext))) {
                 hideInternal()
                 return@runOnMain
             }
@@ -76,14 +78,16 @@ class FloatingHudManager(context: Context) {
             if (!isAttached) return@runOnMain
 
             pillHolder?.bindAgentState(state)
-            confirmationHolder?.bind(state)
-            updateLayoutSafely()
+            val confirmVisibilityChanged = confirmationHolder?.bind(state) == true
+            if (confirmVisibilityChanged) {
+                updateLayoutSafely()
+            }
         }
     }
 
     fun renderRecording(recordingState: SkillRecordingState) {
         runOnMain {
-            if (!recordingState.isRecording || !Settings.canDrawOverlays(appContext)) {
+            if (!recordingState.isRecording || (!isAttached && !Settings.canDrawOverlays(appContext))) {
                 if (isRecordingMode) {
                     isRecordingMode = false
                     hideInternal()
@@ -95,9 +99,11 @@ class FloatingHudManager(context: Context) {
             ensureAttached()
             if (!isAttached) return@runOnMain
 
-            confirmationHolder?.hide()
+            val confirmVisibilityChanged = confirmationHolder?.hide() == true
             pillHolder?.bindRecordingState(recordingState)
-            updateLayoutSafely()
+            if (confirmVisibilityChanged) {
+                updateLayoutSafely()
+            }
         }
     }
 
@@ -157,12 +163,13 @@ class FloatingHudManager(context: Context) {
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             x = 0
-            y = appContext.dp(32)
+            y = appContext.dp(44)
         }
 
         val added = runCatching { wm.addView(container, params) }.isSuccess
@@ -184,7 +191,7 @@ class FloatingHudManager(context: Context) {
     }
 
     private fun hideInternal() {
-        pillHolder?.stopPulse()
+        pillHolder?.stopTimer()
         confirmationHolder?.cancelAnimations()
 
         val wm = windowManager

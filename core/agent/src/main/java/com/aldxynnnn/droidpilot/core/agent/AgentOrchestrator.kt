@@ -131,7 +131,7 @@ class AgentOrchestrator(
 
     fun startTask(goal: String): Job {
         val trimmedGoal = goal.trim()
-        require(trimmedGoal.isNotEmpty()) { "Tujuan tugas tidak boleh kosong." }
+        require(trimmedGoal.isNotEmpty()) { "Task goal cannot be empty." }
 
         val previousJob = prepareForNewRun()
         val job = scope.launch(dispatcher) {
@@ -158,7 +158,7 @@ class AgentOrchestrator(
                         it.copy(
                             status = AgentState.FAILED,
                             phase = AgentPhase.FAILED,
-                            errorMessage = "SkillReplayEngine belum dikonfigurasi pada AgentOrchestrator.",
+                            errorMessage = "SkillReplayEngine is not configured on AgentOrchestrator.",
                         )
                     }
                 } else {
@@ -213,6 +213,18 @@ class AgentOrchestrator(
         isPaused.value = false
         safetyGateHandler.cancelPending()
         activeJob?.cancel()
+    }
+
+    fun reportTransientStatus(message: String) {
+        val clean = message.trim()
+        if (clean.isEmpty()) return
+        _uiState.update { state ->
+            if (state.status == AgentState.RUNNING) {
+                state.copy(lastActionSummary = clean)
+            } else {
+                state
+            }
+        }
     }
 
     fun resetToIdle() {

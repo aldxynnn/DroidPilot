@@ -400,9 +400,10 @@ class LlmClientTest {
     }
 
     @Test
-    fun `byok openai retries on HTTP 429 parsing seconds from error message with 15s cap and 4s fallback`() = runBlocking {
+    fun `byok openai retries on HTTP 429 parsing seconds from error message with 8s cap and reports retry status`() = runBlocking {
         var callCount = 0
         val recordedDelays = mutableListOf<Long>()
+        val statusUpdates = mutableListOf<String>()
 
         val client = buildClient(sleeper = { recordedDelays += it }) { request, _ ->
             callCount++
@@ -416,11 +417,6 @@ class LlmClientTest {
                     request = request,
                     code = 429,
                     body = """{"error":{"message":"Too many requests. Please try again in 45 seconds."}}""",
-                )
-                3 -> jsonResponse(
-                    request = request,
-                    code = 429,
-                    body = """{"error":{"message":"Rate limit exceeded without duration"}}""",
                 )
                 else -> jsonResponse(
                     request = request,
@@ -439,6 +435,7 @@ class LlmClientTest {
                 )
             }
         }
+        client.statusListener = { statusUpdates += it }
 
         val response = client.planNextAction(
             config = LlmProviderConfig(
@@ -453,13 +450,15 @@ class LlmClientTest {
             maxSteps = 15,
         )
 
-        assertEquals(4, callCount)
-        assertEquals(listOf(7_500L, 15_000L, 4_000L), recordedDelays)
+        assertEquals(3, callCount)
+        assertEquals(listOf(7_500L, 8_000L), recordedDelays)
+        assertTrue(statusUpdates.any { it.contains("Waiting for AI response") })
+        assertTrue(statusUpdates.any { it.contains("retrying") })
         assertEquals(AgentActionType.BACK, response.action.action)
     }
 
     @Test
-    fun `byok gemini throws NetworkException after exhausting 3 retries on HTTP 503`() = runBlocking {
+    fun `byok gemini throws NetworkException after exhausting 2 retries on HTTP 503`() = runBlocking {
         var callCount = 0
         val recordedDelays = mutableListOf<Long>()
 
@@ -490,8 +489,8 @@ class LlmClientTest {
         }
 
         assertTrue(caught != null)
-        assertEquals(4, callCount)
-        assertEquals(listOf(4_000L, 4_000L, 4_000L), recordedDelays)
+        assertEquals(3, callCount)
+        assertEquals(listOf(3_000L, 3_000L), recordedDelays)
     }
 
     @Test
@@ -536,7 +535,7 @@ class LlmClientTest {
 
         assertTrue(caught != null)
         assertEquals(2, callCount)
-        assertEquals(listOf(4_000L), recordedDelays)
+        assertEquals(listOf(3_000L), recordedDelays)
     }
 
     @Test
@@ -670,7 +669,7 @@ class LlmClientTest {
         )
         assertTrue(unknownHostPing is ConnectionTestResult.Failure)
         val unknownMsg = (unknownHostPing as ConnectionTestResult.Failure).message
-        assertTrue(unknownMsg.contains("Tidak dapat menjangkau server AI"))
+        assertTrue(unknownMsg.contains("Unable to reach the AI server"))
         assertFalse(unknownMsg.contains("raw-dns-leak.internal"))
 
         val timeoutClient = LlmClient(
@@ -695,7 +694,7 @@ class LlmClientTest {
             caughtTimeout = e
         }
         assertTrue(caughtTimeout != null)
-        assertTrue(caughtTimeout!!.message.contains("timeout"))
+        assertTrue(caughtTimeout!!.message.contains("timed out"))
         assertFalse(caughtTimeout.message.contains("60000ms"))
     }
 

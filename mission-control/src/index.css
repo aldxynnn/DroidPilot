@@ -1,35 +1,78 @@
 @import "tailwindcss";
 
-@theme {
-  --color-canvas: #0B0E14;
-  --color-surface: #111318;
-  --color-elevated: #171B24;
-  --color-deep: #080A0F;
-  --color-line: #1F2633;
-  --color-line-strong: #2E3A4F;
-  --color-ink: #F1F5F9;
-  --color-ink-secondary: #B8C4D6;
-  --color-ink-muted: #8B9BB2;
-  --color-accent: #38BDF8;
-  --color-accent-hover: #7DD3FC;
-  --color-accent-ink: #042F49;
-  --color-accent-soft: #102536;
-  --color-ok: #34D399;
-  --color-ok-soft: #0F2620;
-  --color-warn: #FBBF24;
-  --color-warn-soft: #2A2110;
-  --color-danger: #FB7185;
-  --color-danger-soft: #2C151B;
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --dp-canvas: #0E0F11;
+  --dp-surface: #16181C;
+  --dp-elevated: #1F2228;
+  --dp-deep: color-mix(in srgb, var(--dp-canvas) 82%, var(--dp-surface));
+  --dp-line: #2A2E36;
+  --dp-line-strong: color-mix(in srgb, var(--dp-line) 68%, var(--dp-ink-secondary));
+  --dp-ink: #F5F4F0;
+  --dp-ink-secondary: #B2B5BD;
+  --dp-ink-muted: color-mix(in srgb, var(--dp-ink-secondary) 82%, var(--dp-surface));
+  --dp-accent: #F07346;
+  --dp-accent-hover: color-mix(in srgb, var(--dp-accent) 84%, var(--dp-ink));
+  --dp-accent-ink: #1A0B05;
+  --dp-accent-soft: color-mix(in srgb, var(--dp-accent) 14%, var(--dp-surface));
+  --dp-ok: #34D399;
+  --dp-ok-soft: color-mix(in srgb, var(--dp-ok) 14%, var(--dp-surface));
+  --dp-warn: #F59E0B;
+  --dp-warn-soft: color-mix(in srgb, var(--dp-warn) 14%, var(--dp-surface));
+  --dp-danger: #F87171;
+  --dp-danger-soft: color-mix(in srgb, var(--dp-danger) 14%, var(--dp-surface));
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --dp-canvas: #F7F6F2;
+  --dp-surface: #FFFFFF;
+  --dp-elevated: #EFEDE8;
+  --dp-deep: color-mix(in srgb, var(--dp-elevated) 60%, var(--dp-canvas));
+  --dp-line: #E2DFD7;
+  --dp-line-strong: color-mix(in srgb, var(--dp-line) 68%, var(--dp-ink-secondary));
+  --dp-ink: #18191B;
+  --dp-ink-secondary: #5C5E63;
+  --dp-ink-muted: color-mix(in srgb, var(--dp-ink-secondary) 86%, var(--dp-surface));
+  --dp-accent: #E05A2B;
+  --dp-accent-hover: color-mix(in srgb, var(--dp-accent) 88%, var(--dp-ink));
+  --dp-accent-ink: #FFFFFF;
+  --dp-accent-soft: color-mix(in srgb, var(--dp-accent) 11%, var(--dp-surface));
+  --dp-ok: #16A34A;
+  --dp-ok-soft: color-mix(in srgb, var(--dp-ok) 11%, var(--dp-surface));
+  --dp-warn: #D97706;
+  --dp-warn-soft: color-mix(in srgb, var(--dp-warn) 11%, var(--dp-surface));
+  --dp-danger: #DC2626;
+  --dp-danger-soft: color-mix(in srgb, var(--dp-danger) 11%, var(--dp-surface));
+}
+
+@theme inline {
+  --color-canvas: var(--dp-canvas);
+  --color-surface: var(--dp-surface);
+  --color-elevated: var(--dp-elevated);
+  --color-deep: var(--dp-deep);
+  --color-line: var(--dp-line);
+  --color-line-strong: var(--dp-line-strong);
+  --color-ink: var(--dp-ink);
+  --color-ink-secondary: var(--dp-ink-secondary);
+  --color-ink-muted: var(--dp-ink-muted);
+  --color-accent: var(--dp-accent);
+  --color-accent-hover: var(--dp-accent-hover);
+  --color-accent-ink: var(--dp-accent-ink);
+  --color-accent-soft: var(--dp-accent-soft);
+  --color-ok: var(--dp-ok);
+  --color-ok-soft: var(--dp-ok-soft);
+  --color-warn: var(--dp-warn);
+  --color-warn-soft: var(--dp-warn-soft);
+  --color-danger: var(--dp-danger);
+  --color-danger-soft: var(--dp-danger-soft);
 
   --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 @layer base {
-  :root {
-    color-scheme: dark;
-  }
-
   html,
   body {
     background-color: var(--color-canvas);

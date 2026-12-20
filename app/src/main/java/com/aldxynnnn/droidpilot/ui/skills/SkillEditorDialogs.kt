@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +43,7 @@ internal fun SkillParameterInputDialog(
     onDismiss: () -> Unit,
     onRun: (Map<String, String>) -> Unit,
 ) {
+    val colors = DroidPilotTheme.colors
     val paramKeys = remember(skillWithSteps) { skillWithSteps.parameterKeys }
     val values = remember(skillWithSteps) {
         mutableStateMapOf<String, String>().apply {
@@ -52,7 +54,8 @@ internal fun SkillParameterInputDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Isi Parameter Skill", fontWeight = FontWeight.Bold) },
+        containerColor = colors.surface,
+        title = { Text("Skill Parameters", style = MaterialTheme.typography.titleLarge) },
         text = {
             Column(
                 modifier = Modifier
@@ -62,7 +65,7 @@ internal fun SkillParameterInputDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    text = "Skill '${skillWithSteps.skill.name}' menggunakan variabel dinamis. Masukkan nilai untuk dijalankan:",
+                    text = "Enter values for '${skillWithSteps.skill.name}' before replay:",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -74,10 +77,10 @@ internal fun SkillParameterInputDialog(
                         placeholder = {
                             Text(
                                 when (key.lowercase()) {
-                                    "query" -> "Contoh: Battery, Wi-Fi, Bluetooth"
-                                    "penerima" -> "Nama kontak / tujuan"
-                                    "pesan" -> "Isi pesan yang ingin dikirim"
-                                    else -> "Masukkan nilai $key"
+                                    "query" -> "e.g., Battery, Wi-Fi, Bluetooth"
+                                    "recipient", "penerima" -> "Contact name or address"
+                                    "message", "pesan" -> "Message text"
+                                    else -> "Value for $key"
                                 },
                             )
                         },
@@ -92,12 +95,13 @@ internal fun SkillParameterInputDialog(
             Button(
                 onClick = { onRun(values.mapValues { it.value.trim() }) },
                 enabled = allFilled,
+                colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
             ) {
-                Text("Jalankan Skill")
+                Text("Run skill")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Batal") }
+            TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
 }
@@ -115,7 +119,8 @@ internal fun SaveRecordedSkillDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Simpan Semantic Skill", fontWeight = FontWeight.Bold) },
+        containerColor = colors.surface,
+        title = { Text("Save Recorded Skill", style = MaterialTheme.typography.titleLarge) },
         text = {
             Column(
                 modifier = Modifier
@@ -127,7 +132,7 @@ internal fun SaveRecordedSkillDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Nama Skill") },
+                    label = { Text("Skill name") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
@@ -135,25 +140,25 @@ internal fun SaveRecordedSkillDialog(
                 OutlinedTextField(
                     value = description,
                     onValueChange = { description = it },
-                    label = { Text("Deskripsi singkat") },
+                    label = { Text("Short description") },
                     maxLines = 2,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                 )
 
-                HorizontalDivider(color = colors.cardBorder)
+                HorizontalDivider(color = colors.hairline)
                 Text(
-                    text = "Langkah Terekam (${editableSteps.size}) & Auto-Parameterization",
+                    text = "Recorded steps (${editableSteps.size}) & parameters",
                     style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.accentCyan,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.accent,
                 )
 
                 editableSteps.forEachIndexed { idx, step ->
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = colors.deepSurface,
-                        border = BorderStroke(1.dp, colors.cardBorder),
+                        color = colors.elevated,
+                        border = BorderStroke(1.dp, colors.hairline),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -163,7 +168,7 @@ internal fun SaveRecordedSkillDialog(
                             Text(
                                 text = "${idx + 1}. ${step.summaryLabel()}",
                                 style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Medium,
                             )
                             if (step.actionType == AgentActionType.TYPE) {
                                 Row(
@@ -187,7 +192,7 @@ internal fun SaveRecordedSkillDialog(
                                             }
                                         },
                                     )
-                                    Text("Jadikan variabel dinamis {{var}}", style = MaterialTheme.typography.labelSmall)
+                                    Text("Use dynamic variable {{var}}", style = MaterialTheme.typography.labelSmall)
                                 }
                                 if (step.isParameterized) {
                                     OutlinedTextField(
@@ -200,7 +205,7 @@ internal fun SaveRecordedSkillDialog(
                                                 )
                                             }
                                         },
-                                        label = { Text("Nama parameter (mis. query, penerima, pesan)") },
+                                        label = { Text("Parameter name (e.g., query, message)") },
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth(),
                                         shape = RoundedCornerShape(10.dp),
@@ -216,12 +221,13 @@ internal fun SaveRecordedSkillDialog(
             Button(
                 onClick = { onSave(name, description, editableSteps) },
                 enabled = name.trim().isNotEmpty() && editableSteps.isNotEmpty(),
+                colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
             ) {
-                Text("Simpan Skill")
+                Text("Save skill")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Buang") }
+            TextButton(onClick = onDismiss) { Text("Discard") }
         },
     )
 }

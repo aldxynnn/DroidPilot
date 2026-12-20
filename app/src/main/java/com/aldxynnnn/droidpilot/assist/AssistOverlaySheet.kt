@@ -27,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,6 +49,9 @@ import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
 import com.aldxynnnn.droidpilot.util.DevicePermissionsState
 import com.aldxynnnn.droidpilot.util.PermissionChecker
 import com.aldxynnnn.droidpilot.voice.VoiceInputController
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal data class QuickAssistChip(
     val label: String,
@@ -56,16 +60,16 @@ internal data class QuickAssistChip(
 
 internal val QUICK_ASSIST_CHIPS = listOf(
     QuickAssistChip(
-        label = "Cek baterai & penyimpanan",
-        command = "Buka Settings, cek status baterai dan sisa penyimpanan internal, lalu laporkan ringkasannya.",
+        label = "Check battery usage",
+        command = "Open Settings, check battery level and usage, and report a short summary.",
     ),
     QuickAssistChip(
-        label = "Kurs USD hari ini",
-        command = "Buka Chrome, cari kurs USD ke IDR hari ini, lalu rangkum singkat.",
+        label = "Turn on Do Not Disturb",
+        command = "Open Settings and turn on Do Not Disturb mode.",
     ),
     QuickAssistChip(
-        label = "Buka Kalkulator",
-        command = "Buka aplikasi Kalkulator.",
+        label = "Check storage",
+        command = "Open Settings, check available internal storage, and report the summary.",
     ),
 )
 
@@ -84,6 +88,7 @@ internal fun AssistOverlaySheet(
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val coroutineScope = rememberCoroutineScope()
     val colors = DroidPilotTheme.colors
 
     val voiceController = remember(context) { VoiceInputController(context = context) }
@@ -94,29 +99,34 @@ internal fun AssistOverlaySheet(
     }
 
     var commandText by rememberSaveable { mutableStateOf("") }
-    var permissions by remember { mutableStateOf(PermissionChecker.readState(context)) }
+    var permissions by remember { mutableStateOf(DevicePermissionsState()) }
     var localWarning by remember { mutableStateOf<String?>(null) }
     var requestedAudioThisLaunch by rememberSaveable { mutableStateOf(false) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        permissions = PermissionChecker.readState(context)
+        coroutineScope.launch {
+            permissions = withContext(Dispatchers.IO) { PermissionChecker.readState(context) }
+        }
     }
 
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        permissions = PermissionChecker.readState(context)
+        coroutineScope.launch {
+            permissions = withContext(Dispatchers.IO) { PermissionChecker.readState(context) }
+        }
         if (granted) {
             voiceController.startListening()
         } else {
-            localWarning = "Izin mikrofon ditolak. Anda tetap bisa mengetik perintah di bawah."
+            localWarning = "Microphone permission denied. You can still type a command below."
         }
     }
 
     LaunchedEffect(launchTrigger) {
-        permissions = PermissionChecker.readState(context)
+        val loadedPerms = withContext(Dispatchers.IO) { PermissionChecker.readState(context) }
+        permissions = loadedPerms
         localWarning = null
-        if (permissions.recordAudioGranted) {
+        if (loadedPerms.recordAudioGranted) {
             voiceController.startListening()
         } else if (!requestedAudioThisLaunch) {
             requestedAudioThisLaunch = true
@@ -141,18 +151,18 @@ internal fun AssistOverlaySheet(
             LlmProviderConfig.isLocalEmulatorEndpoint(settings.llmConfig.baseUrl)
 
         when {
-            candidate.isEmpty() -> localWarning = "Ucapkan atau ketik perintah terlebih dahulu."
-            !freshPerms.accessibilityEnabled -> localWarning = "Aktifkan AccessibilityService DroidPilot terlebih dahulu."
-            !freshPerms.overlayGranted -> localWarning = "Aktifkan izin Overlay (Display Over Other Apps) terlebih dahulu."
+            candidate.isEmpty() -> localWarning = "Speak or type a command first."
+            !freshPerms.accessibilityEnabled -> localWarning = "Enable DroidPilot Accessibility Service first."
+            !freshPerms.overlayGranted -> localWarning = "Enable Display Over Other Apps permission first."
             !isMockMode && settings.llmConfig.mode.isByok && !isLocalOllama && settings.llmConfig.apiKey.isBlank() ->
-                localWarning = "API Key BYOK belum diisi di Settings."
+                localWarning = "Add your BYOK API key in Settings."
             !isMockMode && settings.llmConfig.mode == LlmMode.MANAGED_PROXY && settings.remainingDailyQuota == 0 ->
-                localWarning = "Kuota demo harian habis. Beralih ke mode BYOK di Settings."
+                localWarning = "Daily proxy quota reached. Switch to BYOK in Settings."
             else -> {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 voiceController.cancel()
                 onSubmitCommand(candidate).onFailure { err ->
-                    localWarning = "Gagal memulai layanan agen: ${err.message ?: err.javaClass.simpleName}"
+                    localWarning = "Could not start agent service: ${err.message ?: err.javaClass.simpleName}"
                 }
             }
         }
@@ -182,9 +192,9 @@ internal fun AssistOverlaySheet(
                     onClick = {},
                 ),
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-            color = colors.cardSurface,
-            border = BorderStroke(1.dp, colors.cardBorder),
-            shadowElevation = 16.dp,
+            color = colors.surface,
+            border = BorderStroke(1.dp, colors.hairline),
+            shadowElevation = 12.dp,
         ) {
             Column(
                 modifier = Modifier
@@ -196,19 +206,19 @@ internal fun AssistOverlaySheet(
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterHorizontally)
-                        .width(42.dp)
+                        .width(40.dp)
                         .height(4.dp)
                         .clip(CircleShape)
-                        .background(colors.cardBorder),
+                        .background(colors.hairline),
                 )
 
                 AssistSheetHeader(
                     voiceState = voiceState,
                     onToggleLanguage = {
-                        val nextLang = if (voiceState.languageTag == VoiceInputController.DEFAULT_LANGUAGE_TAG) {
+                        val nextLang = if (voiceState.languageTag == VoiceInputController.INDONESIAN_LANGUAGE_TAG) {
                             VoiceInputController.ENGLISH_LANGUAGE_TAG
                         } else {
-                            VoiceInputController.DEFAULT_LANGUAGE_TAG
+                            VoiceInputController.INDONESIAN_LANGUAGE_TAG
                         }
                         voiceController.setLanguage(nextLang)
                         if (voiceState.isListening) {
@@ -288,13 +298,13 @@ private fun resolveAssistIssue(
     val context = LocalContext.current
     return when {
         !permissions.accessibilityEnabled -> AssistBannerIssue(
-            message = "AccessibilityService DroidPilot belum aktif.",
-            actionLabel = "Aktifkan",
+            message = "Accessibility Service is disabled.",
+            actionLabel = "Enable",
             onAction = { PermissionChecker.openAccessibilitySettings(context) },
         )
         !permissions.overlayGranted -> AssistBannerIssue(
-            message = "Izin Overlay (Display Over Other Apps) belum aktif.",
-            actionLabel = "Aktifkan",
+            message = "Display Over Other Apps is disabled.",
+            actionLabel = "Enable",
             onAction = { PermissionChecker.openOverlaySettings(context) },
         )
         localWarning != null -> AssistBannerIssue(message = localWarning)

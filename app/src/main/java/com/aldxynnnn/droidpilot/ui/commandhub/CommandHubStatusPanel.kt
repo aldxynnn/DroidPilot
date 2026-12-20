@@ -1,25 +1,19 @@
 package com.aldxynnnn.droidpilot.ui.commandhub
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
+import android.os.SystemClock
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -27,241 +21,320 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aldxynnnn.droidpilot.core.agent.AgentRunUiState
 import com.aldxynnnn.droidpilot.core.model.AgentState
-import com.aldxynnnn.droidpilot.ui.components.DroidPilotCard
-import com.aldxynnnn.droidpilot.ui.components.PulsingStatusOrb
+import com.aldxynnnn.droidpilot.ui.components.StatusPill
+import com.aldxynnnn.droidpilot.ui.components.SurfaceGroup
 import com.aldxynnnn.droidpilot.ui.components.VoiceWaveformVisualizer
 import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
-import com.aldxynnnn.droidpilot.ui.theme.EmergencyStopRed
 import com.aldxynnnn.droidpilot.voice.VoiceInputController
 import com.aldxynnnn.droidpilot.voice.VoiceInputState
-
-internal enum class HubStatusMode {
-    IDLE,
-    LISTENING,
-    RUNNING,
-    DONE,
-}
+import kotlinx.coroutines.delay
 
 @Composable
-internal fun HubDynamicStatusPanel(
-    mode: HubStatusMode,
+internal fun HubListeningCanvas(
     voiceState: VoiceInputState,
-    agentState: AgentRunUiState,
+    onToggleLanguage: () -> Unit,
     onStopListening: () -> Unit,
-    onStopAgent: () -> Unit,
-    onDismissDone: () -> Unit,
-) {
-    AnimatedContent(
-        targetState = mode,
-        transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(160)) },
-        label = "hubStatusMode",
-    ) { currentMode ->
-        when (currentMode) {
-            HubStatusMode.IDLE -> Spacer(modifier = Modifier.height(0.dp))
-            HubStatusMode.LISTENING -> ListeningStatusCard(voiceState, onStopListening)
-            HubStatusMode.RUNNING -> ActiveAgentStatusCard(agentState, onStopAgent)
-            HubStatusMode.DONE -> CompletedAgentStatusCard(agentState, onDismissDone)
-        }
-    }
-}
-
-@Composable
-private fun ListeningStatusCard(
-    voiceState: VoiceInputState,
-    onStopListening: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = DroidPilotTheme.colors
-    DroidPilotCard(
-        modifier = Modifier.fillMaxWidth(),
-        containerColor = colors.elevatedSurface,
-        borderColor = colors.accentCyan.copy(alpha = 0.6f),
-        borderWidth = 1.5.dp,
+    val langLabel = if (voiceState.languageTag == VoiceInputController.INDONESIAN_LANGUAGE_TAG) "ID" else "EN"
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+        SurfaceGroup(
+            modifier = Modifier.fillMaxWidth(),
+            borderColor = colors.accent.copy(alpha = 0.45f),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    PulsingStatusOrb(color = colors.accentCyan, isPulsing = true, dotSize = 9.dp)
-                    Text(
-                        text = "Mendengarkan (${if (voiceState.languageTag == VoiceInputController.DEFAULT_LANGUAGE_TAG) "ID" else "EN"})",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
+                    StatusPill(
+                        label = "Listening",
+                        containerColor = colors.accentSoft,
+                        contentColor = colors.accent,
+                        dotColor = colors.accent,
                     )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            onClick = onToggleLanguage,
+                            shape = CircleShape,
+                            color = colors.elevated,
+                            border = BorderStroke(1.dp, colors.hairline),
+                        ) {
+                            Text(
+                                text = langLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                        TextButton(
+                            onClick = onStopListening,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text("Done", color = colors.accent)
+                        }
+                    }
                 }
-                OutlinedButton(
-                    onClick = onStopListening,
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                ) {
-                    Text("Selesai", style = MaterialTheme.typography.labelMedium)
-                }
+                VoiceWaveformVisualizer(
+                    amplitude = voiceState.amplitude,
+                    isListening = true,
+                )
+                Text(
+                    text = voiceState.partialText.ifBlank { "Speak your command clearly..." },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            VoiceWaveformVisualizer(
-                amplitude = voiceState.amplitude,
-                isListening = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Text(
-                text = voiceState.partialText.ifBlank { "Ucapkan perintah Anda sekarang..." },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
     }
 }
 
 @Composable
-private fun ActiveAgentStatusCard(
+internal fun HubActiveRunFeed(
     agentState: AgentRunUiState,
-    onStopClick: () -> Unit,
+    onApprove: () -> Unit,
+    onDeny: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = DroidPilotTheme.colors
+    val startRealtime = remember(agentState.taskRunId) { SystemClock.elapsedRealtime() }
+    var elapsedSec by remember(agentState.taskRunId) { mutableLongStateOf(0L) }
+
+    LaunchedEffect(agentState.taskRunId, agentState.status) {
+        while (agentState.status == AgentState.RUNNING) {
+            elapsedSec = ((SystemClock.elapsedRealtime() - startRealtime) / 1_000L).coerceAtLeast(0L)
+            delay(1_000L)
+        }
+    }
+
     val progress = if (agentState.maxSteps > 0) {
         (agentState.currentStep.toFloat() / agentState.maxSteps.toFloat()).coerceIn(0f, 1f)
     } else {
         0f
     }
 
-    DroidPilotCard(
-        modifier = Modifier.fillMaxWidth(),
-        containerColor = colors.elevatedSurface,
-        borderColor = colors.accentCyan.copy(alpha = 0.55f),
-        borderWidth = 1.5.dp,
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+        if (agentState.goal.isNotBlank()) {
+            Text(
+                text = agentState.goal,
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+        }
+
+        SurfaceGroup(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    PulsingStatusOrb(
-                        color = if (agentState.status == AgentState.RUNNING) colors.success else colors.warning,
-                        isPulsing = agentState.status == AgentState.RUNNING,
-                        dotSize = 9.dp,
+                    val phaseColor = when (agentState.status) {
+                        AgentState.PAUSED, AgentState.WAITING_CONFIRMATION -> colors.warning
+                        else -> colors.accent
+                    }
+                    val phaseBg = when (agentState.status) {
+                        AgentState.PAUSED, AgentState.WAITING_CONFIRMATION -> colors.warningSoft
+                        else -> colors.accentSoft
+                    }
+                    StatusPill(
+                        label = agentState.phase.hudLabel,
+                        containerColor = phaseBg,
+                        contentColor = phaseColor,
+                        dotColor = phaseColor,
                     )
                     Text(
-                        text = if (agentState.activeSkillName != null) {
-                            "Skill • ${agentState.phase.hudLabel} (${agentState.currentStep}/${agentState.maxSteps})"
-                        } else {
-                            "${agentState.phase.hudLabel} • Langkah ${agentState.currentStep}/${agentState.maxSteps}"
-                        },
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
+                        text = "Step ${agentState.currentStep}/${agentState.maxSteps} · ${elapsedSec}s",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Button(
-                    onClick = onStopClick,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = EmergencyStopRed,
-                        contentColor = Color.White,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(CircleShape),
+                    color = colors.accent,
+                    trackColor = colors.hairline,
+                    strokeCap = StrokeCap.Round,
+                )
+
+                Text(
+                    text = agentState.lastActionSummary
+                        .ifBlank { agentState.lastThought }
+                        .ifBlank { "Reading screen..." },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+
+        val pending = agentState.pendingConfirmation
+        if (agentState.status == AgentState.WAITING_CONFIRMATION && pending != null) {
+            SurfaceGroup(
+                modifier = Modifier.fillMaxWidth(),
+                borderColor = colors.warning.copy(alpha = 0.5f),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Icon(imageVector = Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(text = "STOP", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    StatusPill(
+                        label = "Safety Pause",
+                        containerColor = colors.warningSoft,
+                        contentColor = colors.warning,
+                        dotColor = colors.warning,
+                    )
+                    Text(
+                        text = pending.reason,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(
+                            onClick = onDeny,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, colors.hairline),
+                        ) { Text("Deny") }
+                        Button(
+                            onClick = onApprove,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = colors.success, contentColor = Color.White),
+                        ) { Text("Approve") }
+                    }
                 }
             }
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(CircleShape),
-                color = colors.accentCyan,
-                trackColor = colors.cardBorder,
-                strokeCap = StrokeCap.Round,
-            )
-            Text(
-                text = agentState.lastActionSummary
-                    .ifBlank { agentState.lastThought }
-                    .ifBlank { "Mengamati layar..." },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
     }
 }
 
 @Composable
-private fun CompletedAgentStatusCard(
+internal fun HubResultBanner(
     agentState: AgentRunUiState,
+    onOpenDetails: ((Long) -> Unit)?,
     onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = DroidPilotTheme.colors
-    DroidPilotCard(
-        modifier = Modifier.fillMaxWidth(),
-        containerColor = colors.successContainer.copy(alpha = 0.45f),
-        borderColor = colors.success.copy(alpha = 0.45f),
+    val isSuccess = agentState.status == AgentState.COMPLETED
+    val toneColor = if (isSuccess) colors.success else colors.danger
+    val toneBg = if (isSuccess) colors.successSoft else colors.dangerSoft
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        SurfaceGroup(
+            modifier = Modifier.fillMaxWidth(),
+            borderColor = toneColor.copy(alpha = 0.4f),
         ) {
-            Icon(
-                imageVector = Icons.Rounded.CheckCircle,
-                contentDescription = null,
-                tint = colors.success,
-                modifier = Modifier.size(22.dp),
-            )
             Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    text = "Tugas Selesai (${agentState.currentStep} langkah)",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.success,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    StatusPill(
+                        label = when (agentState.status) {
+                            AgentState.COMPLETED -> "Completed · ${agentState.currentStep} steps"
+                            AgentState.CANCELLED -> "Stopped"
+                            AgentState.BLOCKED_BY_SAFETY -> "Blocked by SafetyGuard"
+                            else -> "Failed"
+                        },
+                        containerColor = toneBg,
+                        contentColor = toneColor,
+                        dotColor = toneColor,
+                    )
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Dismiss summary",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+
+                if (agentState.goal.isNotBlank()) {
+                    Text(
+                        text = agentState.goal,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+
                 Text(
                     text = agentState.finalSummary?.takeIf { it.isNotBlank() }
-                        ?: "Eksekusi selesai dengan sukses.",
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
+                        ?: agentState.errorMessage?.takeIf { it.isNotBlank() }
+                        ?: "Task finished.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            }
-            IconButton(onClick = onDismiss) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "Tutup ringkasan",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+
+                val runId = agentState.taskRunId
+                if (runId != null && onOpenDetails != null) {
+                    TextButton(
+                        onClick = { onOpenDetails(runId) },
+                        contentPadding = PaddingValues(0.dp),
+                    ) {
+                        Text("Inspect full trace", color = colors.accent)
+                    }
+                }
             }
         }
     }

@@ -2,47 +2,48 @@ package com.aldxynnnn.droidpilot.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Dark-First Instrument Palette (aligned with Floating HUD)
-val DarkBackground = Color(0xFF0B0E14)
-val DarkCardSurface = Color(0xFF111318)
-val DarkElevatedSurface = Color(0xFF171B24)
-val DarkDeepSurface = Color(0xFF080A0F)
-val DarkCardBorder = Color(0xFF1F2633)
-val DarkTextPrimary = Color(0xFFF1F5F9)
-val DarkTextSecondary = Color(0xFF94A3B8)
+// Dark Surface — Warm Charcoal (DESIGN.md)
+val DarkCanvas = Color(0xFF0E0F11)
+val DarkSurface = Color(0xFF16181C)
+val DarkElevated = Color(0xFF1F2228)
+val DarkDeep = Color(0xFF0A0B0D)
+val DarkHairline = Color(0xFF2A2E36)
+val DarkInkPrimary = Color(0xFFF5F4F0)
+val DarkInkSecondary = Color(0xFF9CA0AA)
 
-// Light Mode Palette
-val LightBackground = Color(0xFFF4F7FB)
-val LightCardSurface = Color(0xFFFFFFFF)
-val LightElevatedSurface = Color(0xFFF0F4FA)
-val LightDeepSurface = Color(0xFFE8EEF7)
-val LightCardBorder = Color(0xFFDCE4F0)
-val LightTextPrimary = Color(0xFF0F172A)
-val LightTextSecondary = Color(0xFF475569)
+// Light Surface — Warm Paper (DESIGN.md)
+val LightCanvas = Color(0xFFF7F6F2)
+val LightSurface = Color(0xFFFFFFFF)
+val LightElevated = Color(0xFFEFEDE8)
+val LightDeep = Color(0xFFEAE7E0)
+val LightHairline = Color(0xFFE2DFD7)
+val LightInkPrimary = Color(0xFF18191B)
+val LightInkSecondary = Color(0xFF5C5E63)
 
-// Brand Accents
-val ElectricCyan = Color(0xFF38BDF8)
-val ElectricCyanLight = Color(0xFF0284C7)
-val SecondarySky = Color(0xFF0EA5E9)
-val SecondarySkyLight = Color(0xFF0369A1)
+// Primary Accent — Signal Terracotta
+val TerracottaDark = Color(0xFFF07346)
+val TerracottaDarkOnAccent = Color(0xFF1A0B05)
+val TerracottaDarkSoft = Color(0xFF2C1913)
 
-// Semantic Status Colors (Dark)
-val EmeraldDark = Color(0xFF34D399)
-val EmeraldDarkContainer = Color(0xFF064E3B)
-val AmberDark = Color(0xFFFBBF24)
-val AmberDarkContainer = Color(0xFF451A03)
-val RoseDark = Color(0xFFFB7185)
-val RoseDarkContainer = Color(0xFF4C0519)
-val CyanDarkContainer = Color(0xFF0C4A6E)
+val TerracottaLight = Color(0xFFE05A2B)
+val TerracottaLightOnAccent = Color(0xFFFFFFFF)
+val TerracottaLightSoft = Color(0xFFFAEAE3)
 
-// Semantic Status Colors (Light)
-val EmeraldLight = Color(0xFF059669)
-val EmeraldLightContainer = Color(0xFFD1FAE5)
-val AmberLight = Color(0xFFD97706)
-val AmberLightContainer = Color(0xFFFEF3C7)
-val RoseLight = Color(0xFFE11D48)
-val RoseLightContainer = Color(0xFFFFE4E6)
-val CyanLightContainer = Color(0xFFE0F2FE)
+// Semantic Status — Dark
+val ReadyDark = Color(0xFF34D399)
+val ReadyDarkSoft = Color(0xFF11261E)
+val WarnDark = Color(0xFFF59E0B)
+val WarnDarkSoft = Color(0xFF2B200E)
+val DangerDark = Color(0xFFF87171)
+val DangerDarkSoft = Color(0xFF2D1517)
 
-// Emergency Stop & High-Contrast Action Colors
-val EmergencyStopRed = Color(0xFFE11D48)
+// Semantic Status — Light
+val ReadyLight = Color(0xFF16A34A)
+val ReadyLightSoft = Color(0xFFE7F6EC)
+val WarnLight = Color(0xFFD97706)
+val WarnLightSoft = Color(0xFFFEF3DC)
+val DangerLight = Color(0xFFDC2626)
+val DangerLightSoft = Color(0xFFFDECEC)
+
+// High-Contrast Stop Action
+val EmergencyStopRed = Color(0xFFDC2626)

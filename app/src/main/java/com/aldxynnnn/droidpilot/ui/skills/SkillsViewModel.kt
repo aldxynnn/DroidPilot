@@ -19,6 +19,7 @@ import com.aldxynnnn.droidpilot.core.model.AgentActionType
 import com.aldxynnnn.droidpilot.core.model.SkillParameterUtils
 import com.aldxynnnn.droidpilot.util.DevicePermissionsState
 import com.aldxynnnn.droidpilot.util.PermissionChecker
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -41,7 +42,11 @@ class SkillsViewModel(
     agentOrchestrator: AgentOrchestrator,
 ) : ViewModel() {
 
-    private val permissionsFlow = MutableStateFlow(PermissionChecker.readState(appContext))
+    private val permissionsFlow = MutableStateFlow(DevicePermissionsState())
+
+    init {
+        refreshPermissions()
+    }
 
     val uiState: StateFlow<SkillsUiState> = combine(
         skillDao.observeAllSkillsWithSteps(),
@@ -60,11 +65,13 @@ class SkillsViewModel(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
-        initialValue = SkillsUiState(permissions = PermissionChecker.readState(appContext)),
+        initialValue = SkillsUiState(),
     )
 
     fun refreshPermissions() {
-        permissionsFlow.value = PermissionChecker.readState(appContext)
+        viewModelScope.launch(Dispatchers.IO) {
+            permissionsFlow.value = PermissionChecker.readState(appContext)
+        }
     }
 
     fun exportSkillJson(skillWithSteps: SkillWithSteps): String {
@@ -89,6 +96,21 @@ class SkillsViewModel(
         }
     }
 
+    fun updateSkillMetadata(
+        skill: SkillEntity,
+        name: String,
+        description: String,
+        onUpdated: () -> Unit,
+    ) {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return
+        val cleanDesc = description.trim()
+        viewModelScope.launch {
+            skillDao.updateSkill(skill.copy(name = cleanName, description = cleanDesc))
+            onUpdated()
+        }
+    }
+
     fun saveRecordedDraft(
         name: String,
         description: String,
@@ -99,7 +121,7 @@ class SkillsViewModel(
         val cleanName = name.trim()
         if (cleanName.isEmpty() || steps.isEmpty()) return
         val cleanDesc = description.trim().ifBlank {
-            "Direkam via Teach-by-Showing (${steps.size} langkah)."
+            "Recorded via Teach-by-Showing (${steps.size} steps)."
         }
 
         val entity = SkillEntity(

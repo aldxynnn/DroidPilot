@@ -24,8 +24,8 @@ internal data class HttpCallResult(
 )
 
 /**
- * Lapisan transport OkHttp untuk [LlmClient] dengan retry terbatas (429/503),
- * parsing `Retry-After`, validasi URL, dan pesan gangguan jaringan yang jelas.
+ * OkHttp transport layer for [LlmClient] with bounded, responsive retries on HTTP 429/503,
+ * `Retry-After` parsing, URL validation, and user-facing retry/error status messages.
  */
 internal class LlmHttpTransport(
     private val client: OkHttpClient,
@@ -35,6 +35,7 @@ internal class LlmHttpTransport(
     suspend fun executeHttpWithRetry(
         request: Request,
         isNonRetryable429: (String) -> Boolean = { false },
+        onRetry: ((attempt: Int, maxAttempts: Int, delayMs: Long, statusCode: Int) -> Unit)? = null,
     ): HttpCallResult {
         var attempt = 0
         while (true) {
@@ -45,8 +46,10 @@ internal class LlmHttpTransport(
                 return result
             }
             val delayMs = resolveRetryDelayMs(result.retryAfterHeader, result.body)
+            val nextAttempt = attempt + 1
+            onRetry?.invoke(nextAttempt, MAX_RETRY_ATTEMPTS, delayMs, result.statusCode)
             sleeper(delayMs)
-            attempt++
+            attempt = nextAttempt
         }
     }
 
@@ -115,7 +118,7 @@ internal class LlmHttpTransport(
             }
         } catch (_: IllegalArgumentException) {
             throw LlmClientException.ConfigurationException(
-                "Alamat URL server tidak valid. Periksa format URL di Settings.",
+                "Invalid server URL. Check the URL format in Settings.",
             )
         }
     }
@@ -152,12 +155,12 @@ internal class LlmHttpTransport(
         val normalizedUrl = rawProxyUrl.trim().trimEnd('/')
         if (!isValidHttpUrl(normalizedUrl)) {
             throw LlmClientException.ConfigurationException(
-                "URL Proxy harus diawali http:// atau https://",
+                "Proxy URL must start with http:// or https://.",
             )
         }
         if (normalizedUrl.contains("example.workers.dev", ignoreCase = true)) {
             throw LlmClientException.ConfigurationException(
-                "URL Proxy default belum dikonfigurasi. Isi URL Worker Anda di Settings atau beralih ke mode BYOK.",
+                "Default proxy URL is not configured. Enter your Worker URL in Settings or switch to BYOK.",
             )
         }
         return normalizedUrl
@@ -168,21 +171,21 @@ internal class LlmHttpTransport(
 
     private fun friendlyNetworkErrorMessage(e: IOException): String = when (e) {
         is UnknownHostException ->
-            "Tidak dapat menjangkau server AI. Periksa koneksi internet atau URL server di Settings."
+            "Unable to reach the AI server. Check your internet connection or server URL in Settings."
         is SocketTimeoutException ->
-            "Koneksi ke server AI habis waktu (timeout). Periksa jaringan Anda lalu coba lagi."
+            "AI server request timed out. Check your connection and try again."
         is ConnectException ->
-            "Server AI sedang tidak dapat dihubungi. Coba beberapa saat lagi."
+            "AI server is currently unreachable. Try again shortly."
         is SSLException ->
-            "Koneksi aman (HTTPS) ke server AI gagal. Periksa koneksi atau tanggal perangkat Anda."
+            "Secure connection (HTTPS) to the AI server failed. Check your connection or device clock."
         else ->
-            "Gangguan jaringan saat menghubungi server AI. Periksa koneksi internet Anda lalu coba lagi."
+            "Network error while contacting the AI server. Check your internet connection and try again."
     }
 
     companion object {
-        private const val MAX_RETRY_ATTEMPTS = 3
-        private const val DEFAULT_RETRY_DELAY_MS = 4_000L
-        private const val MAX_RETRY_DELAY_MS = 15_000L
+        internal const val MAX_RETRY_ATTEMPTS = 2
+        internal const val DEFAULT_RETRY_DELAY_MS = 3_000L
+        internal const val MAX_RETRY_DELAY_MS = 8_000L
         private val RETRY_CONTEXT_REGEX = Regex(
             """(?i)(?:try again in|retry(?:\s+after|\s+in)?|wait(?:\s+for)?|retryDelay["']?\s*[:=]\s*["']?)\s*(\d+(?:\.\d+)?)\s*(ms|seconds?|secs?|s\b)""",
         )

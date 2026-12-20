@@ -132,7 +132,7 @@ class AgentForegroundService : Service() {
                     AgentRunUiState(
                         status = AgentState.RUNNING,
                         phase = AgentPhase.RECORDING,
-                        lastActionSummary = "Merekam interaksi Teach-by-Showing...",
+                        lastActionSummary = "Recording Teach-by-Showing interactions...",
                     ),
                 )
                 observeRecordingState()
@@ -175,17 +175,15 @@ class AgentForegroundService : Service() {
             skillRecorder.state.collect { recState ->
                 if (recState.isRecording) {
                     floatingHudManager.renderRecording(recState)
-                    runCatching {
-                        notificationManager?.notify(
-                            NOTIFICATION_ID_ACTIVE,
-                            buildActiveNotification(
-                                AgentRunUiState(
-                                    status = AgentState.RUNNING,
-                                    phase = AgentPhase.RECORDING,
-                                    lastActionSummary = "REC • ${recState.steps.size} langkah — ${recState.lastEventSummary}",
-                                ),
-                            ),
-                        )
+                    val notification = buildActiveNotification(
+                        AgentRunUiState(
+                            status = AgentState.RUNNING,
+                            phase = AgentPhase.RECORDING,
+                            lastActionSummary = "REC · ${recState.steps.size} steps — ${recState.lastEventSummary}",
+                        ),
+                    )
+                    serviceScope.launch(Dispatchers.IO) {
+                        runCatching { notificationManager?.notify(NOTIFICATION_ID_ACTIVE, notification) }
                     }
                 }
             }
@@ -231,13 +229,11 @@ class AgentForegroundService : Service() {
                     AgentState.PAUSED,
                     AgentState.WAITING_CONFIRMATION -> {
                         hasSeenActiveState = true
-                        runCatching {
-                            notificationManager?.notify(
-                                NOTIFICATION_ID_ACTIVE,
-                                buildActiveNotification(state),
-                            )
-                        }
                         floatingHudManager.render(state)
+                        val notification = buildActiveNotification(state)
+                        serviceScope.launch(Dispatchers.IO) {
+                            runCatching { notificationManager?.notify(NOTIFICATION_ID_ACTIVE, notification) }
+                        }
                     }
 
                     AgentState.COMPLETED,
@@ -311,18 +307,18 @@ class AgentForegroundService : Service() {
         val stepText = if (state.currentStep > 0) {
             "Step ${state.currentStep}/${state.maxSteps}"
         } else {
-            "Memulai tugas"
+            "Starting task"
         }
         val detailText = when {
-            state.phase == AgentPhase.RECORDING -> state.lastActionSummary.ifBlank { "Merekam Skill..." }
-            state.status == AgentState.PAUSED -> "$stepText — Dijeda"
-            state.status == AgentState.WAITING_CONFIRMATION -> "$stepText — Safety Pause"
-            else -> "${state.phase.hudLabel} • ${state.lastActionSummary.ifBlank { "Mengamati layar..." }}"
+            state.phase == AgentPhase.RECORDING -> state.lastActionSummary.ifBlank { "Recording skill..." }
+            state.status == AgentState.PAUSED -> "$stepText — Paused"
+            state.status == AgentState.WAITING_CONFIRMATION -> "$stepText — Safety pause"
+            else -> "${state.phase.hudLabel} · ${state.lastActionSummary.ifBlank { "Reading screen..." }}"
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle(if (state.phase == AgentPhase.RECORDING) "DroidPilot Recording" else "DroidPilot Aktif")
+            .setContentTitle(if (state.phase == AgentPhase.RECORDING) "DroidPilot Recording" else "DroidPilot Active")
             .setContentText(detailText)
             .setContentIntent(openAppPendingIntent)
             .setOngoing(true)
@@ -330,7 +326,7 @@ class AgentForegroundService : Service() {
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
-                "STOP",
+                "Stop",
                 stopPendingIntent,
             )
             .build()
@@ -348,14 +344,14 @@ class AgentForegroundService : Service() {
         )
 
         val title = when (state.status) {
-            AgentState.COMPLETED -> "Tugas DroidPilot Selesai"
-            AgentState.CANCELLED -> "Tugas DroidPilot Dihentikan"
-            AgentState.BLOCKED_BY_SAFETY -> "Tugas Diblokir SafetyGuard"
-            else -> "Tugas DroidPilot Gagal"
+            AgentState.COMPLETED -> "DroidPilot task complete"
+            AgentState.CANCELLED -> "DroidPilot task stopped"
+            AgentState.BLOCKED_BY_SAFETY -> "Blocked by SafetyGuard"
+            else -> "DroidPilot task failed"
         }
         val body = state.finalSummary
             ?: state.errorMessage
-            ?: "Selesai dalam ${state.currentStep} langkah."
+            ?: "Finished in ${state.currentStep} steps."
 
         val notification = NotificationCompat.Builder(this, RESULT_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
@@ -375,17 +371,17 @@ class AgentForegroundService : Service() {
         val manager = notificationManager ?: return
         val activeChannel = NotificationChannel(
             CHANNEL_ID,
-            "DroidPilot Agen Aktif",
+            "Active Agent",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Notifikasi status eksekusi agen UI Android DroidPilot."
+            description = "Live status and Stop control while DroidPilot runs."
         }
         val resultChannel = NotificationChannel(
             RESULT_CHANNEL_ID,
-            "Hasil Tugas DroidPilot",
+            "Task Results",
             NotificationManager.IMPORTANCE_DEFAULT,
         ).apply {
-            description = "Ringkasan hasil akhir atau peringatan tugas DroidPilot."
+            description = "Completion summaries and safety alerts from DroidPilot."
         }
         manager.createNotificationChannel(activeChannel)
         manager.createNotificationChannel(resultChannel)

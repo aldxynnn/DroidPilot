@@ -1,14 +1,25 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0B0E14" />
+    <meta name="theme-color" content="#0E0F11" />
     <meta
       name="description"
       content="Read-only loopback debug inspector and recorded trace viewer for DroidPilot."
     />
     <title>DroidPilot — Debug Inspector</title>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('droidpilot-inspector-theme');
+          var theme = saved === 'light' || saved === 'dark' ? saved : 'dark';
+          document.documentElement.setAttribute('data-theme', theme);
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', theme === 'light' ? '#F7F6F2' : '#0E0F11');
+        } catch (_) {}
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

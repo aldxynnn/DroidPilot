@@ -105,12 +105,9 @@ fun DroidPilotApp(
         bottomBar = {
             if (showBottomBar) {
                 Column {
-                    HorizontalDivider(
-                        thickness = 1.dp,
-                        color = colors.cardBorder,
-                    )
+                    HorizontalDivider(thickness = 1.dp, color = colors.hairline)
                     NavigationBar(
-                        containerColor = colors.cardSurface,
+                        containerColor = colors.surface,
                         tonalElevation = 0.dp,
                     ) {
                         TopDestination.entries.forEach { destination ->
@@ -127,13 +124,14 @@ fun DroidPilotApp(
                                 label = {
                                     Text(
                                         text = destination.label,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                     )
                                 },
                                 colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = colors.accentCyan,
-                                    selectedTextColor = colors.accentCyan,
-                                    indicatorColor = colors.accentCyan.copy(alpha = 0.14f),
+                                    selectedIconColor = colors.accent,
+                                    selectedTextColor = colors.accent,
+                                    indicatorColor = colors.accentSoft,
                                     unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                     unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 ),
@@ -162,16 +160,10 @@ fun DroidPilotApp(
                 CommandHubScreen(
                     viewModel = commandHubViewModel,
                     onShowMessage = { msg ->
-                        coroutineScope.launch {
-                            snackbarHostState.showSnackbar(msg)
-                        }
+                        coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
                     },
-                    onNavigateToSettings = {
-                        navigateTopLevel(TopDestination.SETTINGS)
-                    },
-                    onOpenTaskDetail = { taskRunId ->
-                        navController.navigate("history/$taskRunId")
-                    },
+                    onNavigateToSettings = { navigateTopLevel(TopDestination.SETTINGS) },
+                    onOpenTaskDetail = { taskRunId -> navController.navigate("history/$taskRunId") },
                 )
             }
 
@@ -187,9 +179,7 @@ fun DroidPilotApp(
                 SkillsScreen(
                     viewModel = skillsViewModel,
                     onShowMessage = { msg ->
-                        coroutineScope.launch {
-                            snackbarHostState.showSnackbar(msg)
-                        }
+                        coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
                     },
                 )
             }
@@ -202,17 +192,13 @@ fun DroidPilotApp(
                 )
                 HistoryScreen(
                     viewModel = historyViewModel,
-                    onTaskClick = { taskRunId ->
-                        navController.navigate("history/$taskRunId")
-                    },
+                    onTaskClick = { taskRunId -> navController.navigate("history/$taskRunId") },
                 )
             }
 
             composable(
                 route = TASK_DETAIL_ROUTE,
-                arguments = listOf(
-                    navArgument("taskRunId") { type = NavType.LongType },
-                ),
+                arguments = listOf(navArgument("taskRunId") { type = NavType.LongType }),
             ) { entry ->
                 val taskRunId = entry.arguments?.getLong("taskRunId") ?: 0L
                 val taskDetailViewModel: TaskDetailViewModel = viewModel(
@@ -226,9 +212,7 @@ fun DroidPilotApp(
                     viewModel = taskDetailViewModel,
                     onBack = { navController.popBackStack() },
                     onShowMessage = { msg ->
-                        coroutineScope.launch {
-                            snackbarHostState.showSnackbar(msg)
-                        }
+                        coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
                     },
                 )
             }

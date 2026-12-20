@@ -3,6 +3,7 @@ package com.aldxynnnn.droidpilot.ui.inspector
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,21 +12,22 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,7 +46,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -54,10 +55,13 @@ import com.aldxynnnn.droidpilot.BuildConfig
 import com.aldxynnnn.droidpilot.core.accessibility.AgentAccessibilityService
 import com.aldxynnnn.droidpilot.core.accessibility.observer.CompactScreenSerializer
 import com.aldxynnnn.droidpilot.core.model.CompressedScreen
+import com.aldxynnnn.droidpilot.ui.components.StatusPill
 import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
 import com.aldxynnnn.droidpilot.util.UiSnapshotExporter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun LiveUiTreeInspectorDialog(
@@ -65,29 +69,44 @@ fun LiveUiTreeInspectorDialog(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val colors = DroidPilotTheme.colors
     val isServiceConnected by AgentAccessibilityService.isConnected.collectAsStateWithLifecycle()
 
     var capturedScreen by remember { mutableStateOf<CompressedScreen?>(null) }
     var formattedJson by remember { mutableStateOf<String?>(null) }
     var statusMessage by remember {
-        mutableStateOf("Tekan \"Tangkap Sekarang\" atau \"Tunda 3 Detik\" lalu buka aplikasi lain untuk menguji.")
+        mutableStateOf("Tap Capture or Delay 3s, then switch to another app to inspect its compressed UI tree.")
     }
     var countdownSeconds by remember { mutableIntStateOf(0) }
+    var isCapturing by remember { mutableStateOf(false) }
 
     fun captureNow() {
-        val service = AgentAccessibilityService.getInstance()
-        if (service == null) {
-            statusMessage = "AgentAccessibilityService belum aktif atau belum terhubung. Aktifkan di Android Settings."
-            return
+        if (isCapturing) return
+        isCapturing = true
+        coroutineScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                val service = AgentAccessibilityService.getInstance()
+                    ?: return@withContext Triple<CompressedScreen?, String?, String>(
+                        null,
+                        null,
+                        "Accessibility Service is not connected. Enable DroidPilot in Android Settings.",
+                    )
+                val screen = service.captureScreenReadOnly()
+                    ?: return@withContext Triple<CompressedScreen?, String?, String>(
+                        null,
+                        null,
+                        "Unable to read active window hierarchy.",
+                    )
+                val pretty = CompactScreenSerializer.toPrettySnapshotJson(screen)
+                Triple(screen, pretty, "Captured ${screen.nodes.size} nodes from ${screen.packageName}.")
+            }
+            if (result.first != null) {
+                capturedScreen = result.first
+                formattedJson = result.second
+            }
+            statusMessage = result.third
+            isCapturing = false
         }
-        val screen = service.captureScreenReadOnly()
-        if (screen == null) {
-            statusMessage = "Gagal membaca rootInActiveWindow. Pastikan layar target aktif dan dapat diakses."
-            return
-        }
-        capturedScreen = screen
-        formattedJson = CompactScreenSerializer.toPrettySnapshotJson(screen)
-        statusMessage = "Berhasil menangkap ${screen.nodes.size} node dari ${screen.packageName}."
     }
 
     Dialog(
@@ -98,8 +117,9 @@ fun LiveUiTreeInspectorDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(16.dp),
-            shape = MaterialTheme.shapes.extraLarge,
-            color = DroidPilotTheme.colors.cardSurface,
+            shape = RoundedCornerShape(20.dp),
+            color = colors.surface,
+            border = BorderStroke(1.dp, colors.hairline),
             tonalElevation = 0.dp,
         ) {
             Column(
@@ -118,44 +138,26 @@ fun LiveUiTreeInspectorDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.BugReport,
+                            imageVector = Icons.Rounded.Code,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = colors.accent,
                         )
                         Text(
-                            text = "Live UI Tree Inspector",
+                            text = "UI Tree Inspector",
                             style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
                         )
                     }
                     IconButton(onClick = onDismiss) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Tutup",
-                        )
+                        Icon(imageVector = Icons.Rounded.Close, contentDescription = "Close")
                     }
                 }
 
-                val colors = DroidPilotTheme.colors
-                val badgeBg = if (isServiceConnected) colors.successContainer else colors.warningContainer
-                val badgeFg = if (isServiceConnected) colors.success else colors.warning
-                Surface(
-                    color = badgeBg,
-                    contentColor = badgeFg,
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = if (isServiceConnected) {
-                            "Service Terhubung (Siap menangkap UI tree)"
-                        } else {
-                            "Service Belum Terhubung — Aktifkan DroidPilot Accessibility di Settings"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
-                }
+                StatusPill(
+                    label = if (isServiceConnected) "Accessibility connected" else "Accessibility disconnected",
+                    containerColor = if (isServiceConnected) colors.successSoft else colors.warningSoft,
+                    contentColor = if (isServiceConnected) colors.success else colors.warning,
+                    dotColor = if (isServiceConnected) colors.success else colors.warning,
+                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -163,42 +165,36 @@ fun LiveUiTreeInspectorDialog(
                 ) {
                     Button(
                         onClick = { captureNow() },
-                        enabled = countdownSeconds == 0,
+                        enabled = countdownSeconds == 0 && !isCapturing,
                         modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CameraAlt,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
+                        Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Tangkap Sekarang")
+                        Text("Capture")
                     }
                     OutlinedButton(
                         onClick = {
-                            if (countdownSeconds > 0) return@OutlinedButton
+                            if (countdownSeconds > 0 || isCapturing) return@OutlinedButton
                             coroutineScope.launch {
                                 for (sec in 3 downTo 1) {
                                     countdownSeconds = sec
-                                    statusMessage = "Beralih ke aplikasi lain dalam $sec detik..."
+                                    statusMessage = "Switch to target app — capturing in ${sec}s..."
                                     delay(1_000L)
                                 }
                                 countdownSeconds = 0
                                 captureNow()
                             }
                         },
-                        enabled = countdownSeconds == 0,
+                        enabled = countdownSeconds == 0 && !isCapturing,
                         modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, colors.hairline),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Timer,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
+                        Icon(Icons.Rounded.Timer, contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            if (countdownSeconds > 0) "Menunggu (${countdownSeconds}s)" else "Tunda 3 Detik",
-                        )
+                        Text(if (countdownSeconds > 0) "${countdownSeconds}s..." else "Delay 3s")
                     }
                 }
 
@@ -210,8 +206,9 @@ fun LiveUiTreeInspectorDialog(
 
                 capturedScreen?.let { screen ->
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shape = MaterialTheme.shapes.medium,
+                        color = colors.elevated,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, colors.hairline),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -219,24 +216,26 @@ fun LiveUiTreeInspectorDialog(
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(
-                                text = "Package: ${screen.packageName}",
+                                text = screen.packageName,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontFamily = FontFamily.Monospace,
                             )
                             Text(
-                                text = "screenHash: ${screen.screenHash} • Nodes: ${screen.nodes.size}",
-                                style = MaterialTheme.typography.labelMedium,
+                                text = "hash ${screen.screenHash} · ${screen.nodes.size}/60 nodes",
+                                style = MaterialTheme.typography.labelSmall,
                                 fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
                 }
 
-                HorizontalDivider()
+                HorizontalDivider(color = colors.hairline)
 
                 Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    shape = MaterialTheme.shapes.medium,
+                    color = colors.deepSurface,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, colors.hairline),
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
@@ -252,7 +251,7 @@ fun LiveUiTreeInspectorDialog(
                     ) {
                         SelectionContainer {
                             Text(
-                                text = formattedJson ?: "{\n  \"info\": \"Belum ada snapshot UI tree yang ditangkap.\"\n}",
+                                text = formattedJson ?: "{\n  \"info\": \"No UI tree snapshot captured yet.\"\n}",
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 12.sp,
@@ -272,23 +271,22 @@ fun LiveUiTreeInspectorDialog(
                         OutlinedButton(
                             onClick = {
                                 val screen = capturedScreen ?: return@OutlinedButton
-                                UiSnapshotExporter.saveSnapshot(context, screen)
-                                    .onSuccess { file ->
-                                        statusMessage = "UI Snapshot tersimpan: ${file.absolutePath}"
+                                coroutineScope.launch {
+                                    statusMessage = withContext(Dispatchers.IO) {
+                                        UiSnapshotExporter.saveSnapshot(context, screen).fold(
+                                            onSuccess = { file -> "Saved JSON: ${file.name}" },
+                                            onFailure = { err -> "Save failed: ${err.message}" },
+                                        )
                                     }
-                                    .onFailure { err ->
-                                        statusMessage = "Gagal menyimpan snapshot: ${err.message}"
-                                    }
+                                }
                             },
                             enabled = capturedScreen != null,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, colors.hairline),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.SaveAlt,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
+                            Icon(Icons.Rounded.SaveAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Save UI Snapshot (JSON)", style = MaterialTheme.typography.labelMedium)
+                            Text("Save", style = MaterialTheme.typography.labelMedium)
                         }
                     }
                     OutlinedButton(
@@ -299,24 +297,22 @@ fun LiveUiTreeInspectorDialog(
                                 clipboard?.setPrimaryClip(ClipData.newPlainText("CompressedScreen JSON", jsonText))
                                 clipboard != null
                             }.getOrDefault(false)
-                            statusMessage = if (copied) {
-                                "JSON CompressedScreen disalin ke clipboard."
-                            } else {
-                                "Clipboard tidak tersedia."
-                            }
+                            statusMessage = if (copied) "Snapshot JSON copied to clipboard." else "Clipboard unavailable."
                         },
                         enabled = formattedJson != null,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, colors.hairline),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ContentCopy,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Salin", style = MaterialTheme.typography.labelMedium)
+                        Text("Copy", style = MaterialTheme.typography.labelMedium)
                     }
-                    Button(onClick = onDismiss) {
-                        Text("Tutup")
+                    Button(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+                    ) {
+                        Text("Done")
                     }
                 }
             }

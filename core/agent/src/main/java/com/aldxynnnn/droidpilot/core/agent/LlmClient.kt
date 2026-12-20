@@ -14,17 +14,22 @@ import okhttp3.Request
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
+import kotlin.math.ceil
 
 /**
- * Klien jaringan LLM berbasis OkHttp + Kotlinx Serialization untuk tiga mode:
- * - [LlmMode.MANAGED_PROXY] (default siap pakai tanpa API key di APK)
- * - [LlmMode.BYOK_GEMINI] (Google Gemini REST API langsung)
- * - [LlmMode.BYOK_OPENAI_COMPATIBLE] (Groq / OpenRouter / endpoint lokal Ollama)
+ * OkHttp + Kotlinx Serialization LLM client supporting three modes:
+ * - [LlmMode.MANAGED_PROXY] (ready-to-use Worker proxy with no API key in the APK)
+ * - [LlmMode.BYOK_GEMINI] (direct Google Gemini REST API)
+ * - [LlmMode.BYOK_OPENAI_COMPATIBLE] (Groq / OpenRouter / local Ollama endpoint)
  */
 class LlmClient(
     client: OkHttpClient = defaultOkHttpClient(),
     sleeper: suspend (Long) -> Unit = { delay(it) },
+    onStatusUpdate: ((String) -> Unit)? = null,
 ) : AgentPlanner {
+
+    @Volatile
+    var statusListener: ((String) -> Unit)? = onStatusUpdate
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -52,6 +57,7 @@ class LlmClient(
         maxSteps: Int,
         failureContext: String?,
     ): LlmPlanResponse = withContext(Dispatchers.IO) {
+        reportStatus("Waiting for AI response...")
         when (config.mode) {
             LlmMode.MANAGED_PROXY -> planViaManagedProxy(
                 config = config,
@@ -84,6 +90,7 @@ class LlmClient(
         maxSteps: Int,
         failureContext: String?,
     ): LlmPlanResponse = withContext(Dispatchers.IO) {
+        reportStatus("Waiting for AI vision response...")
         val visionUserPrompt = PromptBuilder.buildVisionUserPrompt(
             goal = goal,
             screen = screen,
@@ -120,6 +127,16 @@ class LlmClient(
     internal fun resolveRetryDelayMs(retryAfterHeader: String?, rawBody: String): Long =
         transport.resolveRetryDelayMs(retryAfterHeader, rawBody)
 
+    private fun reportStatus(message: String) {
+        statusListener?.invoke(message)
+    }
+
+    private fun notifyRetry(attempt: Int, maxAttempts: Int, delayMs: Long, statusCode: Int) {
+        val seconds = ceil(delayMs / 1_000.0).toInt().coerceAtLeast(1)
+        val reason = if (statusCode == 429) "Rate limited" else "AI server busy"
+        reportStatus("$reason — retrying in ${seconds}s ($attempt/$maxAttempts)...")
+    }
+
     private suspend fun planViaManagedProxy(
         config: LlmProviderConfig,
         goal: String,
@@ -136,6 +153,7 @@ class LlmClient(
         val result = transport.executeHttpWithRetry(
             request = request,
             isNonRetryable429 = responseParser::isDailyQuotaExceeded,
+            onRetry = ::notifyRetry,
         )
         if (result.statusCode == 429) {
             val (quotaMsg, resetAt) = responseParser.extractQuotaExceededDetails(result.body)
@@ -143,7 +161,7 @@ class LlmClient(
         }
         if (result.statusCode !in 200..299) {
             val detail = responseParser.extractErrorMessage(result.body) ?: "HTTP ${result.statusCode}"
-            throw LlmClientException.NetworkException("Managed Proxy mengembalikan error (${result.statusCode}): $detail")
+            throw LlmClientException.NetworkException("Managed Proxy error (${result.statusCode}): $detail")
         }
         return LlmPlanResponse(
             action = AgentActionParser.parse(result.body),
@@ -160,11 +178,11 @@ class LlmClient(
     ): LlmPlanResponse {
         val apiKey = config.apiKey.trim()
         if (apiKey.isBlank()) {
-            throw LlmClientException.ConfigurationException("API Key Google Gemini belum diisi.")
+            throw LlmClientException.ConfigurationException("Google Gemini API key is missing.")
         }
         val model = config.modelName.trim().ifBlank { LlmProviderConfig.DEFAULT_GEMINI_MODEL }
         val request = requestBuilder.buildGeminiRequest(apiKey, model, systemPrompt, userPrompt, visionPayload)
-        val result = transport.executeHttpWithRetry(request)
+        val result = transport.executeHttpWithRetry(request, onRetry = ::notifyRetry)
         if (result.statusCode !in 200..299) {
             val detail = responseParser.extractErrorMessage(result.body) ?: "HTTP ${result.statusCode}"
             throw LlmClientException.NetworkException("Gemini API error (${result.statusCode}): $detail")
@@ -181,12 +199,12 @@ class LlmClient(
     ): LlmPlanResponse {
         val baseUrl = config.baseUrl.trim().trimEnd('/')
         if (!transport.isValidHttpUrl(baseUrl)) {
-            throw LlmClientException.ConfigurationException("Base URL harus diawali http:// atau https://.")
+            throw LlmClientException.ConfigurationException("Base URL must start with http:// or https://.")
         }
         val apiKey = config.apiKey.trim()
         val isLocalEndpoint = LlmProviderConfig.isLocalEmulatorEndpoint(baseUrl)
         if (apiKey.isBlank() && !isLocalEndpoint) {
-            throw LlmClientException.ConfigurationException("API Key provider OpenAI-Compatible belum diisi.")
+            throw LlmClientException.ConfigurationException("OpenAI-compatible provider API key is missing.")
         }
         val model = config.modelName.trim().ifBlank {
             if (isLocalEndpoint) LlmProviderConfig.EMULATOR_OLLAMA_MODEL else LlmProviderConfig.DEFAULT_OPENAI_MODEL
@@ -195,9 +213,10 @@ class LlmClient(
         var includeResponseFormat = true
         var useMaxCompletionTokens = false
         var result = transport.executeHttpWithRetry(
-            requestBuilder.buildOpenAiChatRequest(
+            request = requestBuilder.buildOpenAiChatRequest(
                 baseUrl, apiKey, model, systemPrompt, userPrompt, includeResponseFormat, useMaxCompletionTokens, visionPayload,
             ),
+            onRetry = ::notifyRetry,
         )
         var adjustments = 0
         while (result.statusCode == 400 && adjustments < 2) {
@@ -209,15 +228,17 @@ class LlmClient(
                     useMaxCompletionTokens = true
                 else -> break
             }
+            reportStatus("Adjusting request parameters and retrying...")
             result = transport.executeHttpWithRetry(
-                requestBuilder.buildOpenAiChatRequest(
+                request = requestBuilder.buildOpenAiChatRequest(
                     baseUrl, apiKey, model, systemPrompt, userPrompt, includeResponseFormat, useMaxCompletionTokens, visionPayload,
                 ),
+                onRetry = ::notifyRetry,
             )
         }
         if (result.statusCode !in 200..299) {
             val detail = responseParser.extractErrorMessage(result.body) ?: "HTTP ${result.statusCode}"
-            throw LlmClientException.NetworkException("Provider OpenAI-Compatible error (${result.statusCode}): $detail")
+            throw LlmClientException.NetworkException("OpenAI-compatible provider error (${result.statusCode}): $detail")
         }
         val contentText = responseParser.extractOpenAiContentText(result.body)
         return LlmPlanResponse(action = AgentActionParser.parse(contentText), latencyMs = result.latencyMs)
@@ -235,18 +256,18 @@ class LlmClient(
         return transport.executePing(req) { code, latencyMs, remainingQuota, body ->
             if (code in 200..299) {
                 val parsedRemaining = remainingQuota ?: responseParser.extractIntField(body, "remaining")
-                val quotaText = parsedRemaining?.let { " • Sisa kuota harian: $it" }.orEmpty()
-                ConnectionTestResult.Success("Managed Proxy terhubung ($code)$quotaText", latencyMs, parsedRemaining)
+                val quotaText = parsedRemaining?.let { " · $it requests left today" }.orEmpty()
+                ConnectionTestResult.Success("Managed Proxy connected ($code)$quotaText", latencyMs, parsedRemaining)
             } else {
                 val suffix = responseParser.extractErrorMessage(body)?.let { " ($it)" }.orEmpty()
-                ConnectionTestResult.Failure("Proxy merespons HTTP $code$suffix")
+                ConnectionTestResult.Failure("Proxy responded HTTP $code$suffix")
             }
         }
     }
 
     private suspend fun testGemini(config: LlmProviderConfig): ConnectionTestResult {
         val apiKey = config.apiKey.trim()
-        if (apiKey.isBlank()) return ConnectionTestResult.Failure("API Key Google Gemini belum diisi")
+        if (apiKey.isBlank()) return ConnectionTestResult.Failure("Google Gemini API key is missing.")
         val model = config.modelName.trim().ifBlank { LlmProviderConfig.DEFAULT_GEMINI_MODEL }
         val encodedModel = URLEncoder.encode(model, StandardCharsets.UTF_8.name())
         val req = Request.Builder()
@@ -256,10 +277,10 @@ class LlmClient(
             .build()
         return transport.executePing(req) { code, latencyMs, _, _ ->
             when {
-                code in 200..299 -> ConnectionTestResult.Success("Google Gemini ($model) siap digunakan", latencyMs)
-                code == 401 || code == 403 -> ConnectionTestResult.Failure("API Key Gemini ditolak (HTTP $code)")
-                code == 404 -> ConnectionTestResult.Failure("Model '$model' tidak ditemukan (HTTP 404)")
-                else -> ConnectionTestResult.Failure("Gemini API merespons HTTP $code")
+                code in 200..299 -> ConnectionTestResult.Success("Google Gemini ($model) ready", latencyMs)
+                code == 401 || code == 403 -> ConnectionTestResult.Failure("Gemini API key rejected (HTTP $code)")
+                code == 404 -> ConnectionTestResult.Failure("Model '$model' not found (HTTP 404)")
+                else -> ConnectionTestResult.Failure("Gemini API responded HTTP $code")
             }
         }
     }
@@ -267,12 +288,12 @@ class LlmClient(
     private suspend fun testOpenAiCompatible(config: LlmProviderConfig): ConnectionTestResult {
         val baseUrl = config.baseUrl.trim().trimEnd('/')
         if (!transport.isValidHttpUrl(baseUrl)) {
-            return ConnectionTestResult.Failure("Base URL harus diawali http:// atau https://")
+            return ConnectionTestResult.Failure("Base URL must start with http:// or https://.")
         }
         val apiKey = config.apiKey.trim()
         val isLocalEndpoint = LlmProviderConfig.isLocalEmulatorEndpoint(baseUrl)
         if (apiKey.isBlank() && !isLocalEndpoint) {
-            return ConnectionTestResult.Failure("API Key provider belum diisi")
+            return ConnectionTestResult.Failure("Provider API key is missing.")
         }
         val req = Request.Builder().url("$baseUrl/models").get().apply {
             if (apiKey.isNotBlank()) header("Authorization", "Bearer $apiKey")
@@ -284,14 +305,14 @@ class LlmClient(
                         if (isLocalEndpoint) LlmProviderConfig.EMULATOR_OLLAMA_MODEL else LlmProviderConfig.DEFAULT_OPENAI_MODEL
                     }
                     val label = if (isLocalEndpoint) {
-                        "Endpoint Lokal Emulator terhubung ($model)"
+                        "Local emulator endpoint connected ($model)"
                     } else {
-                        "Endpoint OpenAI-Compatible terhubung ($model)"
+                        "OpenAI-compatible endpoint connected ($model)"
                     }
                     ConnectionTestResult.Success(label, latencyMs)
                 }
-                code == 401 || code == 403 -> ConnectionTestResult.Failure("API Key ditolak oleh provider (HTTP $code)")
-                else -> ConnectionTestResult.Failure("Provider merespons HTTP $code")
+                code == 401 || code == 403 -> ConnectionTestResult.Failure("API key rejected by provider (HTTP $code)")
+                else -> ConnectionTestResult.Failure("Provider responded HTTP $code")
             }
         }
     }
@@ -303,8 +324,8 @@ class LlmClient(
 
         fun defaultOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
+            .writeTimeout(25, TimeUnit.SECONDS)
             .build()
     }
 }

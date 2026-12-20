@@ -1,9 +1,22 @@
+import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
-import { InspectorHeader } from './components/InspectorHeader';
+import { InspectorHeader, type InspectorTheme } from './components/InspectorHeader';
 import { LiveBridgeBar } from './components/LiveBridgeBar';
 import { StepDetailPane } from './components/StepDetailPane';
 import { StepTraceList } from './components/StepTraceList';
 import { useInspector } from './hooks/useInspector';
+
+const THEME_STORAGE_KEY = 'droidpilot-inspector-theme';
+
+function readInitialTheme(): InspectorTheme {
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'light' || saved === 'dark') return saved;
+  } catch {
+    // Ignore storage restrictions.
+  }
+  return 'dark';
+}
 
 export function App() {
   const {
@@ -20,6 +33,21 @@ export function App() {
     resetLiveTrace,
     clearNotice,
   } = useInspector();
+
+  const [theme, setTheme] = useState<InspectorTheme>(readInitialTheme);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', theme === 'light' ? '#F7F6F2' : '#0E0F11');
+    }
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Ignore storage restrictions.
+    }
+  }, [theme]);
 
   const selectedStep =
     state.selectedStepIndex !== null ? state.steps[state.selectedStepIndex] ?? null : null;
@@ -42,7 +70,9 @@ export function App() {
         mode={state.mode}
         connectionStatus={state.connectionStatus}
         wsPort={state.wsPort}
+        theme={theme}
         onModeChange={setMode}
+        onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
       />
 
       <main className="mx-auto max-w-[1440px] space-y-4 px-4 py-4 sm:px-6 sm:py-5">

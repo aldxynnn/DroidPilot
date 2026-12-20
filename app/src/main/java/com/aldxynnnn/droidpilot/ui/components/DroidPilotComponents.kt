@@ -1,6 +1,5 @@
 package com.aldxynnnn.droidpilot.ui.components
 
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -9,6 +8,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,19 +17,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.Cancel
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -37,12 +31,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -52,13 +50,60 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
 
+/**
+ * Minimalist geometric mark for DroidPilot — a precision frame with a directional
+ * pilot chevron and focus dot, avoiding generic AI sparkle iconography.
+ */
 @Composable
-fun DroidPilotCard(
+fun DroidPilotMark(
     modifier: Modifier = Modifier,
-    containerColor: Color = DroidPilotTheme.colors.cardSurface,
-    borderColor: Color = DroidPilotTheme.colors.cardBorder,
-    borderWidth: Dp = 1.dp,
-    shape: Shape = RoundedCornerShape(20.dp),
+    size: Dp = 26.dp,
+) {
+    val colors = DroidPilotTheme.colors
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = w * 0.085f
+        val inset = stroke / 2f
+        val corner = w * 0.26f
+
+        drawRoundRect(
+            color = colors.accentSoft,
+            topLeft = Offset(inset, inset),
+            size = Size(w - stroke, h - stroke),
+            cornerRadius = CornerRadius(corner, corner),
+        )
+        drawRoundRect(
+            color = colors.accent.copy(alpha = 0.55f),
+            topLeft = Offset(inset, inset),
+            size = Size(w - stroke, h - stroke),
+            cornerRadius = CornerRadius(corner, corner),
+            style = Stroke(width = stroke),
+        )
+
+        val chevron = Path().apply {
+            moveTo(w * 0.34f, h * 0.31f)
+            lineTo(w * 0.67f, h * 0.50f)
+            lineTo(w * 0.34f, h * 0.69f)
+        }
+        drawPath(
+            path = chevron,
+            color = colors.accent,
+            style = Stroke(
+                width = stroke * 1.15f,
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round,
+            ),
+        )
+    }
+}
+
+@Composable
+fun SurfaceGroup(
+    modifier: Modifier = Modifier,
+    containerColor: Color = DroidPilotTheme.colors.surface,
+    borderColor: Color = DroidPilotTheme.colors.hairline,
+    shape: Shape = RoundedCornerShape(16.dp),
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -68,10 +113,24 @@ fun DroidPilotCard(
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         color = containerColor,
         shape = shape,
-        border = BorderStroke(borderWidth, borderColor),
+        border = BorderStroke(1.dp, borderColor),
     ) {
         Column(content = content)
     }
+}
+
+@Composable
+fun SectionLabel(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = text.uppercase(),
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier.padding(horizontal = 4.dp),
+    )
 }
 
 @Composable
@@ -80,32 +139,36 @@ fun StatusPill(
     containerColor: Color,
     contentColor: Color,
     modifier: Modifier = Modifier,
-    borderColor: Color = contentColor.copy(alpha = 0.25f),
-    icon: ImageVector? = null,
+    dotColor: Color? = null,
+    borderColor: Color = contentColor.copy(alpha = 0.24f),
+    onClick: (() -> Unit)? = null,
 ) {
     Surface(
-        modifier = modifier,
+        modifier = modifier
+            .clip(CircleShape)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         color = containerColor,
         contentColor = contentColor,
         shape = CircleShape,
         border = BorderStroke(1.dp, borderColor),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    modifier = Modifier.size(13.dp),
+            if (dotColor != null) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(dotColor),
                 )
             }
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
             )
         }
     }
@@ -117,66 +180,29 @@ fun TaskStatusBadge(
     modifier: Modifier = Modifier,
 ) {
     val colors = DroidPilotTheme.colors
-    val (bg, fg, icon) = when (status) {
-        TaskStatus.DONE -> Triple(colors.successContainer, colors.success, Icons.Rounded.CheckCircle)
-        TaskStatus.RUNNING -> Triple(colors.runningContainer, colors.accentCyan, Icons.Rounded.PlayArrow)
-        TaskStatus.CANCELLED -> Triple(colors.warningContainer, colors.warning, Icons.Rounded.Cancel)
-        TaskStatus.FAILED -> Triple(colors.dangerContainer, colors.danger, Icons.Rounded.ErrorOutline)
-        TaskStatus.BLOCKED_BY_SAFETY -> Triple(colors.dangerContainer, colors.danger, Icons.Rounded.Block)
-    }
-    val label = when (status) {
-        TaskStatus.DONE -> "DONE"
-        TaskStatus.RUNNING -> "RUNNING"
-        TaskStatus.CANCELLED -> "CANCELLED"
-        TaskStatus.FAILED -> "FAILED"
-        TaskStatus.BLOCKED_BY_SAFETY -> "BLOCKED"
+    val (bg, fg, label) = when (status) {
+        TaskStatus.DONE -> Triple(colors.successSoft, colors.success, "Done")
+        TaskStatus.RUNNING -> Triple(colors.accentSoft, colors.accent, "Running")
+        TaskStatus.CANCELLED -> Triple(colors.warningSoft, colors.warning, "Stopped")
+        TaskStatus.FAILED -> Triple(colors.dangerSoft, colors.danger, "Failed")
+        TaskStatus.BLOCKED_BY_SAFETY -> Triple(colors.dangerSoft, colors.danger, "Blocked")
     }
 
     StatusPill(
         label = label,
         containerColor = bg,
         contentColor = fg,
-        icon = icon,
+        dotColor = fg,
         modifier = modifier,
     )
 }
 
 @Composable
-fun TintedIconBox(
-    icon: ImageVector,
-    tint: Color,
-    containerColor: Color,
-    modifier: Modifier = Modifier,
-    boxSize: Dp = 40.dp,
-    iconSize: Dp = 20.dp,
-) {
-    Surface(
-        modifier = modifier.size(boxSize),
-        color = containerColor,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, tint.copy(alpha = 0.22f)),
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(iconSize),
-            )
-        }
-    }
-}
-
-/**
- * Visualizer waveform suara langsung yang bereaksi terhadap amplitudo [amplitude] (0f..1f)
- * dari `SpeechRecognizer.onRmsChanged`.
- */
-@Composable
 fun VoiceWaveformVisualizer(
     amplitude: Float,
     isListening: Boolean,
     modifier: Modifier = Modifier,
-    barCount: Int = 21,
+    barCount: Int = 19,
 ) {
     val colors = DroidPilotTheme.colors
     val smoothAmp by animateFloatAsState(
@@ -201,10 +227,10 @@ fun VoiceWaveformVisualizer(
         0f
     }
 
-    val barColor = colors.accentCyan
-
     Row(
-        modifier = modifier.height(42.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(36.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -225,71 +251,11 @@ fun VoiceWaveformVisualizer(
 
             Box(
                 modifier = Modifier
-                    .width(4.dp)
+                    .width(3.dp)
                     .fillMaxHeight(fraction)
                     .clip(CircleShape)
-                    .background(barColor),
+                    .background(colors.accent),
             )
         }
-    }
-}
-
-/**
- * Titik status berdenyut halus dengan halo luar, aktif hanya saat [isPulsing] bernilai true.
- */
-@Composable
-fun PulsingStatusOrb(
-    color: Color,
-    isPulsing: Boolean,
-    modifier: Modifier = Modifier,
-    dotSize: Dp = 10.dp,
-) {
-    val haloScale: Float
-    val haloAlpha: Float
-    if (isPulsing) {
-        val transition = rememberInfiniteTransition(label = "statusOrbPulse")
-        val animatedScale by transition.animateFloat(
-            initialValue = 1.0f,
-            targetValue = 1.85f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1_100, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "orbScale",
-        )
-        val animatedAlpha by transition.animateFloat(
-            initialValue = 0.55f,
-            targetValue = 0f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1_100, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "orbAlpha",
-        )
-        haloScale = animatedScale
-        haloAlpha = animatedAlpha
-    } else {
-        haloScale = 1.35f
-        haloAlpha = 0.25f
-    }
-
-    Box(
-        modifier = modifier.size(dotSize * 2f),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(dotSize)
-                .scale(haloScale)
-                .alpha(haloAlpha)
-                .clip(CircleShape)
-                .background(color),
-        )
-        Box(
-            modifier = Modifier
-                .size(dotSize)
-                .clip(CircleShape)
-                .background(color),
-        )
     }
 }

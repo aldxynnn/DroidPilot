@@ -19,14 +19,14 @@ class VoiceHelpersTest {
     }
 
     @Test
-    fun `mapSpeechErrorCode returns user-friendly Indonesian messages`() {
+    fun `mapSpeechErrorCode returns clear English error messages`() {
         assertTrue(
             VoiceInputController.mapSpeechErrorCode(SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS)
                 .contains("RECORD_AUDIO"),
         )
         assertTrue(
             VoiceInputController.mapSpeechErrorCode(SpeechRecognizer.ERROR_NO_MATCH)
-                .contains("Suara"),
+                .contains("speech", ignoreCase = true),
         )
     }
 }
