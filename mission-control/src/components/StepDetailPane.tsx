@@ -129,10 +129,18 @@ export const StepDetailPane: React.FC<StepDetailPaneProps> = ({
         </section>
       ) : (
         <section className="rounded-lg border border-line bg-surface p-6">
-          <h2 className="text-sm font-semibold text-ink">Ready for live inspection</h2>
+          <h2 className="text-sm font-semibold text-ink">
+            {isConnected ? 'Ready for live inspection' : 'Waiting for bridge connection'}
+          </h2>
           <p className="mt-1.5 text-xs leading-relaxed text-ink-secondary">
-            Select any step on the left once events stream from Android, or use the{' '}
-            <strong className="font-medium text-ink">Snapshot</strong> action above to inspect the current UI tree.
+            {isConnected ? (
+              <>
+                Select any step on the left once events stream from Android, or use the{' '}
+                <strong className="font-medium text-ink">Snapshot</strong> action above to inspect the current UI tree.
+              </>
+            ) : (
+              'Connect to a device above to stream live steps or request a UI tree snapshot.'
+            )}
           </p>
         </section>
       )}

@@ -1,5 +1,7 @@
 # DroidPilot — Android Cross-App UI Automation Agent
 
+[![CI](https://github.com/aldxynnn/DroidPilot/actions/workflows/ci.yml/badge.svg)](https://github.com/aldxynnn/DroidPilot/actions/workflows/ci.yml)
+
 DroidPilot executes multi-step tasks across Android apps using `AccessibilityService`, LLM planning, Set-of-Mark (SoM) vision fallback, and deterministic safety guardrails enforced outside the model. It pairs a compressed UI tree loop and Room-backed self-healing skills with a read-only loopback WebSocket debug bridge for inspecting execution traces.
 
 ## Try it in 1 minute
