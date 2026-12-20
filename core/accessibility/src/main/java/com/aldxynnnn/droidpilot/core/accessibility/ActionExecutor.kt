@@ -117,7 +117,11 @@ class ActionExecutor(
 
             is OpenAppResolution.LaunchSettings -> {
                 val settingsIntent = Intent(Settings.ACTION_SETTINGS).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_CLEAR_TASK,
+                    )
                 }
                 val resolvedPkg = settingsIntent.resolveActivity(pm)?.packageName ?: resolution.packageName
                 validateIntentTargetNotBlocked(settingsIntent, resolvedPkg, query)

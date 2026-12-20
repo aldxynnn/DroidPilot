@@ -67,6 +67,19 @@ class StartStateNormalizer(
             }
 
             if (isPackageMatchingTarget(activePkg, inferred)) {
+                val isTargetingSettings = inferred.launchQuery.equals("Settings", ignoreCase = true) ||
+                    inferred.packageHints.any { it.equals("com.android.settings", ignoreCase = true) }
+                if (isTargetingSettings && isSettingsSubPage(currentScreen)) {
+                    return StartNormalizationDecision.LaunchTargetApp(
+                        targetAppQuery = inferred.launchQuery,
+                        expectedPackageHints = inferred.packageHints,
+                        action = AgentAction(
+                            thought = "Fast Local: Layar masih berada di sub-halaman Setelan. Membuka halaman utama Setelan secara lokal.",
+                            action = AgentActionType.OPEN_APP,
+                            text = inferred.launchQuery,
+                        ),
+                    )
+                }
                 return StartNormalizationDecision.AlreadyNormalized
             }
 
@@ -147,6 +160,19 @@ class StartStateNormalizer(
         }
 
         return null
+    }
+
+    private fun isSettingsSubPage(screen: CompressedScreen): Boolean {
+        if (screen.nodes.isEmpty()) return false
+        val labels = screen.nodes.flatMap { listOfNotNull(it.text, it.desc) }.map { it.trim().lowercase() }
+        val hasNavigateUp = labels.any { it == "navigate up" || it == "back" || it == "kembali" }
+        val looksLikeSettingsHome = labels.any { label ->
+            label.contains("search settings") ||
+                label.contains("cari setelan") ||
+                label.contains("network & internet") ||
+                label.contains("jaringan & internet")
+        }
+        return hasNavigateUp && !looksLikeSettingsHome
     }
 
     internal fun isPackageMatchingTarget(activePackage: String, target: InferredAppTarget): Boolean {

@@ -1,6 +1,5 @@
 package com.aldxynnnn.droidpilot.ui.commandhub
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,12 +12,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessibilityNew
-import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -30,16 +27,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.aldxynnnn.droidpilot.ui.components.DroidPilotMark
-import com.aldxynnnn.droidpilot.ui.components.StatusPill
-import com.aldxynnnn.droidpilot.ui.components.SurfaceGroup
+import com.aldxynnnn.droidpilot.ui.components.SpatialGlassSurface
+import com.aldxynnnn.droidpilot.ui.components.spatialSpecularBorder
 import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
 
 @Composable
 internal fun CommandHubTopBar(
-    allPermissionsReady: Boolean,
-    onStatusPillClick: () -> Unit,
-    onOpenInspector: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = DroidPilotTheme.colors
@@ -47,46 +40,16 @@ internal fun CommandHubTopBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = 20.dp)
+            .padding(top = 14.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            DroidPilotMark(size = 28.dp)
-            Text(
-                text = "DroidPilot",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onBackground,
-            )
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            StatusPill(
-                label = if (allPermissionsReady) "Ready" else "Setup required",
-                containerColor = if (allPermissionsReady) colors.successSoft else colors.warningSoft,
-                contentColor = if (allPermissionsReady) colors.success else colors.warning,
-                dotColor = if (allPermissionsReady) colors.success else colors.warning,
-                onClick = onStatusPillClick,
-            )
-            IconButton(
-                onClick = onOpenInspector,
-                modifier = Modifier.size(40.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Code,
-                    contentDescription = "Live UI Tree Inspector",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-        }
+        Text(
+            text = "DroidPilot",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = colors.inkPrimary,
+        )
     }
 }
 
@@ -100,13 +63,15 @@ internal fun PermissionsBottomSheet(
     onDismiss: () -> Unit,
 ) {
     val colors = DroidPilotTheme.colors
+    val strings = DroidPilotTheme.strings
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val allReady = accessibilityEnabled && overlayGranted
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = colors.surface,
+        containerColor = colors.surfaceOpaque,
+        contentColor = colors.inkPrimary,
         tonalElevation = 0.dp,
     ) {
         Column(
@@ -119,34 +84,33 @@ internal fun PermissionsBottomSheet(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "System Permissions",
+                    text = strings.permissionsTitle,
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
+                    color = colors.inkPrimary,
                 )
                 Text(
-                    text = if (allReady) {
-                        "All required permissions are enabled. DroidPilot is ready to run tasks."
-                    } else {
-                        "Enable both Android permissions so DroidPilot can inspect screens and show the Floating HUD."
-                    },
+                    text = if (allReady) strings.permissionsAllActiveDesc else strings.permissionsMissingDesc,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = colors.inkSecondary,
                 )
             }
 
-            SurfaceGroup(modifier = Modifier.fillMaxWidth()) {
+            SpatialGlassSurface(modifier = Modifier.fillMaxWidth()) {
                 PermissionSheetRow(
                     icon = Icons.Rounded.AccessibilityNew,
-                    title = "Accessibility Service",
-                    subtitle = "Reads UI hierarchy and executes gestures",
+                    title = strings.accessibilityServiceTitle,
+                    subtitle = strings.accessibilityServiceDesc,
                     granted = accessibilityEnabled,
                     onClick = onOpenAccessibility,
                 )
-                HorizontalDivider(color = colors.hairline)
+                HorizontalDivider(
+                    color = colors.hairline,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
                 PermissionSheetRow(
                     icon = Icons.Rounded.Layers,
-                    title = "Display Over Other Apps",
-                    subtitle = "Shows live Floating HUD and emergency Stop",
+                    title = strings.overlayPermissionTitle,
+                    subtitle = strings.overlayPermissionDesc,
                     granted = overlayGranted,
                     onClick = onOpenOverlay,
                 )
@@ -154,9 +118,9 @@ internal fun PermissionsBottomSheet(
 
             if (!accessibilityEnabled) {
                 Text(
-                    text = "On Android 13+, sideloaded APKs require allowing restricted settings in App Info before enabling Accessibility.",
+                    text = strings.restrictedSettingsNote,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = colors.inkSecondary,
                 )
             }
 
@@ -174,18 +138,19 @@ private fun PermissionSheetRow(
     onClick: () -> Unit,
 ) {
     val colors = DroidPilotTheme.colors
+    val strings = DroidPilotTheme.strings
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (granted) colors.success else colors.warning,
-            modifier = Modifier.size(22.dp),
+            tint = if (granted) colors.success else colors.inkSecondary,
+            modifier = Modifier.size(20.dp),
         )
         Column(
             modifier = Modifier.weight(1f),
@@ -195,24 +160,26 @@ private fun PermissionSheetRow(
                 text = title,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
+                color = colors.inkPrimary,
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = colors.inkSecondary,
             )
         }
         Surface(
             onClick = onClick,
             shape = RoundedCornerShape(10.dp),
             color = if (granted) colors.elevated else colors.accent,
-            border = if (granted) BorderStroke(1.dp, colors.hairline) else null,
+            border = if (granted) spatialSpecularBorder() else null,
+            tonalElevation = 0.dp,
         ) {
             Text(
-                text = if (granted) "Manage" else "Enable",
+                text = if (granted) strings.manage else strings.enable,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = if (granted) MaterialTheme.colorScheme.onSurface else colors.onAccent,
+                color = if (granted) colors.inkPrimary else colors.onAccent,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
             )
         }

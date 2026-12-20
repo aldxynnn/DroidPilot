@@ -7,11 +7,13 @@ import com.aldxynnnn.droidpilot.bridge.MissionControlBridge
 import com.aldxynnnn.droidpilot.bridge.MissionControlBridgeStatus
 import com.aldxynnnn.droidpilot.core.agent.LlmClient
 import com.aldxynnnn.droidpilot.core.data.settings.SettingsRepository
+import com.aldxynnnn.droidpilot.core.model.AppLanguage
 import com.aldxynnnn.droidpilot.core.model.AppSettings
 import com.aldxynnnn.droidpilot.core.model.ConnectionTestResult
 import com.aldxynnnn.droidpilot.core.model.DefaultSafetyConfig
 import com.aldxynnnn.droidpilot.core.model.LlmMode
 import com.aldxynnnn.droidpilot.core.model.LlmProviderConfig
+import com.aldxynnnn.droidpilot.core.model.ThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,6 +43,8 @@ data class SettingsUiState(
     val missionControlEnabled: Boolean = false,
     val missionControlPortInput: String = AppSettings.DEFAULT_MISSION_CONTROL_PORT.toString(),
     val missionControlBridgeStatus: MissionControlBridgeStatus = MissionControlBridgeStatus(),
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val language: AppLanguage = AppLanguage.INDONESIAN,
     val newPackageInput: String = "",
     val connectionTestState: ConnectionTestUiState = ConnectionTestUiState.Idle,
 )
@@ -75,6 +79,8 @@ class SettingsViewModel(
                             useMockAiInDebug = settings.useMockAiInDebug,
                             missionControlEnabled = settings.missionControlEnabled,
                             missionControlPortInput = settings.missionControlPort.toString(),
+                            themeMode = settings.themeMode,
+                            language = settings.language,
                         )
                     } else {
                         current.copy(
@@ -86,6 +92,8 @@ class SettingsViewModel(
                             remainingDailyQuota = settings.remainingDailyQuota,
                             useMockAiInDebug = settings.useMockAiInDebug,
                             missionControlEnabled = settings.missionControlEnabled,
+                            themeMode = settings.themeMode,
+                            language = settings.language,
                         )
                     }
                 }
@@ -224,6 +232,20 @@ class SettingsViewModel(
 
     fun regenerateMissionControlToken() {
         missionControlBridge?.regenerateToken()
+    }
+
+    fun onThemeModeSelected(themeMode: ThemeMode) {
+        _uiState.update { it.copy(themeMode = themeMode) }
+        viewModelScope.launch {
+            settingsRepository.updateThemeMode(themeMode)
+        }
+    }
+
+    fun onLanguageSelected(language: AppLanguage) {
+        _uiState.update { it.copy(language = language) }
+        viewModelScope.launch {
+            settingsRepository.updateLanguage(language)
+        }
     }
 
     fun applyEmulatorOllamaPreset() {

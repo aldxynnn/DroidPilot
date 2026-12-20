@@ -95,6 +95,22 @@ class AppContainer(context: Context) {
                         activeBlockedPackages.set(blocked)
                     }
             }
+            applicationScope.launch {
+                repo.settingsFlow
+                    .map { it.themeMode }
+                    .distinctUntilChanged()
+                    .collect { themeMode ->
+                        floatingHudManager.setThemeMode(themeMode)
+                    }
+            }
+            applicationScope.launch {
+                repo.settingsFlow
+                    .map { it.language }
+                    .distinctUntilChanged()
+                    .collect { language ->
+                        floatingHudManager.setLanguage(language)
+                    }
+            }
         }
     }
 

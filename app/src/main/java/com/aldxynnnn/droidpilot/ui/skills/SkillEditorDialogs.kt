@@ -1,6 +1,5 @@
 package com.aldxynnnn.droidpilot.ui.skills
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,6 +16,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,7 +35,10 @@ import com.aldxynnnn.droidpilot.core.accessibility.skills.RecordedSkillStep
 import com.aldxynnnn.droidpilot.core.data.local.dao.SkillWithSteps
 import com.aldxynnnn.droidpilot.core.model.AgentActionType
 import com.aldxynnnn.droidpilot.core.model.SkillParameterUtils
+import com.aldxynnnn.droidpilot.ui.components.formatSkillDisplayTitle
+import com.aldxynnnn.droidpilot.ui.components.spatialSpecularBorder
 import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
+import com.aldxynnnn.droidpilot.ui.theme.MonoLabelMedium
 
 @Composable
 internal fun SkillParameterInputDialog(
@@ -44,6 +47,7 @@ internal fun SkillParameterInputDialog(
     onRun: (Map<String, String>) -> Unit,
 ) {
     val colors = DroidPilotTheme.colors
+    val strings = DroidPilotTheme.strings
     val paramKeys = remember(skillWithSteps) { skillWithSteps.parameterKeys }
     val values = remember(skillWithSteps) {
         mutableStateMapOf<String, String>().apply {
@@ -51,11 +55,19 @@ internal fun SkillParameterInputDialog(
         }
     }
     val allFilled = paramKeys.all { key -> !values[key].isNullOrBlank() }
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = colors.deepSurface,
+        unfocusedContainerColor = colors.deepSurface,
+        focusedBorderColor = colors.accent,
+        unfocusedBorderColor = colors.hairline,
+    )
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = colors.surface,
-        title = { Text("Skill Parameters", style = MaterialTheme.typography.titleLarge) },
+        containerColor = colors.surfaceOpaque,
+        titleContentColor = colors.inkPrimary,
+        textContentColor = colors.inkPrimary,
+        title = { Text(strings.skillParamsTitle, style = MaterialTheme.typography.titleLarge) },
         text = {
             Column(
                 modifier = Modifier
@@ -65,15 +77,15 @@ internal fun SkillParameterInputDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    text = "Enter values for '${skillWithSteps.skill.name}' before replay:",
+                    text = strings.skillParamsPrompt(formatSkillDisplayTitle(skillWithSteps.skill.name)),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = colors.inkSecondary,
                 )
                 paramKeys.forEach { key ->
                     OutlinedTextField(
                         value = values[key].orEmpty(),
                         onValueChange = { values[key] = it },
-                        label = { Text(SkillParameterUtils.formatPlaceholder(key)) },
+                        label = { Text(key) },
                         placeholder = {
                             Text(
                                 when (key.lowercase()) {
@@ -86,7 +98,8 @@ internal fun SkillParameterInputDialog(
                         },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = fieldColors,
                     )
                 }
             }
@@ -95,13 +108,14 @@ internal fun SkillParameterInputDialog(
             Button(
                 onClick = { onRun(values.mapValues { it.value.trim() }) },
                 enabled = allFilled,
+                shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
             ) {
-                Text("Run skill")
+                Text(strings.runSkillButton)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(strings.cancel, color = colors.inkSecondary) }
         },
     )
 }
@@ -113,14 +127,24 @@ internal fun SaveRecordedSkillDialog(
     onSave: (String, String, List<RecordedSkillStep>) -> Unit,
 ) {
     val colors = DroidPilotTheme.colors
+    val strings = DroidPilotTheme.strings
     var name by remember(draft) { mutableStateOf(draft.suggestedName) }
     var description by remember(draft) { mutableStateOf(draft.suggestedDescription) }
     var editableSteps by remember(draft) { mutableStateOf(draft.steps) }
 
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = colors.deepSurface,
+        unfocusedContainerColor = colors.deepSurface,
+        focusedBorderColor = colors.accent,
+        unfocusedBorderColor = colors.hairline,
+    )
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = colors.surface,
-        title = { Text("Save Recorded Skill", style = MaterialTheme.typography.titleLarge) },
+        containerColor = colors.surfaceOpaque,
+        titleContentColor = colors.inkPrimary,
+        textContentColor = colors.inkPrimary,
+        title = { Text(strings.saveRecordedSkillTitle, style = MaterialTheme.typography.titleLarge) },
         text = {
             Column(
                 modifier = Modifier
@@ -132,33 +156,35 @@ internal fun SaveRecordedSkillDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Skill name") },
+                    label = { Text(strings.skillNameLabel) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
                 )
                 OutlinedTextField(
                     value = description,
                     onValueChange = { description = it },
-                    label = { Text("Short description") },
+                    label = { Text(strings.shortDescriptionLabel) },
                     maxLines = 2,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
                 )
 
                 HorizontalDivider(color = colors.hairline)
                 Text(
-                    text = "Recorded steps (${editableSteps.size}) & parameters",
-                    style = MaterialTheme.typography.labelMedium,
+                    text = strings.recordedStepsHeader(editableSteps.size),
+                    style = MonoLabelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = colors.accent,
                 )
 
                 editableSteps.forEachIndexed { idx, step ->
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = colors.elevated,
-                        border = BorderStroke(1.dp, colors.hairline),
+                        shape = RoundedCornerShape(12.dp),
+                        color = colors.deepSurface,
+                        border = spatialSpecularBorder(),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -169,6 +195,7 @@ internal fun SaveRecordedSkillDialog(
                                 text = "${idx + 1}. ${step.summaryLabel()}",
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Medium,
+                                color = colors.inkPrimary,
                             )
                             if (step.actionType == AgentActionType.TYPE) {
                                 Row(
@@ -192,7 +219,7 @@ internal fun SaveRecordedSkillDialog(
                                             }
                                         },
                                     )
-                                    Text("Use dynamic variable {{var}}", style = MaterialTheme.typography.labelSmall)
+                                    Text("Use dynamic input variable", style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
                                 }
                                 if (step.isParameterized) {
                                     OutlinedTextField(
@@ -208,7 +235,8 @@ internal fun SaveRecordedSkillDialog(
                                         label = { Text("Parameter name (e.g., query, message)") },
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = fieldColors,
                                     )
                                 }
                             }
@@ -221,13 +249,14 @@ internal fun SaveRecordedSkillDialog(
             Button(
                 onClick = { onSave(name, description, editableSteps) },
                 enabled = name.trim().isNotEmpty() && editableSteps.isNotEmpty(),
+                shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
             ) {
-                Text("Save skill")
+                Text(strings.saveSkillButton)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Discard") }
+            TextButton(onClick = onDismiss) { Text(strings.discardButton, color = colors.inkSecondary) }
         },
     )
 }

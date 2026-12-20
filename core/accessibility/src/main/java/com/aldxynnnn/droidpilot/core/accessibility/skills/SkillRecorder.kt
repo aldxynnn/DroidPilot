@@ -219,7 +219,7 @@ class SkillRecorder(
         if (packageName.isEmpty() || packageName.equals(hostPackageName, ignoreCase = true)) {
             return
         }
-        if (packageName == "com.android.systemui") return
+        if (isSystemOrLauncherPackage(packageName)) return
 
         val source = event.source
         try {
@@ -451,5 +451,25 @@ class SkillRecorder(
     companion object {
         const val DEFAULT_HOST_PACKAGE = "com.aldxynnnn.droidpilot"
         const val DEFAULT_SCROLL_THROTTLE_MS = 900L
+
+        private val IGNORED_SYSTEM_AND_LAUNCHER_PACKAGES = setOf(
+            "com.android.systemui",
+            "com.google.android.apps.nexuslauncher",
+            "com.android.launcher",
+            "com.android.launcher3",
+            "com.sec.android.app.launcher",
+            "com.miui.home",
+            "com.oppo.launcher",
+            "com.oneplus.launcher",
+            "com.huawei.android.launcher",
+            "com.nothing.launcher",
+            "com.motorola.launcher3",
+        )
+
+        internal fun isSystemOrLauncherPackage(packageName: String): Boolean {
+            val normalized = packageName.trim().lowercase()
+            if (normalized in IGNORED_SYSTEM_AND_LAUNCHER_PACKAGES) return true
+            return normalized.contains(".launcher")
+        }
     }
 }

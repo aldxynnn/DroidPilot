@@ -401,6 +401,18 @@ class MissionControlProtocolTest {
         return String(out.toByteArray(), StandardCharsets.US_ASCII)
     }
 
+    @Test
+    fun `encodeEvent always includes timestamp and appVersion even with encodeDefaults false`() {
+        val event = MissionControlEvent(
+            type = MissionControlEventType.PONG,
+            deviceModel = "Pixel",
+        )
+        val encoded = MissionControlProtocol.encodeEvent(event)
+        val jsonObj = MissionControlProtocol.json.parseToJsonElement(encoded).jsonObject
+        assertNotNull("timestamp must always be serialized", jsonObj["timestamp"])
+        assertEquals("1.0.0", jsonObj["appVersion"]?.jsonPrimitive?.content)
+    }
+
     private fun buildMaskedClientTextFrame(text: String): ByteArray {
         val payload = text.toByteArray(StandardCharsets.UTF_8)
         val mask = byteArrayOf(0x37, 0xFA.toByte(), 0x21, 0x3D)

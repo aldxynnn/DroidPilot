@@ -1,7 +1,11 @@
 package com.aldxynnnn.droidpilot.ui.commandhub
 
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -29,17 +33,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import com.aldxynnnn.droidpilot.ui.components.spatialSpecularBorder
 import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
-import com.aldxynnnn.droidpilot.ui.theme.EmergencyStopRed
 import com.aldxynnnn.droidpilot.voice.VoiceInputState
 
 /**
- * Thumb-friendly floating pill composer docked at the bottom of the Command Hub.
+ * Thumb-zone command input bar anchored at the bottom of Home.
+ * Transitions cleanly into a Stop control while a task is actively running.
  */
 @Composable
 internal fun CommandPillComposer(
@@ -53,6 +59,7 @@ internal fun CommandPillComposer(
     modifier: Modifier = Modifier,
 ) {
     val colors = DroidPilotTheme.colors
+    val strings = DroidPilotTheme.strings
     var isFocused by rememberSaveable { mutableStateOf(false) }
 
     val activeText = if (voiceState.isListening && voiceState.partialText.isNotBlank()) {
@@ -62,29 +69,26 @@ internal fun CommandPillComposer(
     }
     val canRun = activeText.trim().isNotEmpty()
 
-    val borderColor by animateColorAsState(
-        targetValue = when {
-            voiceState.isListening -> colors.accent
-            isFocused -> colors.accent.copy(alpha = 0.75f)
-            else -> colors.hairline
-        },
-        label = "pillComposerBorder",
-    )
+    val borderTint = when {
+        isAgentActive -> colors.danger
+        voiceState.isListening || isFocused -> colors.accent
+        else -> null
+    }
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 10.dp),
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(24.dp),
         color = colors.surface,
-        border = BorderStroke(1.dp, borderColor),
+        border = spatialSpecularBorder(borderTint),
         tonalElevation = 0.dp,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.Bottom,
+                .padding(start = 18.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Box(
@@ -95,9 +99,9 @@ internal fun CommandPillComposer(
             ) {
                 if (activeText.isEmpty()) {
                     Text(
-                        text = "Ask DroidPilot to handle a task...",
+                        text = if (isAgentActive) strings.composerPlaceholderRunning else strings.composerPlaceholderIdle,
                         style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                        color = colors.inkTertiary,
                     )
                 }
                 BasicTextField(
@@ -105,7 +109,7 @@ internal fun CommandPillComposer(
                     onValueChange = onCommandChanged,
                     enabled = !isAgentActive,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = colors.inkPrimary,
                     ),
                     cursorBrush = SolidColor(colors.accent),
                     maxLines = 4,
@@ -119,51 +123,73 @@ internal fun CommandPillComposer(
                 )
             }
 
-            if (!isAgentActive) {
-                IconButton(
-                    onClick = onToggleVoice,
-                    modifier = Modifier.size(40.dp),
-                ) {
-                    Icon(
-                        imageVector = if (voiceState.isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                        contentDescription = if (voiceState.isListening) "Stop listening" else "Voice input",
-                        tint = if (voiceState.isListening) colors.danger else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(21.dp),
-                    )
-                }
-            }
-
-            if (isAgentActive) {
-                Surface(
-                    onClick = onStopClick,
-                    modifier = Modifier.size(40.dp),
-                    shape = CircleShape,
-                    color = EmergencyStopRed,
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Stop,
-                            contentDescription = "Stop agent",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp),
-                        )
+            AnimatedContent(
+                targetState = isAgentActive,
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                label = "dockActionTransition",
+            ) { running ->
+                if (running) {
+                    Surface(
+                        onClick = onStopClick,
+                        shape = CircleShape,
+                        color = colors.dangerSoft,
+                        border = BorderStroke(1.dp, colors.dangerBorder),
+                        tonalElevation = 0.dp,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(colors.danger),
+                            )
+                            Text(
+                                text = strings.stop,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.danger,
+                            )
+                        }
                     }
-                }
-            } else {
-                Surface(
-                    onClick = onRunClick,
-                    enabled = canRun,
-                    modifier = Modifier.size(40.dp),
-                    shape = CircleShape,
-                    color = if (canRun) colors.accent else colors.elevated,
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.ArrowUpward,
-                            contentDescription = "Run task",
-                            tint = if (canRun) colors.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        IconButton(
+                            onClick = onToggleVoice,
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (voiceState.isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                                contentDescription = if (voiceState.isListening) "Stop listening" else "Voice input",
+                                tint = if (voiceState.isListening) colors.danger else colors.inkSecondary,
+                                modifier = Modifier.size(21.dp),
+                            )
+                        }
+
+                        if (canRun) {
+                            Surface(
+                                onClick = onRunClick,
+                                modifier = Modifier.size(38.dp),
+                                shape = CircleShape,
+                                color = colors.accent,
+                                tonalElevation = 0.dp,
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ArrowUpward,
+                                        contentDescription = "Run task",
+                                        tint = colors.onAccent,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

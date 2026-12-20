@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useReducer, useRef } from 'react';
-import { createEmptyLiveState, createSampleState, traceReducer } from '../lib/traceReducer';
+import type { InspectorStrings } from '../lib/i18n';
+import {
+  createEmptyLiveState,
+  createSampleState,
+  traceReducer,
+  type ImportedTracePayload,
+} from '../lib/traceReducer';
 import { LoopbackWebSocketClient } from '../lib/websocketClient';
-import type { InspectorMode, InspectorState } from '../types/inspector';
+import type { InspectorMode, InspectorState, TraceStep } from '../types/inspector';
 
 function getInitialInspectorState(): InspectorState {
   if (typeof window === 'undefined') {
@@ -9,8 +15,10 @@ function getInitialInspectorState(): InspectorState {
   }
   const params = new URLSearchParams(window.location.search);
   const modeParam = params.get('mode')?.toLowerCase();
+  const portParam = params.get('port')?.replace(/\D/g, '').slice(0, 5) || '8765';
+  const tokenParam = params.get('token')?.trim() || '';
   if (modeParam === 'live') {
-    return createEmptyLiveState();
+    return createEmptyLiveState(portParam, tokenParam);
   }
   const rawStep = params.get('step');
   const parsedStep = rawStep ? Number.parseInt(rawStep, 10) : NaN;
@@ -18,9 +26,11 @@ function getInitialInspectorState(): InspectorState {
   return createSampleState(stepIndex);
 }
 
-export function useInspector() {
+export function useInspector(strings: InspectorStrings) {
   const [state, dispatch] = useReducer(traceReducer, undefined, getInitialInspectorState);
   const clientRef = useRef<LoopbackWebSocketClient | null>(null);
+  const stringsRef = useRef(strings);
+  stringsRef.current = strings;
 
   if (clientRef.current === null) {
     clientRef.current = new LoopbackWebSocketClient();
@@ -70,7 +80,7 @@ export function useInspector() {
     if (!ok) {
       dispatch({
         type: 'SET_NOTICE',
-        notice: { tone: 'error', message: 'Not connected to the Android loopback bridge.' },
+        notice: { tone: 'error', message: stringsRef.current.errNotConnected },
       });
     }
   }, []);
@@ -80,7 +90,7 @@ export function useInspector() {
     if (!ok) {
       dispatch({
         type: 'SET_NOTICE',
-        notice: { tone: 'error', message: 'Not connected to the Android loopback bridge.' },
+        notice: { tone: 'error', message: stringsRef.current.errNotConnected },
       });
     }
   }, []);
@@ -107,6 +117,73 @@ export function useInspector() {
 
   const clearNotice = useCallback(() => {
     dispatch({ type: 'SET_NOTICE', notice: null });
+  }, []);
+
+  const notify = useCallback((tone: 'info' | 'ok' | 'error', message: string) => {
+    dispatch({ type: 'SET_NOTICE', notice: { tone, message } });
+  }, []);
+
+  const exportTrace = useCallback(() => {
+    if (state.steps.length === 0) return;
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      deviceModel: state.deviceModel,
+      goal: state.goal,
+      runStatus: state.runStatus,
+      steps: state.steps,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `droidpilot-trace-${Date.now()}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    dispatch({
+      type: 'SET_NOTICE',
+      notice: { tone: 'ok', message: stringsRef.current.noticeExported(state.steps.length) },
+    });
+  }, [state.deviceModel, state.goal, state.runStatus, state.steps]);
+
+  const importTraceFromText = useCallback((rawText: string) => {
+    try {
+      const parsed = JSON.parse(rawText) as Partial<ImportedTracePayload>;
+      if (!parsed || !Array.isArray(parsed.steps)) {
+        dispatch({
+          type: 'SET_NOTICE',
+          notice: { tone: 'error', message: stringsRef.current.errImportInvalid },
+        });
+        return;
+      }
+      const validSteps = parsed.steps.filter(
+        (s): s is TraceStep =>
+          typeof s === 'object' && s !== null && typeof s.stepNumber === 'number' && typeof s.actionType === 'string',
+      );
+      if (validSteps.length === 0) {
+        dispatch({
+          type: 'SET_NOTICE',
+          notice: { tone: 'error', message: stringsRef.current.errImportInvalid },
+        });
+        return;
+      }
+      dispatch({
+        type: 'IMPORT_TRACE',
+        payload: {
+          deviceModel: typeof parsed.deviceModel === 'string' ? parsed.deviceModel : undefined,
+          goal: typeof parsed.goal === 'string' ? parsed.goal : undefined,
+          runStatus: typeof parsed.runStatus === 'string' ? parsed.runStatus : undefined,
+          steps: validSteps,
+        },
+        noticeMessage: stringsRef.current.noticeImported(validSteps.length),
+      });
+    } catch {
+      dispatch({
+        type: 'SET_NOTICE',
+        notice: { tone: 'error', message: stringsRef.current.errImportInvalid },
+      });
+    }
   }, []);
 
   useEffect(() => {
@@ -149,5 +226,8 @@ export function useInspector() {
     stepBy,
     resetLiveTrace,
     clearNotice,
+    notify,
+    exportTrace,
+    importTraceFromText,
   };
 }

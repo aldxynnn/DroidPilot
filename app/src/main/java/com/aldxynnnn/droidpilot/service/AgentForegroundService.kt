@@ -50,7 +50,9 @@ class AgentForegroundService : Service() {
 
     private var stateObserverJob: Job? = null
     private var recordingObserverJob: Job? = null
+    private var activeNotificationJob: Job? = null
     private var hasSeenActiveState = false
+    private var stateSnapshotBeforeStart: AgentRunUiState? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -90,6 +92,7 @@ class AgentForegroundService : Service() {
                 }
                 stopRecordingInternals()
                 promoteToForeground(orchestrator.uiState.value)
+                stateSnapshotBeforeStart = orchestrator.uiState.value
                 hasSeenActiveState = false
                 observeOrchestratorState()
                 orchestrator.startTask(goal = goal)
@@ -110,6 +113,7 @@ class AgentForegroundService : Service() {
 
                 stopRecordingInternals()
                 promoteToForeground(orchestrator.uiState.value)
+                stateSnapshotBeforeStart = orchestrator.uiState.value
                 hasSeenActiveState = false
                 observeOrchestratorState()
                 orchestrator.startSkillReplay(
@@ -162,6 +166,8 @@ class AgentForegroundService : Service() {
 
     override fun onDestroy() {
         stopRecordingInternals()
+        activeNotificationJob?.cancel()
+        activeNotificationJob = null
         stateObserverJob?.cancel()
         floatingHudManager.hide()
         floatingHudManager.unbindAgentCallbacks(hudCallbacks)
@@ -182,7 +188,8 @@ class AgentForegroundService : Service() {
                             lastActionSummary = "REC · ${recState.steps.size} steps — ${recState.lastEventSummary}",
                         ),
                     )
-                    serviceScope.launch(Dispatchers.IO) {
+                    activeNotificationJob?.cancel()
+                    activeNotificationJob = serviceScope.launch(Dispatchers.IO) {
                         runCatching { notificationManager?.notify(NOTIFICATION_ID_ACTIVE, notification) }
                     }
                 }
@@ -193,6 +200,8 @@ class AgentForegroundService : Service() {
     private fun finishSkillRecording() {
         val draft = skillRecorder.stopRecordingAndPrepareDraft()
         stopRecordingInternals()
+        activeNotificationJob?.cancel()
+        activeNotificationJob = null
         floatingHudManager.hide()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -209,6 +218,8 @@ class AgentForegroundService : Service() {
     private fun cancelSkillRecording() {
         skillRecorder.cancelRecording()
         stopRecordingInternals()
+        activeNotificationJob?.cancel()
+        activeNotificationJob = null
         floatingHudManager.hide()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -231,7 +242,8 @@ class AgentForegroundService : Service() {
                         hasSeenActiveState = true
                         floatingHudManager.render(state)
                         val notification = buildActiveNotification(state)
-                        serviceScope.launch(Dispatchers.IO) {
+                        activeNotificationJob?.cancel()
+                        activeNotificationJob = serviceScope.launch(Dispatchers.IO) {
                             runCatching { notificationManager?.notify(NOTIFICATION_ID_ACTIVE, notification) }
                         }
                     }
@@ -240,7 +252,12 @@ class AgentForegroundService : Service() {
                     AgentState.FAILED,
                     AgentState.CANCELLED,
                     AgentState.BLOCKED_BY_SAFETY -> {
-                        if (hasSeenActiveState) {
+                        val isNewTerminalEmission = stateSnapshotBeforeStart?.let { it !== state } ?: false
+                        if (hasSeenActiveState || isNewTerminalEmission) {
+                            stateSnapshotBeforeStart = null
+                            hasSeenActiveState = false
+                            activeNotificationJob?.cancel()
+                            activeNotificationJob = null
                             postCompletionNotification(state)
                             floatingHudManager.hide()
                             ServiceCompat.stopForeground(this@AgentForegroundService, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -256,6 +273,9 @@ class AgentForegroundService : Service() {
 
     private fun stopAgentAndService() {
         hasSeenActiveState = false
+        stateSnapshotBeforeStart = null
+        activeNotificationJob?.cancel()
+        activeNotificationJob = null
         stopRecordingInternals()
         skillRecorder.cancelRecording()
         orchestrator.cancelTask()

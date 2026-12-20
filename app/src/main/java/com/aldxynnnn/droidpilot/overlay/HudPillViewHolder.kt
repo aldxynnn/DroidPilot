@@ -8,7 +8,9 @@ import android.os.SystemClock
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -16,25 +18,35 @@ import com.aldxynnnn.droidpilot.core.accessibility.skills.SkillRecordingState
 import com.aldxynnnn.droidpilot.core.agent.AgentRunUiState
 import com.aldxynnnn.droidpilot.core.model.AgentPhase
 import com.aldxynnnn.droidpilot.core.model.AgentState
+import com.aldxynnnn.droidpilot.core.model.AppLanguage
 
 /**
- * Compact Floating HUD pill with a static semantic status indicator, live elapsed timer
- * (`Step 2/15 · 4s`), phase label, status summary, and Pause/Resume/Stop controls.
- * Avoids infinite 60fps animations to prevent UI thread and compositor overhead.
+ * Dynamic Island-inspired Floating HUD pill with:
+ * - Live 60fps miniature rotating optical ring ([HudOrbIndicatorView]) — tap to toggle compact mini mode
+ * - Smooth animated bottom step progress rail ([HudProgressLineView]) with subtle light shimmer
+ * - Micro-animated crossfade/slide action summary updates
+ * - Tactile spring-scale Pause/Stop controls with full Indonesian/English localization
  */
 internal class HudPillViewHolder(
     private val context: Context,
+    initialTokens: HudThemeTokens,
+    initialLanguage: AppLanguage,
     private val isRecordingModeProvider: () -> Boolean,
     private val callbacksProvider: () -> AgentHudCallbacks,
+    private val onLayoutChanged: () -> Unit = {},
 ) {
     val root: LinearLayout
-    private val statusDotView: View
-    private val phaseBadgeText: TextView
+    private val contentRow: LinearLayout
+    private val orbIndicator: HudOrbIndicatorView
+    private val phaseLabelText: TextView
     private val metaLineText: TextView
     private val statusText: TextView
     private val pauseResumeButton: Button
     private val stopButton: Button
+    private val progressLine: HudProgressLineView
 
+    private var tokens: HudThemeTokens = initialTokens
+    private var language: AppLanguage = initialLanguage
     private val timerHandler = Handler(Looper.getMainLooper())
     private var timerRunning = false
     private var sessionKey: Long? = null
@@ -43,8 +55,11 @@ internal class HudPillViewHolder(
     private var currentMaxSteps: Int = 15
     private var currentRecordingCount: Int = 0
     private var isCurrentlyRecording: Boolean = false
+    private var isPausedOrWaiting: Boolean = false
+    private var isCompactMode: Boolean = false
     private var lastAppliedPhase: AgentPhase? = null
     private var lastPrimaryButtonMode: Int = -1
+    private var lastDisplayedStatus: String = ""
 
     private val timerTick = object : Runnable {
         override fun run() {
@@ -56,38 +71,31 @@ internal class HudPillViewHolder(
 
     init {
         root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            elevation = context.dp(14).toFloat()
+            clipToPadding = false
+        }
+
+        contentRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = roundedRect(
-                fillColor = HudPalette.PILL_BG,
-                strokeColor = HudPalette.BORDER_SUBTLE,
-                strokeWidthPx = context.dp(1),
-                radiusPx = context.dp(24).toFloat(),
-            )
-            setPadding(context.dp(12), context.dp(8), context.dp(10), context.dp(8))
-            elevation = context.dp(8).toFloat()
+            setPadding(context.dp(11), context.dp(10), context.dp(11), context.dp(9))
         }
 
-        statusDotView = View(context).apply {
-            background = circleDrawable(HudPalette.ACCENT)
+        orbIndicator = HudOrbIndicatorView(context).apply {
+            setOnClickListener { view ->
+                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                toggleCompactMode()
+            }
         }
 
-        phaseBadgeText = TextView(context).apply {
-            setTextColor(HudPalette.ACCENT_TEXT)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            typeface = Typeface.DEFAULT_BOLD
+        phaseLabelText = TextView(context).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             isSingleLine = true
-            background = roundedRect(
-                fillColor = HudPalette.ACCENT_BG,
-                strokeColor = HudPalette.ACCENT_BORDER,
-                strokeWidthPx = context.dp(1),
-                radiusPx = context.dp(999).toFloat(),
-            )
-            setPadding(context.dp(8), context.dp(2), context.dp(8), context.dp(2))
         }
 
         metaLineText = TextView(context).apply {
-            setTextColor(HudPalette.TEXT_SECONDARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             typeface = Typeface.MONOSPACE
             isSingleLine = true
@@ -97,22 +105,16 @@ internal class HudPillViewHolder(
         val topRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(
-                statusDotView,
-                LinearLayout.LayoutParams(context.dp(8), context.dp(8)).apply {
-                    marginEnd = context.dp(7)
-                },
-            )
-            addView(phaseBadgeText)
+            addView(phaseLabelText)
             addView(metaLineText)
         }
 
         statusText = TextView(context).apply {
-            setTextColor(HudPalette.TEXT_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, context.dp(3), 0, 0)
+            setPadding(0, context.dp(2), 0, 0)
         }
 
         val infoColumn = LinearLayout(context).apply {
@@ -122,10 +124,10 @@ internal class HudPillViewHolder(
         }
 
         pauseResumeButton = context.createPillButton(
-            label = "Pause",
-            bgColor = HudPalette.SURFACE_ELEVATED,
-            strokeColor = HudPalette.BORDER_SUBTLE,
-            textColor = HudPalette.TEXT_PRIMARY,
+            label = if (language == AppLanguage.INDONESIAN) "Jeda" else "Pause",
+            bgColor = tokens.surfaceElevated,
+            strokeColor = tokens.borderSpecular,
+            textColor = tokens.textPrimary,
             hapticKind = HudHapticKind.TAP,
             onClick = {
                 val cb = callbacksProvider()
@@ -134,10 +136,10 @@ internal class HudPillViewHolder(
         )
 
         stopButton = context.createPillButton(
-            label = "Stop",
-            bgColor = HudPalette.DANGER_BTN,
-            strokeColor = HudPalette.DANGER_BTN_BORDER,
-            textColor = HudPalette.TEXT_ON_SOLID,
+            label = if (language == AppLanguage.INDONESIAN) "Berhenti" else "Stop",
+            bgColor = tokens.stopBg,
+            strokeColor = tokens.stopBorder,
+            textColor = tokens.stopText,
             hapticKind = HudHapticKind.STOP,
             onClick = {
                 val cb = callbacksProvider()
@@ -145,31 +147,110 @@ internal class HudPillViewHolder(
             },
         )
 
-        root.addView(
+        contentRow.addView(
+            orbIndicator,
+            LinearLayout.LayoutParams(context.dp(30), context.dp(30)).apply {
+                marginEnd = context.dp(10)
+            },
+        )
+        contentRow.addView(
             infoColumn,
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = context.dp(8)
             },
         )
-        root.addView(
+        contentRow.addView(
             pauseResumeButton,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { marginEnd = context.dp(6) },
         )
-        root.addView(
+        contentRow.addView(
             stopButton,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ),
         )
+
+        progressLine = HudProgressLineView(context)
+
+        root.addView(
+            contentRow,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        root.addView(
+            progressLine,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                context.dp(3),
+            ).apply {
+                marginStart = context.dp(18)
+                marginEnd = context.dp(18)
+                bottomMargin = context.dp(4)
+            },
+        )
+
+        applyTheme(tokens)
+    }
+
+    fun setLanguage(newLanguage: AppLanguage) {
+        language = newLanguage
+        renderMetaLine()
+    }
+
+    private fun toggleCompactMode() {
+        isCompactMode = !isCompactMode
+        statusText.visibility = if (isCompactMode) View.GONE else View.VISIBLE
+        if (!isCurrentlyRecording && !isPausedOrWaiting) {
+            pauseResumeButton.visibility = if (isCompactMode) View.GONE else View.VISIBLE
+        }
+        progressLine.visibility = if (isCompactMode) View.GONE else View.VISIBLE
+        root.animate()
+            .scaleX(0.97f)
+            .scaleY(0.97f)
+            .setDuration(75L)
+            .withEndAction {
+                root.animate().scaleX(1f).scaleY(1f).setDuration(140L).start()
+            }
+            .start()
+        onLayoutChanged()
+    }
+
+    fun applyTheme(newTokens: HudThemeTokens) {
+        tokens = newTokens
+        root.background = roundedRect(
+            fillColor = tokens.pillBg,
+            strokeColor = tokens.borderSpecular,
+            strokeWidthPx = context.dp(1),
+            radiusPx = context.dp(26).toFloat(),
+        )
+        metaLineText.setTextColor(tokens.textSecondary)
+        statusText.setTextColor(tokens.textPrimary)
+        stopButton.setTextColor(tokens.stopText)
+        stopButton.background = roundedRect(
+            fillColor = tokens.stopBg,
+            strokeColor = tokens.stopBorder,
+            strokeWidthPx = context.dp(1),
+            radiusPx = context.dp(999).toFloat(),
+        )
+        val phaseToReapply = lastAppliedPhase ?: AgentPhase.OBSERVING
+        lastAppliedPhase = null
+        applyPhaseStyleIfNeeded(phaseToReapply, animated = !isPausedOrWaiting)
+
+        val btnMode = lastPrimaryButtonMode
+        lastPrimaryButtonMode = -1
+        applyPrimaryButtonStyleIfNeeded(if (btnMode == MODE_SAVE_RECORDING) MODE_SAVE_RECORDING else MODE_PAUSE_RESUME)
     }
 
     fun bindAgentState(state: AgentRunUiState) {
         val phase = resolveDisplayPhase(state)
         isCurrentlyRecording = false
+        isPausedOrWaiting = state.status == AgentState.PAUSED || state.status == AgentState.WAITING_CONFIRMATION
         currentStepCount = state.currentStep.coerceAtLeast(0)
         currentMaxSteps = state.maxSteps.coerceAtLeast(1)
 
@@ -179,20 +260,33 @@ internal class HudPillViewHolder(
             runStartRealtimeMs = SystemClock.elapsedRealtime()
         }
 
-        phaseBadgeText.text = when {
-            phase == AgentPhase.VISION_FALLBACK -> "Vision SoM"
-            state.activeSkillName != null && phase == AgentPhase.FAST_LOCAL -> "Local"
-            else -> phase.hudLabel
-        }
-        applyPhaseStyleIfNeeded(phase)
+        val isIndo = language == AppLanguage.INDONESIAN
+        phaseLabelText.text = localizedPhaseLabel(
+            phase = phase,
+            isLocalSkill = state.activeSkillName != null,
+            language = language,
+        )
+        applyPhaseStyleIfNeeded(phase, animated = state.status == AgentState.RUNNING)
 
-        statusText.text = when (state.status) {
-            AgentState.PAUSED -> "Paused"
-            AgentState.WAITING_CONFIRMATION -> "Approval required"
-            else -> state.lastActionSummary
-                .ifBlank { state.lastThought }
-                .ifBlank { "Reading screen..." }
+        val nextStatus = when (state.status) {
+            AgentState.PAUSED -> if (isIndo) "Dijeda sementara" else "Paused"
+            AgentState.WAITING_CONFIRMATION -> if (isIndo) "Menunggu persetujuan Anda" else "Approval required"
+            else -> formatHudActionSummary(
+                raw = state.lastActionSummary.ifBlank { state.lastThought },
+                language = language,
+            )
         }
+        updateStatusTextAnimated(nextStatus)
+
+        val style = resolvePhaseVisual(phase, tokens)
+        val progress = (currentStepCount.toFloat() / currentMaxSteps.toFloat()).coerceIn(0.08f, 1f)
+        progressLine.configure(
+            progress = progress,
+            primary = style.dotColor,
+            secondary = style.secondaryColor,
+            track = tokens.trackMuted,
+            shimmer = state.status == AgentState.RUNNING,
+        )
 
         renderMetaLine()
         if (state.status == AgentState.RUNNING) {
@@ -204,11 +298,15 @@ internal class HudPillViewHolder(
         if (state.status == AgentState.WAITING_CONFIRMATION) {
             pauseResumeButton.visibility = View.GONE
         } else {
-            pauseResumeButton.visibility = View.VISIBLE
-            pauseResumeButton.text = if (state.status == AgentState.PAUSED) "Resume" else "Pause"
+            pauseResumeButton.visibility = if (isCompactMode) View.GONE else View.VISIBLE
+            pauseResumeButton.text = if (state.status == AgentState.PAUSED) {
+                if (isIndo) "Lanjut" else "Resume"
+            } else {
+                if (isIndo) "Jeda" else "Pause"
+            }
             applyPrimaryButtonStyleIfNeeded(MODE_PAUSE_RESUME)
         }
-        stopButton.text = "Stop"
+        stopButton.text = if (isIndo) "Stop" else "Stop"
     }
 
     fun bindRecordingState(recordingState: SkillRecordingState) {
@@ -217,27 +315,64 @@ internal class HudPillViewHolder(
             runStartRealtimeMs = SystemClock.elapsedRealtime()
         }
         isCurrentlyRecording = true
+        isPausedOrWaiting = false
         currentRecordingCount = recordingState.steps.size
+        val isIndo = language == AppLanguage.INDONESIAN
 
-        phaseBadgeText.text = "REC"
-        applyPhaseStyleIfNeeded(AgentPhase.RECORDING)
+        phaseLabelText.text = if (isIndo) "Merekam" else "REC"
+        applyPhaseStyleIfNeeded(AgentPhase.RECORDING, animated = true)
 
-        statusText.text = recordingState.lastEventSummary
-            .ifBlank { "Recording interactions in target app..." }
+        val nextStatus = recordingState.lastEventSummary
+            .ifBlank { if (isIndo) "Merekam ketukan & ketikan..." else "Recording interactions..." }
+        updateStatusTextAnimated(nextStatus)
+
+        val style = resolvePhaseVisual(AgentPhase.RECORDING, tokens)
+        progressLine.configure(
+            progress = ((currentRecordingCount.coerceAtLeast(1) % 10) / 10f).coerceIn(0.15f, 1f),
+            primary = style.dotColor,
+            secondary = style.secondaryColor,
+            track = tokens.trackMuted,
+            shimmer = true,
+        )
 
         renderMetaLine()
         startElapsedTimer()
 
         pauseResumeButton.visibility = View.VISIBLE
-        pauseResumeButton.text = "Save"
+        pauseResumeButton.text = if (isIndo) "Simpan" else "Save"
         applyPrimaryButtonStyleIfNeeded(MODE_SAVE_RECORDING)
-        stopButton.text = "Cancel"
+        stopButton.text = if (isIndo) "Batal" else "Cancel"
     }
 
-    fun stopTimer() {
+    fun stopAnimationsAndTimer() {
         stopElapsedTimer()
+        orbIndicator.stopAnimation()
+        progressLine.stopAnimation()
+        statusText.animate().cancel()
+        root.animate().cancel()
         sessionKey = null
         runStartRealtimeMs = 0L
+        lastDisplayedStatus = ""
+    }
+
+    private fun updateStatusTextAnimated(nextText: String) {
+        if (nextText == lastDisplayedStatus) return
+        val hadPrevious = lastDisplayedStatus.isNotEmpty()
+        lastDisplayedStatus = nextText
+        if (!hadPrevious) {
+            statusText.text = nextText
+            return
+        }
+        statusText.animate().cancel()
+        statusText.alpha = 0f
+        statusText.translationY = context.dp(5).toFloat()
+        statusText.text = nextText
+        statusText.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(170L)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
     }
 
     private fun startElapsedTimer() {
@@ -258,43 +393,50 @@ internal class HudPillViewHolder(
         } else {
             0L
         }
+        val isIndo = language == AppLanguage.INDONESIAN
+        val secUnit = if (isIndo) "dtk" else "s"
         metaLineText.text = if (isCurrentlyRecording) {
-            "$currentRecordingCount ${if (currentRecordingCount == 1) "step" else "steps"} · ${elapsedSec}s"
+            if (isIndo) {
+                "· $currentRecordingCount langkah · ${elapsedSec}$secUnit"
+            } else {
+                "· $currentRecordingCount ${if (currentRecordingCount == 1) "step" else "steps"} · ${elapsedSec}$secUnit"
+            }
         } else {
-            "Step $currentStepCount/$currentMaxSteps · ${elapsedSec}s"
+            "· $currentStepCount/$currentMaxSteps · ${elapsedSec}$secUnit"
         }
     }
 
-    private fun applyPhaseStyleIfNeeded(phase: AgentPhase) {
-        if (lastAppliedPhase == phase) return
-        lastAppliedPhase = phase
-        val style = resolvePhaseVisual(phase)
-        phaseBadgeText.setTextColor(style.textColor)
-        phaseBadgeText.background = roundedRect(
-            fillColor = style.chipBgColor,
-            strokeColor = style.chipBorderColor,
-            strokeWidthPx = context.dp(1),
-            radiusPx = context.dp(999).toFloat(),
+    private fun applyPhaseStyleIfNeeded(phase: AgentPhase, animated: Boolean) {
+        val style = resolvePhaseVisual(phase, tokens)
+        if (lastAppliedPhase != phase) {
+            lastAppliedPhase = phase
+            phaseLabelText.setTextColor(style.textColor)
+        }
+        orbIndicator.configure(
+            primary = style.dotColor,
+            secondary = style.secondaryColor,
+            track = tokens.trackMuted,
+            recording = phase == AgentPhase.RECORDING,
+            animated = animated,
         )
-        statusDotView.background = circleDrawable(style.dotColor)
     }
 
     private fun applyPrimaryButtonStyleIfNeeded(mode: Int) {
         if (lastPrimaryButtonMode == mode) return
         lastPrimaryButtonMode = mode
         if (mode == MODE_SAVE_RECORDING) {
-            pauseResumeButton.setTextColor(HudPalette.TEXT_ON_ACCENT)
+            pauseResumeButton.setTextColor(tokens.textOnAccent)
             pauseResumeButton.background = roundedRect(
-                fillColor = HudPalette.ACCENT,
-                strokeColor = HudPalette.ACCENT_BORDER,
+                fillColor = tokens.accent,
+                strokeColor = tokens.accentBorder,
                 strokeWidthPx = context.dp(1),
                 radiusPx = context.dp(999).toFloat(),
             )
         } else {
-            pauseResumeButton.setTextColor(HudPalette.TEXT_PRIMARY)
+            pauseResumeButton.setTextColor(tokens.textPrimary)
             pauseResumeButton.background = roundedRect(
-                fillColor = HudPalette.SURFACE_ELEVATED,
-                strokeColor = HudPalette.BORDER_SUBTLE,
+                fillColor = tokens.surfaceElevated,
+                strokeColor = tokens.borderSpecular,
                 strokeWidthPx = context.dp(1),
                 radiusPx = context.dp(999).toFloat(),
             )

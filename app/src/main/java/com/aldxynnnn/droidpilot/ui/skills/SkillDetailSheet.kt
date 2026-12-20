@@ -1,6 +1,5 @@
 package com.aldxynnnn.droidpilot.ui.skills
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -35,11 +35,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.aldxynnnn.droidpilot.core.data.local.dao.SkillWithSteps
-import com.aldxynnnn.droidpilot.ui.components.SurfaceGroup
+import com.aldxynnnn.droidpilot.ui.components.SpatialGlassSurface
+import com.aldxynnnn.droidpilot.ui.components.formatSkillDisplayTitle
+import com.aldxynnnn.droidpilot.ui.components.spatialSpecularBorder
 import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
+import com.aldxynnnn.droidpilot.ui.theme.JetBrainsMonoFamily
+import com.aldxynnnn.droidpilot.ui.theme.MonoCaption
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -53,6 +56,7 @@ internal fun SkillDetailBottomSheet(
     onDismiss: () -> Unit,
 ) {
     val colors = DroidPilotTheme.colors
+    val strings = DroidPilotTheme.strings
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val skill = skillWithSteps.skill
     val steps = skillWithSteps.orderedSteps
@@ -61,10 +65,18 @@ internal fun SkillDetailBottomSheet(
     var editName by remember(skill.id) { mutableStateOf(skill.name) }
     var editDesc by remember(skill.id) { mutableStateOf(skill.description) }
 
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = colors.deepSurface,
+        unfocusedContainerColor = colors.deepSurface,
+        focusedBorderColor = colors.accent,
+        unfocusedBorderColor = colors.hairline,
+    )
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = colors.surface,
+        containerColor = colors.surfaceOpaque,
+        contentColor = colors.inkPrimary,
         tonalElevation = 0.dp,
     ) {
         Column(
@@ -76,32 +88,39 @@ internal fun SkillDetailBottomSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (isEditing) {
-                Text("Edit Skill", style = MaterialTheme.typography.titleLarge)
+                Text(strings.editSkillTitle, style = MaterialTheme.typography.titleLarge, color = colors.inkPrimary)
                 OutlinedTextField(
                     value = editName,
                     onValueChange = { editName = it },
-                    label = { Text("Skill name") },
+                    label = { Text(strings.skillNameLabel) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
                 )
                 OutlinedTextField(
                     value = editDesc,
                     onValueChange = { editDesc = it },
-                    label = { Text("Description") },
+                    label = { Text(strings.descriptionLabel) },
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     OutlinedButton(
-                        onClick = { isEditing = false },
+                        onClick = {
+                            editName = skill.name
+                            editDesc = skill.description
+                            isEditing = false
+                        },
                         modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                    ) { Text("Cancel") }
+                        shape = RoundedCornerShape(14.dp),
+                        border = spatialSpecularBorder(),
+                    ) { Text(strings.cancel, color = colors.inkPrimary) }
                     Button(
                         onClick = {
                             onSaveEdit(editName, editDesc)
@@ -109,9 +128,9 @@ internal fun SkillDetailBottomSheet(
                         },
                         enabled = editName.trim().isNotEmpty(),
                         modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
-                    ) { Text("Save") }
+                    ) { Text(strings.save) }
                 }
             } else {
                 Row(
@@ -120,16 +139,24 @@ internal fun SkillDetailBottomSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(skill.name, style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            text = formatSkillDisplayTitle(skill.name),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = colors.inkPrimary,
+                        )
                         Text(
                             text = skill.targetPackage.ifBlank { "Multi-app" },
-                            style = MaterialTheme.typography.labelMedium,
-                            fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MonoCaption,
+                            color = colors.inkSecondary,
                         )
                     }
                     IconButton(onClick = { isEditing = true }) {
-                        Icon(Icons.Rounded.Edit, contentDescription = "Edit skill", modifier = Modifier.size(20.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "Edit skill",
+                            tint = colors.inkSecondary,
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
                 }
 
@@ -137,27 +164,31 @@ internal fun SkillDetailBottomSheet(
                     Text(
                         text = skill.description,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = colors.inkSecondary,
                     )
                 }
 
-                SurfaceGroup(modifier = Modifier.fillMaxWidth(), containerColor = colors.elevated) {
+                SpatialGlassSurface(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = colors.deepSurface,
+                    shape = RoundedCornerShape(16.dp),
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        MetricColumn("Success", skill.successRatePercent?.let { "$it%" } ?: "Untested")
-                        MetricColumn("Steps", "${steps.size}")
-                        MetricColumn("Local", "${skill.totalZeroTokenSteps}")
-                        MetricColumn("Healed", "${skill.totalHealedSteps}")
+                        MetricColumn(strings.metricSuccess, skill.successRatePercent?.let { "$it%" } ?: strings.metricNew)
+                        MetricColumn(strings.metricSteps, "${steps.size}")
+                        MetricColumn(strings.metricFast, "${skill.totalZeroTokenSteps}")
+                        MetricColumn(strings.metricHealed, "${skill.totalHealedSteps}")
                     }
                 }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Button(
                         onClick = {
@@ -166,12 +197,12 @@ internal fun SkillDetailBottomSheet(
                         },
                         enabled = !isAgentBusy,
                         modifier = Modifier.weight(1.3f),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
                     ) {
                         Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Run")
+                        Text(strings.run)
                     }
                     OutlinedButton(
                         onClick = {
@@ -179,12 +210,12 @@ internal fun SkillDetailBottomSheet(
                             onExportClick()
                         },
                         modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, colors.hairline),
+                        shape = RoundedCornerShape(14.dp),
+                        border = spatialSpecularBorder(),
                     ) {
-                        Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp), tint = colors.inkPrimary)
                         Spacer(Modifier.width(4.dp))
-                        Text("Export")
+                        Text(strings.exportLabel, color = colors.inkPrimary)
                     }
                 }
 
@@ -202,7 +233,7 @@ internal fun SkillDetailBottomSheet(
                         modifier = Modifier.size(17.dp),
                     )
                     Spacer(Modifier.width(4.dp))
-                    Text("Delete skill", color = colors.danger)
+                    Text(strings.deleteSkill, color = colors.danger)
                 }
             }
         }
@@ -211,13 +242,13 @@ internal fun SkillDetailBottomSheet(
 
 @Composable
 private fun MetricColumn(label: String, value: String) {
+    val colors = DroidPilotTheme.colors
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(text = label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(text = label, style = MonoCaption, color = colors.inkTertiary)
         Text(
             text = value,
-            style = MaterialTheme.typography.titleSmall,
-            fontFamily = FontFamily.Monospace,
-            color = MaterialTheme.colorScheme.onSurface,
+            style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMonoFamily),
+            color = colors.inkPrimary,
         )
     }
 }

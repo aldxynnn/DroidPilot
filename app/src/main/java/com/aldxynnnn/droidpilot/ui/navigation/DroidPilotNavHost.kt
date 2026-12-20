@@ -1,8 +1,26 @@
 package com.aldxynnnn.droidpilot.ui.navigation
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
@@ -10,10 +28,8 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -22,11 +38,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -38,6 +58,7 @@ import androidx.navigation.navArgument
 import com.aldxynnnn.droidpilot.di.AppContainer
 import com.aldxynnnn.droidpilot.ui.commandhub.CommandHubScreen
 import com.aldxynnnn.droidpilot.ui.commandhub.CommandHubViewModel
+import com.aldxynnnn.droidpilot.ui.components.SpatialBackdrop
 import com.aldxynnnn.droidpilot.ui.history.HistoryScreen
 import com.aldxynnnn.droidpilot.ui.history.HistoryViewModel
 import com.aldxynnnn.droidpilot.ui.history.TaskDetailScreen
@@ -52,12 +73,13 @@ import kotlinx.coroutines.launch
 enum class TopDestination(
     val route: String,
     val label: String,
-    val icon: ImageVector,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
 ) {
-    COMMAND_HUB("command_hub", "Hub", Icons.Rounded.Home),
-    SKILLS("skills", "Skills", Icons.Rounded.Bolt),
-    HISTORY("history", "History", Icons.Rounded.History),
-    SETTINGS("settings", "Settings", Icons.Rounded.Settings),
+    COMMAND_HUB("command_hub", "Home", Icons.Rounded.Home, Icons.Outlined.Home),
+    SKILLS("skills", "Skills", Icons.Rounded.Bolt, Icons.Outlined.Bolt),
+    HISTORY("history", "History", Icons.Rounded.History, Icons.Outlined.History),
+    SETTINGS("settings", "Settings", Icons.Rounded.Settings, Icons.Outlined.Settings),
 }
 
 private const val TASK_DETAIL_ROUTE = "history/{taskRunId}"
@@ -99,133 +121,215 @@ fun DroidPilotApp(
     val showBottomBar = currentRoute?.startsWith("history/") != true
     val colors = DroidPilotTheme.colors
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        bottomBar = {
-            if (showBottomBar) {
-                Column {
-                    HorizontalDivider(thickness = 1.dp, color = colors.hairline)
-                    NavigationBar(
-                        containerColor = colors.surface,
-                        tonalElevation = 0.dp,
-                    ) {
-                        TopDestination.entries.forEach { destination ->
-                            val selected = currentRoute == destination.route
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { navigateTopLevel(destination) },
-                                icon = {
-                                    Icon(
-                                        imageVector = destination.icon,
-                                        contentDescription = destination.label,
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = destination.label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    )
-                                },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = colors.accent,
-                                    selectedTextColor = colors.accent,
-                                    indicatorColor = colors.accentSoft,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                ),
-                            )
-                        }
-                    }
+    SpatialBackdrop {
+        Scaffold(
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            snackbarHost = {
+                SnackbarHost(hostState = snackbarHostState) { data ->
+                    Snackbar(
+                        snackbarData = data,
+                        containerColor = colors.elevatedOpaque,
+                        contentColor = colors.inkPrimary,
+                        actionColor = colors.accent,
+                    )
+                }
+            },
+            bottomBar = {
+                if (showBottomBar) {
+                    NativeBottomNavBar(
+                        currentRoute = currentRoute,
+                        onSelect = ::navigateTopLevel,
+                    )
+                }
+            },
+        ) { innerPadding ->
+            NavHost(
+                navController = navController,
+                startDestination = TopDestination.COMMAND_HUB.route,
+                modifier = Modifier
+                    .statusBarsPadding()
+                    .padding(innerPadding),
+            ) {
+                composable(TopDestination.COMMAND_HUB.route) {
+                    val commandHubViewModel: CommandHubViewModel = viewModel(
+                        factory = CommandHubViewModel.Factory(
+                            appContext = context,
+                            settingsRepository = container.settingsRepository,
+                            routineDao = container.database.routineDao(),
+                            skillDao = container.database.skillDao(),
+                            taskRunDao = container.database.taskRunDao(),
+                            agentOrchestrator = container.agentOrchestrator,
+                            missionControlBridge = container.missionControlBridge,
+                        ),
+                    )
+                    CommandHubScreen(
+                        viewModel = commandHubViewModel,
+                        onShowMessage = { msg ->
+                            coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+                        },
+                        onNavigateToSettings = { navigateTopLevel(TopDestination.SETTINGS) },
+                        onNavigateToSkills = { navigateTopLevel(TopDestination.SKILLS) },
+                        onOpenTaskDetail = { taskRunId -> navController.navigate("history/$taskRunId") },
+                    )
+                }
+
+                composable(TopDestination.SKILLS.route) {
+                    val skillsViewModel: SkillsViewModel = viewModel(
+                        factory = SkillsViewModel.Factory(
+                            appContext = context,
+                            skillDao = container.database.skillDao(),
+                            skillRecorder = container.skillRecorder,
+                            agentOrchestrator = container.agentOrchestrator,
+                        ),
+                    )
+                    SkillsScreen(
+                        viewModel = skillsViewModel,
+                        onShowMessage = { msg ->
+                            coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+                        },
+                    )
+                }
+
+                composable(TopDestination.HISTORY.route) {
+                    val historyViewModel: HistoryViewModel = viewModel(
+                        factory = HistoryViewModel.Factory(
+                            taskRunDao = container.database.taskRunDao(),
+                            agentOrchestrator = container.agentOrchestrator,
+                        ),
+                    )
+                    HistoryScreen(
+                        viewModel = historyViewModel,
+                        onTaskClick = { taskRunId -> navController.navigate("history/$taskRunId") },
+                    )
+                }
+
+                composable(
+                    route = TASK_DETAIL_ROUTE,
+                    arguments = listOf(navArgument("taskRunId") { type = NavType.LongType }),
+                ) { entry ->
+                    val taskRunId = entry.arguments?.getLong("taskRunId") ?: 0L
+                    val taskDetailViewModel: TaskDetailViewModel = viewModel(
+                        factory = TaskDetailViewModel.Factory(
+                            taskRunId = taskRunId,
+                            taskRunDao = container.database.taskRunDao(),
+                            actionStepDao = container.database.actionStepDao(),
+                        ),
+                    )
+                    TaskDetailScreen(
+                        viewModel = taskDetailViewModel,
+                        onBack = { navController.popBackStack() },
+                        onShowMessage = { msg ->
+                            coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+                        },
+                    )
+                }
+
+                composable(TopDestination.SETTINGS.route) {
+                    val settingsViewModel: SettingsViewModel = viewModel(
+                        factory = SettingsViewModel.Factory(
+                            settingsRepository = container.settingsRepository,
+                            llmClient = container.llmClient,
+                            missionControlBridge = container.missionControlBridge,
+                        ),
+                    )
+                    SettingsScreen(
+                        viewModel = settingsViewModel,
+                        onPreviewFloatingHud = {
+                            container.floatingHudManager.showInteractivePreview()
+                        },
+                        onShowMessage = { msg ->
+                            coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+                        },
+                    )
                 }
             }
-        },
-    ) { innerPadding ->
-        NavHost(
-            navController = navController,
-            startDestination = TopDestination.COMMAND_HUB.route,
-            modifier = Modifier.padding(innerPadding),
+        }
+    }
+}
+
+@Composable
+private fun NativeBottomNavBar(
+    currentRoute: String?,
+    onSelect: (TopDestination) -> Unit,
+) {
+    val colors = DroidPilotTheme.colors
+    val strings = DroidPilotTheme.strings
+    val barBg = if (colors.isDark) {
+        colors.surfaceOpaque.copy(alpha = 0.94f)
+    } else {
+        colors.surfaceOpaque.copy(alpha = 0.94f)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(barBg)
+            .navigationBarsPadding(),
+    ) {
+        HorizontalDivider(
+            thickness = 1.dp,
+            color = colors.hairline,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(64.dp)
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            composable(TopDestination.COMMAND_HUB.route) {
-                val commandHubViewModel: CommandHubViewModel = viewModel(
-                    factory = CommandHubViewModel.Factory(
-                        appContext = context,
-                        settingsRepository = container.settingsRepository,
-                        routineDao = container.database.routineDao(),
-                        taskRunDao = container.database.taskRunDao(),
-                        agentOrchestrator = container.agentOrchestrator,
-                    ),
+            TopDestination.entries.forEach { destination ->
+                val label = when (destination) {
+                    TopDestination.COMMAND_HUB -> strings.navHome
+                    TopDestination.SKILLS -> strings.navSkills
+                    TopDestination.HISTORY -> strings.navHistory
+                    TopDestination.SETTINGS -> strings.navSettings
+                }
+                val selected = currentRoute == destination.route
+                val tint by animateColorAsState(
+                    targetValue = if (selected) colors.accent else colors.inkSecondary,
+                    label = "navTint",
                 )
-                CommandHubScreen(
-                    viewModel = commandHubViewModel,
-                    onShowMessage = { msg ->
-                        coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
-                    },
-                    onNavigateToSettings = { navigateTopLevel(TopDestination.SETTINGS) },
-                    onOpenTaskDetail = { taskRunId -> navController.navigate("history/$taskRunId") },
+                val pillBg by animateColorAsState(
+                    targetValue = if (selected) colors.accentSoft else Color.Transparent,
+                    label = "navPillBg",
                 )
-            }
 
-            composable(TopDestination.SKILLS.route) {
-                val skillsViewModel: SkillsViewModel = viewModel(
-                    factory = SkillsViewModel.Factory(
-                        appContext = context,
-                        skillDao = container.database.skillDao(),
-                        skillRecorder = container.skillRecorder,
-                        agentOrchestrator = container.agentOrchestrator,
-                    ),
-                )
-                SkillsScreen(
-                    viewModel = skillsViewModel,
-                    onShowMessage = { msg ->
-                        coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
-                    },
-                )
-            }
-
-            composable(TopDestination.HISTORY.route) {
-                val historyViewModel: HistoryViewModel = viewModel(
-                    factory = HistoryViewModel.Factory(
-                        taskRunDao = container.database.taskRunDao(),
-                    ),
-                )
-                HistoryScreen(
-                    viewModel = historyViewModel,
-                    onTaskClick = { taskRunId -> navController.navigate("history/$taskRunId") },
-                )
-            }
-
-            composable(
-                route = TASK_DETAIL_ROUTE,
-                arguments = listOf(navArgument("taskRunId") { type = NavType.LongType }),
-            ) { entry ->
-                val taskRunId = entry.arguments?.getLong("taskRunId") ?: 0L
-                val taskDetailViewModel: TaskDetailViewModel = viewModel(
-                    factory = TaskDetailViewModel.Factory(
-                        taskRunId = taskRunId,
-                        taskRunDao = container.database.taskRunDao(),
-                        actionStepDao = container.database.actionStepDao(),
-                    ),
-                )
-                TaskDetailScreen(
-                    viewModel = taskDetailViewModel,
-                    onBack = { navController.popBackStack() },
-                    onShowMessage = { msg ->
-                        coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
-                    },
-                )
-            }
-
-            composable(TopDestination.SETTINGS.route) {
-                val settingsViewModel: SettingsViewModel = viewModel(
-                    factory = SettingsViewModel.Factory(
-                        settingsRepository = container.settingsRepository,
-                        llmClient = container.llmClient,
-                        missionControlBridge = container.missionControlBridge,
-                    ),
-                )
-                SettingsScreen(viewModel = settingsViewModel)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { onSelect(destination) },
+                        )
+                        .padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(pillBg)
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (selected) destination.selectedIcon else destination.unselectedIcon,
+                            contentDescription = label,
+                            tint = tint,
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = tint,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }

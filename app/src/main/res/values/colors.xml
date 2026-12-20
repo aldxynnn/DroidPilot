@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="canvas_dark">#0E0F11</color>
-    <color name="accent_terracotta">#E05A2B</color>
+    <color name="canvas_dark">#0C0F14</color>
+    <color name="canvas_light">#F4F6FA</color>
+    <color name="brand_cobalt">#1D5BF5</color>
 </resources>

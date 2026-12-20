@@ -47,6 +47,23 @@ data class LlmProviderConfig(
 }
 
 /**
+ * Preferensi tema aplikasi Dual-Mode (System / Dark / Light).
+ */
+enum class ThemeMode {
+    SYSTEM,
+    DARK,
+    LIGHT,
+}
+
+/**
+ * Preferensi bahasa antarmuka aplikasi (default: Bahasa Indonesia).
+ */
+enum class AppLanguage {
+    INDONESIAN,
+    ENGLISH,
+}
+
+/**
  * Seluruh preferensi aplikasi yang dikelola oleh SettingsRepository.
  */
 data class AppSettings(
@@ -58,12 +75,14 @@ data class AppSettings(
     val useMockAiInDebug: Boolean = false,
     val missionControlEnabled: Boolean = false,
     val missionControlPort: Int = DEFAULT_MISSION_CONTROL_PORT,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val language: AppLanguage = AppLanguage.INDONESIAN,
 ) {
     companion object {
         const val DEFAULT_MAX_STEPS = 15
         const val MIN_MAX_STEPS = 5
         const val MAX_MAX_STEPS = 30
-        const val DEFAULT_STEP_DELAY_MS = 1200L
+        const val DEFAULT_STEP_DELAY_MS = 650L
         const val MIN_STEP_DELAY_MS = 300L
         const val MAX_STEP_DELAY_MS = 3000L
         const val DEFAULT_MISSION_CONTROL_PORT = 8765

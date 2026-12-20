@@ -138,6 +138,14 @@ internal class LlmRequestBuilder(
                 buildJsonObject {
                     put("temperature", 0.1)
                     put("responseMimeType", "application/json")
+                    if (model.trim().lowercase().startsWith("gemini-3")) {
+                        put(
+                            "thinkingConfig",
+                            buildJsonObject {
+                                put("thinkingLevel", "LOW")
+                            },
+                        )
+                    }
                 },
             )
         }

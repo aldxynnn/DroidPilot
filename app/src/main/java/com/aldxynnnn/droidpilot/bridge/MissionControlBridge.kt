@@ -170,13 +170,16 @@ class MissionControlBridge(
     fun broadcastEvent(event: MissionControlEvent) {
         if (clients.isEmpty()) return
         val frame = MissionControlProtocol.encodeTextFrame(MissionControlProtocol.encodeEvent(event))
-        clients.forEach { session ->
-            if (!session.sendRaw(frame)) {
-                clients.remove(session)
-                session.closeQuietly()
+        ioExecutor.execute {
+            if (clients.isEmpty()) return@execute
+            clients.forEach { session ->
+                if (!session.sendRaw(frame)) {
+                    clients.remove(session)
+                    session.closeQuietly()
+                }
             }
+            updateClientCount()
         }
-        updateClientCount()
     }
 
     private fun startOrchestratorObservers() {

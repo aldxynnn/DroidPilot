@@ -41,10 +41,10 @@ Your job is to complete the user's goal step by step by observing the current An
 RULES:
 1. Output ONLY valid raw JSON matching this schema:
    {"thought": string, "action": "OPEN_APP"|"CLICK"|"TYPE"|"SCROLL_DOWN"|"SCROLL_UP"|"BACK"|"HOME"|"WAIT"|"ASK_CONFIRMATION"|"DONE"|"FAIL", "targetNodeId": int|null, "text": string|null, "requiresConfirmation": boolean}
-2. Never wrap JSON in markdown code fences or add extra commentary.
+2. Keep "thought" concise (under 15 words) for low latency. Never wrap JSON in markdown code fences or add extra commentary.
 3. Only reference a targetNodeId that exists in the current "nodes" array.
 4. SAFETY FIRST: Before clicking any button related to payments, transfers, checkout, placing orders, sending messages/emails, deleting data, or changing security settings, you MUST return action "ASK_CONFIRMATION" (or set "requiresConfirmation": true) and explain clearly in "text" what will happen.
-5. LOOP RECOVERY: If the previous 2 steps did not change the screenHash, do NOT repeat the exact same action. Try scrolling, going BACK, or return "FAIL" with a clear reason.
+5. NAVIGATION & LOOP RECOVERY: If you are on a sub-page of an app (e.g., has a Back/Navigate up button like Modes, Connected devices, or Do Not Disturb) and the target menu is not visible, return "BACK" immediately — do NOT alternate SCROLL_DOWN and SCROLL_UP on the same sub-page. Repeat BACK until you reach the main menu. If the previous 2 steps did not change the screenHash, do NOT repeat the exact same action.
 6. When the goal is achieved, return action "DONE" with a clear, concise summary of the gathered information or completed task in "text" (in the same language as the user's goal)."""
 
     const val VISION_SYSTEM_PROMPT = """You are DroidPilot Vision Set-of-Mark (SoM) Fallback Agent for Android.

@@ -1,5 +1,6 @@
 import React from 'react';
-import { Lock, Moon, Sun } from 'lucide-react';
+import { Moon, Sun } from 'lucide-react';
+import type { InspectorStrings } from '../lib/i18n';
 import type { ConnectionStatus, InspectorMode } from '../types/inspector';
 
 export type InspectorTheme = 'dark' | 'light';
@@ -9,8 +10,10 @@ interface InspectorHeaderProps {
   connectionStatus: ConnectionStatus;
   wsPort: string;
   theme: InspectorTheme;
+  strings: InspectorStrings;
   onModeChange: (mode: InspectorMode) => void;
   onToggleTheme: () => void;
+  onToggleLanguage: () => void;
 }
 
 export const InspectorHeader: React.FC<InspectorHeaderProps> = ({
@@ -18,127 +21,122 @@ export const InspectorHeader: React.FC<InspectorHeaderProps> = ({
   connectionStatus,
   wsPort,
   theme,
+  strings,
   onModeChange,
   onToggleTheme,
+  onToggleLanguage,
 }) => {
-  const statusIndicator = (() => {
+  const status = (() => {
     if (mode === 'sample') {
       return {
-        label: 'Demo Trace',
+        label: strings.statusSample,
         dotClass: 'bg-accent',
-        pillClass: 'border-accent/40 bg-accent-soft text-accent',
+        textClass: 'text-ink-secondary',
       };
     }
     switch (connectionStatus) {
       case 'connected':
         return {
-          label: `127.0.0.1:${wsPort}`,
+          label: strings.statusConnected(wsPort),
           dotClass: 'bg-ok',
-          pillClass: 'border-ok/40 bg-ok-soft text-ok',
+          textClass: 'text-ok',
         };
       case 'connecting':
         return {
-          label: 'Connecting...',
+          label: strings.statusConnecting,
           dotClass: 'bg-warn',
-          pillClass: 'border-warn/40 bg-warn-soft text-warn',
+          textClass: 'text-warn',
         };
       case 'error':
         return {
-          label: 'Bridge Error',
+          label: strings.statusError,
           dotClass: 'bg-danger',
-          pillClass: 'border-danger/40 bg-danger-soft text-danger',
+          textClass: 'text-danger',
         };
       default:
         return {
-          label: 'Disconnected',
+          label: strings.statusDisconnected,
           dotClass: 'bg-ink-muted',
-          pillClass: 'border-line-strong bg-elevated text-ink-secondary',
+          textClass: 'text-ink-secondary',
         };
     }
   })();
 
   return (
-    <header className="border-b border-line bg-surface">
+    <header className="spatial-header sticky top-0 z-20">
       <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-        <div className="flex items-center gap-2.5">
-          <div
-            aria-hidden="true"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-accent/45 bg-accent-soft text-accent"
-          >
-            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none">
-              <path
-                d="M8.5 6.5L16.5 12L8.5 17.5"
-                stroke="currentColor"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </div>
-          <div className="flex min-w-0 items-center gap-2">
-            <h1 className="truncate text-sm font-semibold tracking-tight text-ink">
-              DroidPilot Debug Inspector
-            </h1>
-            <span className="shrink-0 rounded-md border border-line-strong bg-elevated px-1.5 py-0.5 font-mono text-xs text-ink-secondary tabular-nums">
-              v1.0.0
-            </span>
-          </div>
+        {/* Pure typographic wordmark — matches Android app headers with zero icon badge */}
+        <div className="flex min-w-0 items-baseline gap-2.5">
+          <h1 className="truncate text-base font-semibold tracking-tight text-ink">
+            DroidPilot
+          </h1>
+          <span className="shrink-0 text-xs font-medium text-ink-muted">
+            {strings.appSubtitle}
+          </span>
         </div>
 
         <nav
           aria-label="Inspector mode"
-          className="flex max-w-full flex-wrap items-center gap-1 rounded-md border border-line bg-deep p-1"
+          className="flex max-w-full items-center gap-1 rounded-full border border-line bg-deep p-1"
         >
-          <button
-            type="button"
-            aria-pressed={mode === 'sample'}
-            onClick={() => onModeChange('sample')}
-            className={`whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors sm:px-3 ${
-              mode === 'sample'
-                ? 'bg-surface text-accent ring-1 ring-accent/40'
-                : 'text-ink-secondary hover:text-ink'
-            }`}
-          >
-            Sample Trace (Demo)
-          </button>
           <button
             type="button"
             aria-pressed={mode === 'live'}
             onClick={() => onModeChange('live')}
-            className={`whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors sm:px-3 ${
+            className={`whitespace-nowrap rounded-full px-3.5 py-1 text-xs font-medium transition-colors ${
               mode === 'live'
-                ? 'bg-surface text-accent ring-1 ring-accent/40'
+                ? 'bg-elevated text-ink ring-1 ring-line-strong'
                 : 'text-ink-secondary hover:text-ink'
             }`}
           >
-            Live ADB Bridge
+            {strings.modeLive}
+          </button>
+          <button
+            type="button"
+            aria-pressed={mode === 'sample'}
+            onClick={() => onModeChange('sample')}
+            className={`whitespace-nowrap rounded-full px-3.5 py-1 text-xs font-medium transition-colors ${
+              mode === 'sample'
+                ? 'bg-elevated text-ink ring-1 ring-line-strong'
+                : 'text-ink-secondary hover:text-ink'
+            }`}
+          >
+            {strings.modeSample}
           </button>
         </nav>
 
-        <div className="flex items-center gap-2">
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-xs font-medium ${statusIndicator.pillClass}`}
+        <div className="flex items-center gap-2.5">
+          {/* Calm inline status dot + text (zero bordered pill clutter, matches Android InlineStatusText) */}
+          <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${status.textClass}`}>
+            <span className={`h-[7px] w-[7px] shrink-0 rounded-full ${status.dotClass}`} />
+            <span className="whitespace-nowrap font-mono">{status.label}</span>
+          </span>
+
+          <button
+            type="button"
+            onClick={onToggleLanguage}
+            title={strings.langToggleTitle}
+            aria-label={strings.langToggleTitle}
+            className="inline-flex h-8 items-center rounded-full border border-line-strong bg-elevated px-2.5 font-mono text-xs font-semibold text-ink transition-colors hover:border-accent/50"
           >
-            <span className={`h-2 w-2 rounded-full ${statusIndicator.dotClass}`} />
-            <span>{statusIndicator.label}</span>
-          </span>
-          <span className="hidden items-center gap-1 rounded-md border border-line bg-deep px-2 py-1 font-mono text-xs text-ink-muted md:inline-flex">
-            <Lock className="h-3.5 w-3.5" strokeWidth={1.5} />
-            <span>Read-Only</span>
-          </span>
+            {strings.language.toUpperCase()}
+          </button>
+
           <button
             type="button"
             onClick={onToggleTheme}
-            aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-elevated px-2.5 py-1.5 text-xs font-medium text-ink transition-colors hover:border-accent/50"
+            aria-label={theme === 'dark' ? strings.themeToLight : strings.themeToDark}
+            title={theme === 'dark' ? strings.themeToLight : strings.themeToDark}
+            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line-strong bg-elevated px-3 text-xs font-medium text-ink transition-colors hover:border-accent/50"
           >
             {theme === 'dark' ? (
-              <Sun className="h-3.5 w-3.5 text-accent" strokeWidth={1.6} />
+              <Sun className="h-3.5 w-3.5 text-accent" strokeWidth={1.7} />
             ) : (
-              <Moon className="h-3.5 w-3.5 text-accent" strokeWidth={1.6} />
+              <Moon className="h-3.5 w-3.5 text-accent" strokeWidth={1.7} />
             )}
-            <span className="hidden sm:inline">{theme === 'dark' ? 'Light' : 'Dark'}</span>
+            <span className="hidden sm:inline">
+              {theme === 'dark' ? strings.themeLightLabel : strings.themeDarkLabel}
+            </span>
           </button>
         </div>
       </div>

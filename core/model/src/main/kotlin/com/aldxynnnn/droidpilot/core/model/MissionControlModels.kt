@@ -93,7 +93,9 @@ enum class MissionControlEventType {
 @Serializable
 data class MissionControlEvent(
     val type: MissionControlEventType,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
     val timestamp: Long = System.currentTimeMillis(),
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
     val appVersion: String = "1.0.0",
     val deviceModel: String? = null,
     val taskRunId: Long? = null,

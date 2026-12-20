@@ -12,6 +12,13 @@ import type {
   TraceStep,
 } from '../types/inspector';
 
+export interface ImportedTracePayload {
+  deviceModel?: string;
+  goal?: string;
+  runStatus?: string;
+  steps: TraceStep[];
+}
+
 export type InspectorAction =
   | { type: 'SET_MODE'; mode: InspectorMode }
   | { type: 'SELECT_STEP'; index: number }
@@ -25,6 +32,7 @@ export type InspectorAction =
   | { type: 'DISCONNECT' }
   | { type: 'BRIDGE_EVENT'; event: MissionControlEvent }
   | { type: 'RESET_LIVE_TRACE' }
+  | { type: 'IMPORT_TRACE'; payload: ImportedTracePayload; noticeMessage: string }
   | { type: 'SET_NOTICE'; notice: InspectorNotice | null };
 
 const EMPTY_METRICS: MissionControlMetrics = {
@@ -62,6 +70,7 @@ export function createSampleState(preferredStepIndex = 5): InspectorState {
     mode: 'sample',
     connectionStatus: 'disconnected',
     connectionError: null,
+    agentError: null,
     wsPort: '8765',
     sessionToken: '',
     deviceModel: SAMPLE_TRACE_DEVICE,
@@ -90,9 +99,10 @@ export function createEmptyLiveState(port = '8765', token = ''): InspectorState 
     mode: 'live',
     connectionStatus: 'disconnected',
     connectionError: null,
+    agentError: null,
     wsPort: port,
     sessionToken: token,
-    deviceModel: 'Android Device (not connected)',
+    deviceModel: 'Android',
     goal: '',
     runStatus: 'IDLE',
     phase: 'IDLE',
@@ -101,19 +111,24 @@ export function createEmptyLiveState(port = '8765', token = ''): InspectorState 
     selectedStepIndex: null,
     latestUiSnapshot: null,
     livePendingSafety: null,
-    lastThought: 'Waiting for read-only telemetry from 127.0.0.1 loopback bridge.',
+    lastThought: '',
     finalSummary: null,
     notice: null,
   };
 }
 
 function reduceBridgeEvent(state: InspectorState, event: MissionControlEvent): InspectorState {
+  const safeTimestamp =
+    typeof event.timestamp === 'number' && Number.isFinite(event.timestamp) && event.timestamp > 0
+      ? event.timestamp
+      : Date.now();
+
   if (event.type === 'PONG') {
     return {
       ...state,
       notice: {
         tone: 'ok',
-        message: `PONG received from ${event.deviceModel || 'Android'} (v${event.appVersion || '1.0.0'}).`,
+        message: `PONG · ${event.deviceModel || 'Android'} (v${event.appVersion || '1.0.0'})`,
       },
     };
   }
@@ -160,7 +175,7 @@ function reduceBridgeEvent(state: InspectorState, event: MissionControlEvent): I
       steps: updatedSteps,
       notice: {
         tone: 'info',
-        message: `Captured ${snapshot.nodes.length} nodes from ${snapshot.packageName} (${snapshot.screenHash}).`,
+        message: `${snapshot.nodes.length} node · ${snapshot.packageName} (${snapshot.screenHash})`,
       },
     };
   }
@@ -170,15 +185,15 @@ function reduceBridgeEvent(state: InspectorState, event: MissionControlEvent): I
     const prevHash = state.steps[state.steps.length - 1]?.screenHashAfter ?? 'initial';
     const nextHash = state.latestUiSnapshot?.screenHash ?? `step_${stepNumber}`;
     const newStep: TraceStep = {
-      id: `live-${event.timestamp}-${stepNumber}`,
+      id: `live-${safeTimestamp}-${stepNumber}`,
       stepNumber,
-      timestamp: event.timestamp,
+      timestamp: safeTimestamp,
       phase: event.phase || state.phase,
       activeNode: event.activeNode || 'AI_PLAN',
       source: event.stepSource || 'AI_PLAN',
       actionType: event.actionType || 'ACTION',
       targetLabel: event.targetLabel || event.actionSummary || 'UI target',
-      thought: event.thought || 'No thought provided by agent.',
+      thought: event.thought || '—',
       durationMs: toSafeInt(event.durationMs, 0),
       succeeded: event.succeeded ?? true,
       screenHashBefore: prevHash,
@@ -201,17 +216,19 @@ function reduceBridgeEvent(state: InspectorState, event: MissionControlEvent): I
   }
 
   if (event.type === 'STATE_UPDATE') {
+    const nextStatus = event.status ?? state.runStatus;
+    const isFreshRun = nextStatus === 'RUNNING' && state.runStatus !== 'RUNNING' && state.runStatus !== 'PAUSED';
     return {
       ...state,
       deviceModel: event.deviceModel || state.deviceModel,
       goal: event.goal ?? state.goal,
-      runStatus: event.status ?? state.runStatus,
+      runStatus: nextStatus,
       phase: event.phase ?? state.phase,
       metrics: mergeMetrics(event.metrics, state.metrics),
       livePendingSafety: event.pendingSafety ?? null,
       lastThought: event.thought ?? state.lastThought,
       finalSummary: event.finalSummary ?? state.finalSummary,
-      connectionError: event.errorMessage ?? state.connectionError,
+      agentError: event.errorMessage ?? (isFreshRun || nextStatus === 'COMPLETED' ? null : state.agentError),
     };
   }
 
@@ -258,7 +275,7 @@ export function traceReducer(state: InspectorState, action: InspectorAction): In
         connectionError: null,
         notice: {
           tone: 'ok',
-          message: `Connected read-only to ws://127.0.0.1:${action.port}.`,
+          message: `ws://127.0.0.1:${action.port}`,
         },
       };
     case 'CONNECT_ERROR':
@@ -273,15 +290,15 @@ export function traceReducer(state: InspectorState, action: InspectorAction): In
         ...state,
         connectionStatus: 'disconnected',
         notice: action.clean
-          ? { tone: 'info', message: 'Disconnected from Android Debug Bridge.' }
-          : { tone: 'error', message: `Bridge closed unexpectedly (code ${action.code}).` },
+          ? { tone: 'info', message: 'Disconnected' }
+          : { tone: 'error', message: `WebSocket closed (${action.code})` },
       };
     case 'DISCONNECT':
       return {
         ...state,
         connectionStatus: 'disconnected',
         connectionError: null,
-        notice: { tone: 'info', message: 'Disconnected from Android Debug Bridge.' },
+        notice: { tone: 'info', message: 'Disconnected' },
       };
     case 'BRIDGE_EVENT':
       return state.mode === 'live' ? reduceBridgeEvent(state, action.event) : state;
@@ -292,6 +309,34 @@ export function traceReducer(state: InspectorState, action: InspectorAction): In
         deviceModel: state.deviceModel,
         latestUiSnapshot: state.latestUiSnapshot,
       };
+    case 'IMPORT_TRACE': {
+      const steps = action.payload.steps;
+      const last = steps[steps.length - 1];
+      return {
+        ...state,
+        mode: 'live',
+        deviceModel: action.payload.deviceModel || state.deviceModel || 'Imported Trace',
+        goal: action.payload.goal || '',
+        runStatus: action.payload.runStatus || (last ? 'COMPLETED' : 'IDLE'),
+        phase: last?.phase || 'IDLE',
+        metrics: {
+          currentStep: steps.length,
+          maxSteps: Math.max(steps.length, 15),
+          zeroTokenSteps: steps.filter((s) => s.source === 'ZERO_TOKEN').length,
+          healedSteps: steps.filter((s) => s.source === 'AI_HEALED').length,
+          visionSteps: steps.filter((s) => s.source === 'VISION_SOM').length,
+        },
+        steps,
+        selectedStepIndex: steps.length > 0 ? 0 : null,
+        latestUiSnapshot: steps.find((s) => s.uiSnapshot)?.uiSnapshot ?? null,
+        livePendingSafety: null,
+        agentError: null,
+        notice: {
+          tone: 'ok',
+          message: action.noticeMessage,
+        },
+      };
+    }
     case 'SET_NOTICE':
       return { ...state, notice: action.notice };
   }

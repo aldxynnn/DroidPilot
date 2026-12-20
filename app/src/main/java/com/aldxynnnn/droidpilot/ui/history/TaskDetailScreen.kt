@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -17,7 +18,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -46,35 +47,35 @@ fun TaskDetailScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val colors = DroidPilotTheme.colors
+    val strings = DroidPilotTheme.strings
 
     Scaffold(
         modifier = modifier,
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            Column {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = "Run Trace",
-                            style = MaterialTheme.typography.titleLarge,
+            TopAppBar(
+                title = {
+                    Text(
+                        text = strings.taskDetailsTitle,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = colors.inkPrimary,
+                    )
+                },
+                windowInsets = WindowInsets(0, 0, 0, 0),
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                ),
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back",
+                            tint = colors.inkPrimary,
                         )
-                    },
-                    windowInsets = WindowInsets(0, 0, 0, 0),
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background,
-                    ),
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Back",
-                            )
-                        }
-                    },
-                )
-                HorizontalDivider(color = colors.hairline)
-            }
+                    }
+                },
+            )
         },
     ) { innerPadding ->
         when {
@@ -98,9 +99,9 @@ fun TaskDetailScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "Task run not found.",
+                        text = strings.taskNotFound,
                         style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = colors.inkSecondary,
                     )
                 }
             }
@@ -110,8 +111,9 @@ fun TaskDetailScreen(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(innerPadding),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+                        .padding(innerPadding)
+                        .navigationBarsPadding(),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     item { TaskSummaryBlock(run = run) }
@@ -130,7 +132,7 @@ fun TaskDetailScreen(
                                             ClipData.newPlainText("DroidPilot Result", finalResultText),
                                         )
                                     }
-                                    onShowMessage("Output copied to clipboard.")
+                                    onShowMessage(strings.outputCopiedToast)
                                 },
                             )
                         }
@@ -138,15 +140,15 @@ fun TaskDetailScreen(
 
                     item {
                         Spacer(modifier = Modifier.height(2.dp))
-                        SectionLabel(text = "Steps (${state.steps.size})")
+                        SectionLabel(text = strings.stepsHeader(state.steps.size))
                     }
 
                     if (state.steps.isEmpty()) {
                         item {
                             Text(
-                                text = "No steps recorded for this run.",
+                                text = strings.noStepsRecorded,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = colors.inkSecondary,
                             )
                         }
                     } else {

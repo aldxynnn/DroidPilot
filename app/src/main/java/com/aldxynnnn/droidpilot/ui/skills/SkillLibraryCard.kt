@@ -2,14 +2,12 @@ package com.aldxynnnn.droidpilot.ui.skills
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.FileUpload
@@ -19,7 +17,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -29,8 +26,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aldxynnnn.droidpilot.core.data.local.dao.SkillWithSteps
-import com.aldxynnnn.droidpilot.core.model.SkillParameterUtils
-import com.aldxynnnn.droidpilot.ui.components.SurfaceGroup
+import com.aldxynnnn.droidpilot.ui.components.SpatialCircleButton
+import com.aldxynnnn.droidpilot.ui.components.SpatialGlassSurface
+import com.aldxynnnn.droidpilot.ui.components.SpatialMonoChip
+import com.aldxynnnn.droidpilot.ui.components.formatSkillDisplayTitle
 import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
 
 @Composable
@@ -41,19 +40,15 @@ internal fun SkillListRow(
     onRunClick: () -> Unit,
 ) {
     val colors = DroidPilotTheme.colors
+    val strings = DroidPilotTheme.strings
     val skill = skillWithSteps.skill
+    val displayTitle = formatSkillDisplayTitle(skill.name)
     val stepCount = skillWithSteps.orderedSteps.size
     val appLabel = skill.targetPackage
         .substringAfterLast('.')
         .replaceFirstChar { it.uppercase() }
         .ifBlank { "Multi-app" }
-    val paramSummary = skillWithSteps.parameterKeys
-        .takeIf { it.isNotEmpty() }
-        ?.joinToString(", ") { SkillParameterUtils.formatPlaceholder(it) }
-    val subtitle = buildString {
-        append("$appLabel · $stepCount ${if (stepCount == 1) "step" else "steps"}")
-        if (paramSummary != null) append(" · $paramSummary")
-    }
+    val paramKeys = skillWithSteps.parameterKeys
 
     Row(
         modifier = Modifier
@@ -65,40 +60,48 @@ internal fun SkillListRow(
     ) {
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = skill.name,
+                text = displayTitle,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = colors.inkPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "$appLabel · ${strings.stepsCount(stepCount)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (paramKeys.isNotEmpty()) {
+                    SpatialMonoChip(
+                        text = paramKeys.joinToString(", "),
+                        accent = true,
+                    )
+                }
+            }
         }
 
-        Surface(
+        SpatialCircleButton(
             onClick = onRunClick,
             enabled = !isAgentBusy,
-            modifier = Modifier.size(38.dp),
-            shape = CircleShape,
-            color = if (isAgentBusy) colors.elevated else colors.accent,
+            size = 38.dp,
+            emphasized = !isAgentBusy,
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = "Run ${skill.name}",
-                    tint = if (isAgentBusy) MaterialTheme.colorScheme.onSurfaceVariant else colors.onAccent,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
+            Icon(
+                imageVector = Icons.Rounded.PlayArrow,
+                contentDescription = "Run $displayTitle",
+                tint = if (isAgentBusy) colors.inkTertiary else colors.accent,
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }
@@ -112,12 +115,14 @@ internal fun AddSkillBottomSheet(
     onDismiss: () -> Unit,
 ) {
     val colors = DroidPilotTheme.colors
+    val strings = DroidPilotTheme.strings
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = colors.surface,
+        containerColor = colors.surfaceOpaque,
+        contentColor = colors.inkPrimary,
         tonalElevation = 0.dp,
     ) {
         Column(
@@ -129,11 +134,11 @@ internal fun AddSkillBottomSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "Add Skill",
+                text = strings.addSkillTitle,
                 style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
+                color = colors.inkPrimary,
             )
-            SurfaceGroup(modifier = Modifier.fillMaxWidth()) {
+            SpatialGlassSurface(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -152,15 +157,23 @@ internal fun AddSkillBottomSheet(
                         modifier = Modifier.size(20.dp),
                     )
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Record new skill", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                         Text(
-                            "Capture taps and typing in any app for local replay",
+                            text = strings.recordNewSkillTitle,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = colors.inkPrimary,
+                        )
+                        Text(
+                            text = strings.recordNewSkillDesc,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = colors.inkSecondary,
                         )
                     }
                 }
-                HorizontalDivider(color = colors.hairline)
+                HorizontalDivider(
+                    color = colors.hairline,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -175,15 +188,20 @@ internal fun AddSkillBottomSheet(
                     Icon(
                         imageVector = Icons.Rounded.FileUpload,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurface,
+                        tint = colors.inkSecondary,
                         modifier = Modifier.size(20.dp),
                     )
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Import JSON", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                         Text(
-                            "Paste a shared DroidPilot Skill JSON document",
+                            text = strings.importJson,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = colors.inkPrimary,
+                        )
+                        Text(
+                            text = strings.importJsonDesc,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = colors.inkSecondary,
                         )
                     }
                 }

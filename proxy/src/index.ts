@@ -27,7 +27,7 @@ const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, X-Device-Id",
   "Access-Control-Expose-Headers":
-    "X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After, X-LLM-Provider",
+    "X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After, X-LLM-Provider, X-Fallback-Reason",
 };
 
 export default {
@@ -158,7 +158,7 @@ async function handlePlan(request: Request, env: Env): Promise<Response> {
   const hasVisionMarks = Array.isArray(payload.visionMarks) && payload.visionMarks.length > 0;
 
   try {
-    const { action, provider } = await planWithMultiProviderFailover({
+    const { action, provider, fallbackReason } = await planWithMultiProviderFailover({
       geminiApiKey,
       geminiModel,
       groqApiKey,
@@ -176,10 +176,14 @@ async function handlePlan(request: Request, env: Env): Promise<Response> {
     await writeQuotaCount(env, rateKey, nextUsed, windowInfo.secondsUntilReset, windowInfo.dateKey);
     const remaining = Math.max(0, dailyLimit - nextUsed);
 
-    return jsonResponse(action, 200, {
+    const extraHeaders: Record<string, string> = {
       ...buildRateLimitHeaders(dailyLimit, remaining, windowInfo.resetIso),
       "X-LLM-Provider": provider,
-    });
+    };
+    if (fallbackReason) {
+      extraHeaders["X-Fallback-Reason"] = fallbackReason.replace(/[^\x20-\x7E]/g, " ");
+    }
+    return jsonResponse(action, 200, extraHeaders);
   } catch (error) {
     const upstreamStatus =
       error instanceof UpstreamHttpError && (error.status === 429 || error.status === 503) ? error.status : 502;

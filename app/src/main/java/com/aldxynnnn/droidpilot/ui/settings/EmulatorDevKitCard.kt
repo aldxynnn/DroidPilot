@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -24,13 +26,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.aldxynnnn.droidpilot.core.accessibility.AgentAccessibilityService
 import com.aldxynnnn.droidpilot.ui.components.SectionLabel
-import com.aldxynnnn.droidpilot.ui.components.SurfaceGroup
+import com.aldxynnnn.droidpilot.ui.components.SpatialGlassSurface
 import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
+import com.aldxynnnn.droidpilot.ui.theme.MonoCaption
 import com.aldxynnnn.droidpilot.util.UiSnapshotExporter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -40,16 +42,55 @@ import kotlinx.coroutines.withContext
 internal fun DeveloperToolsSettingsSection(
     useMockAiInDebug: Boolean,
     onUseMockAiChanged: (Boolean) -> Unit,
+    onOpenLiveInspector: () -> Unit,
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val colors = DroidPilotTheme.colors
+    val strings = DroidPilotTheme.strings
     var snapshotStatus by rememberSaveable { mutableStateOf<String?>(null) }
     var isExporting by rememberSaveable { mutableStateOf(false) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionLabel("Developer Tools")
-        SurfaceGroup(modifier = Modifier.fillMaxWidth()) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionLabel(strings.diagnosticsSection)
+        SpatialGlassSurface(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenLiveInspector)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Code,
+                    contentDescription = null,
+                    tint = colors.inkSecondary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = strings.liveUiInspectorTitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.inkPrimary,
+                    )
+                    Text(
+                        text = strings.liveUiInspectorDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.inkSecondary,
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = colors.inkTertiary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+
+            HorizontalDivider(color = colors.hairline, modifier = Modifier.padding(horizontal = 16.dp))
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -59,14 +100,15 @@ internal fun DeveloperToolsSettingsSection(
             ) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "MockAiProvider (Offline)",
+                        text = strings.offlineMockAiTitle,
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
+                        color = colors.inkPrimary,
                     )
                     Text(
-                        text = "Simulate planning without consuming LLM quota",
+                        text = strings.offlineMockAiDesc,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = colors.inkSecondary,
                     )
                 }
                 Switch(
@@ -109,20 +151,20 @@ internal fun DeveloperToolsSettingsSection(
                 Icon(
                     imageVector = Icons.Rounded.SaveAlt,
                     contentDescription = null,
-                    tint = colors.accent,
+                    tint = colors.inkSecondary,
                     modifier = Modifier.size(20.dp),
                 )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = if (isExporting) "Saving UI snapshot..." else "Export UI snapshot (JSON)",
+                        text = if (isExporting) strings.exportingUiSnapshot else strings.exportUiSnapshotTitle,
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
+                        color = colors.inkPrimary,
                     )
                     Text(
-                        text = snapshotStatus ?: "Dump compressed Accessibility tree for debugging",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = if (snapshotStatus != null) FontFamily.Monospace else FontFamily.SansSerif,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = snapshotStatus ?: strings.exportUiSnapshotDesc,
+                        style = if (snapshotStatus != null) MonoCaption else MaterialTheme.typography.bodySmall,
+                        color = colors.inkSecondary,
                     )
                 }
             }

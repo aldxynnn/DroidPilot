@@ -29,21 +29,29 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.aldxynnnn.droidpilot.core.data.local.entity.ActionStepEntity
 import com.aldxynnnn.droidpilot.core.data.local.entity.TaskRunEntity
+import com.aldxynnnn.droidpilot.core.model.AppLanguage
 import com.aldxynnnn.droidpilot.core.model.LlmMode
-import com.aldxynnnn.droidpilot.ui.components.SurfaceGroup
+import com.aldxynnnn.droidpilot.ui.components.SpatialGlassSurface
+import com.aldxynnnn.droidpilot.ui.components.SpatialMonoChip
 import com.aldxynnnn.droidpilot.ui.components.TaskStatusBadge
+import com.aldxynnnn.droidpilot.ui.components.formatActionTypeLabel
+import com.aldxynnnn.droidpilot.ui.components.formatCleanSummary
+import com.aldxynnnn.droidpilot.ui.components.formatTaskGoalDisplay
 import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
+import com.aldxynnnn.droidpilot.ui.theme.MonoCaption
+import com.aldxynnnn.droidpilot.ui.theme.MonoLabelMedium
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 
 @Composable
 internal fun TaskSummaryBlock(run: TaskRunEntity) {
+    val colors = DroidPilotTheme.colors
+    val strings = DroidPilotTheme.strings
     val formattedStart = DateFormat.getDateTimeInstance(
         DateFormat.SHORT,
         DateFormat.SHORT,
@@ -51,12 +59,12 @@ internal fun TaskSummaryBlock(run: TaskRunEntity) {
 
     val durationText = run.finishedAt?.let { finished ->
         formatDuration((finished - run.startedAt).coerceAtLeast(0L))
-    } ?: "Running"
+    } ?: strings.inProgressLabel
 
-    SurfaceGroup(modifier = Modifier.fillMaxWidth()) {
+    SpatialGlassSurface(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -66,20 +74,19 @@ internal fun TaskSummaryBlock(run: TaskRunEntity) {
                 TaskStatusBadge(status = run.status)
                 Text(
                     text = formattedStart,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MonoCaption,
+                    color = colors.inkTertiary,
                 )
             }
             Text(
-                text = run.goal,
+                text = formatTaskGoalDisplay(run.goal),
                 style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = colors.inkPrimary,
             )
             Text(
-                text = "${run.stepCount}/${run.maxSteps} steps · $durationText · ${formatMode(run.modeUsed)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = "${strings.stepProgressShort(run.stepCount, run.maxSteps)} · $durationText · ${formatMode(run.modeUsed, strings.language)}",
+                style = MonoCaption,
+                color = colors.inkSecondary,
             )
         }
     }
@@ -92,11 +99,12 @@ internal fun TaskOutcomeBlock(
     onCopyClick: () -> Unit,
 ) {
     val colors = DroidPilotTheme.colors
+    val strings = DroidPilotTheme.strings
     val tone = if (isError) colors.danger else colors.success
 
-    SurfaceGroup(
+    SpatialGlassSurface(
         modifier = Modifier.fillMaxWidth(),
-        borderColor = tone.copy(alpha = 0.4f),
+        borderTint = tone,
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -108,7 +116,7 @@ internal fun TaskOutcomeBlock(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = if (isError) "Failure reason" else "Final output",
+                    text = if (isError) strings.errorDetailsLabel else strings.resultLabel,
                     style = MaterialTheme.typography.titleSmall,
                     color = tone,
                 )
@@ -117,16 +125,16 @@ internal fun TaskOutcomeBlock(
                         imageVector = Icons.Rounded.ContentCopy,
                         contentDescription = null,
                         modifier = Modifier.size(15.dp),
-                        tint = tone,
+                        tint = colors.accent,
                     )
                     Spacer(modifier = Modifier.width(5.dp))
-                    Text("Copy", color = tone, style = MaterialTheme.typography.labelMedium)
+                    Text(strings.copy, color = colors.accent, style = MaterialTheme.typography.labelMedium)
                 }
             }
             Text(
-                text = text,
+                text = formatCleanSummary(text),
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = colors.inkPrimary,
             )
         }
     }
@@ -139,8 +147,10 @@ internal fun StepTimelineRow(
     isLast: Boolean,
 ) {
     val colors = DroidPilotTheme.colors
-    val dotBg = if (step.succeeded) colors.successSoft else colors.dangerSoft
-    val dotFg = if (step.succeeded) colors.success else colors.danger
+    val strings = DroidPilotTheme.strings
+    val dotBg = if (step.succeeded) colors.elevated else colors.dangerSoft
+    val dotFg = if (step.succeeded) colors.inkPrimary else colors.danger
+    val dotBorder = if (step.succeeded) colors.hairline else colors.dangerBorder
 
     Row(
         modifier = Modifier
@@ -153,15 +163,16 @@ internal fun StepTimelineRow(
             modifier = Modifier.fillMaxHeight(),
         ) {
             Surface(
-                modifier = Modifier.size(28.dp),
+                modifier = Modifier.size(26.dp),
                 shape = CircleShape,
                 color = dotBg,
-                border = BorderStroke(1.dp, dotFg.copy(alpha = 0.4f)),
+                border = BorderStroke(1.dp, dotBorder),
+                tonalElevation = 0.dp,
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(
                         text = "${step.stepNumber}",
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MonoLabelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = dotFg,
                     )
@@ -179,7 +190,7 @@ internal fun StepTimelineRow(
             }
         }
 
-        SurfaceGroup(
+        SpatialGlassSurface(
             modifier = Modifier
                 .weight(1f)
                 .padding(bottom = if (isLast) 0.dp else 6.dp),
@@ -193,41 +204,21 @@ internal fun StepTimelineRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Surface(
-                        color = colors.accentSoft,
-                        contentColor = colors.accent,
-                        shape = RoundedCornerShape(6.dp),
-                    ) {
-                        Text(
-                            text = step.actionType.name,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                    Surface(
-                        color = colors.elevated,
-                        shape = RoundedCornerShape(6.dp),
-                    ) {
-                        Text(
-                            text = "${step.durationMs}ms",
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    SpatialMonoChip(text = formatActionTypeLabel(step.actionType, strings.language), accent = true)
+                    SpatialMonoChip(text = "${step.durationMs}ms")
                     if (step.safetyStatus != "ALLOWED") {
+                        val isInfoTag = step.safetyStatus == "SKILL_FAST_LOCAL" ||
+                            step.safetyStatus == "FAST_LOCAL_NORMALIZER" ||
+                            step.safetyStatus == "FAST_LOCAL_POPUP"
                         Surface(
-                            color = colors.warningSoft,
-                            contentColor = colors.warning,
+                            color = if (isInfoTag) colors.elevated else colors.warningSoft,
+                            contentColor = if (isInfoTag) colors.inkSecondary else colors.warning,
                             shape = RoundedCornerShape(6.dp),
                         ) {
                             Text(
-                                text = formatSafetyLabel(step.safetyStatus),
+                                text = formatSafetyLabel(step.safetyStatus, strings.language),
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MonoCaption,
                             )
                         }
                     }
@@ -235,9 +226,9 @@ internal fun StepTimelineRow(
 
                 if (step.thought.isNotBlank()) {
                     Text(
-                        text = step.thought,
+                        text = formatCleanSummary(step.thought),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = colors.inkPrimary,
                     )
                 }
 
@@ -252,24 +243,22 @@ internal fun StepTimelineRow(
                     Text(
                         text = targetInfo,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = colors.inkSecondary,
                     )
                 }
 
                 step.inputText?.takeIf { it.isNotBlank() }?.let { input ->
                     Text(
                         text = "Input: $input",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
+                        style = MonoCaption,
                         color = colors.accent,
                     )
                 }
 
                 Text(
                     text = step.packageName,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MonoCaption,
+                    color = colors.inkTertiary,
                 )
 
                 step.errorMessage?.takeIf { it.isNotBlank() }?.let { err ->
@@ -292,19 +281,24 @@ private fun formatDuration(durationMs: Long): String {
     }
 }
 
-private fun formatMode(mode: LlmMode): String = when (mode) {
-    LlmMode.MANAGED_PROXY -> "Managed Proxy"
-    LlmMode.BYOK_GEMINI -> "BYOK Gemini"
-    LlmMode.BYOK_OPENAI_COMPATIBLE -> "BYOK OpenAI"
+private fun formatMode(mode: LlmMode, language: AppLanguage): String = when (mode) {
+    LlmMode.MANAGED_PROXY -> if (language == AppLanguage.INDONESIAN) "Terkelola" else "Managed"
+    LlmMode.BYOK_GEMINI -> "Gemini"
+    LlmMode.BYOK_OPENAI_COMPATIBLE -> if (language == AppLanguage.INDONESIAN) "API Kustom" else "Custom API"
 }
 
-private fun formatSafetyLabel(status: String): String = when (status) {
-    "CONFIRMED_BY_USER" -> "Approved"
-    "CONFIRMED_KEYWORD_GATE" -> "Safety Gate OK"
-    "FAST_LOCAL_NORMALIZER" -> "Local · Launch"
-    "FAST_LOCAL_POPUP" -> "Local · Pop-up"
-    "BLOCKED", "BLOCKED_APP", "BLOCKED_BY_SAFETY" -> "Blocked"
-    "BLOCKED_STUCK" -> "Stuck Guard"
-    "NEEDS_CONFIRMATION" -> "Needs Approval"
-    else -> status
+private fun formatSafetyLabel(status: String, language: AppLanguage): String {
+    val isIndo = language == AppLanguage.INDONESIAN
+    return when (status) {
+        "CONFIRMED_BY_USER" -> if (isIndo) "Disetujui" else "Approved"
+        "CONFIRMED_KEYWORD_GATE" -> if (isIndo) "Terkonfirmasi" else "Confirmed"
+        "SKILL_FAST_LOCAL" -> if (isIndo) "Putar cepat" else "Fast replay"
+        "SKILL_HEALED" -> if (isIndo) "Dipulihkan AI" else "AI recovered"
+        "FAST_LOCAL_NORMALIZER" -> if (isIndo) "Buka cepat" else "Fast launch"
+        "FAST_LOCAL_POPUP" -> if (isIndo) "Tutup pop-up" else "Dismissed pop-up"
+        "BLOCKED", "BLOCKED_APP", "BLOCKED_BY_SAFETY" -> if (isIndo) "Diblokir" else "Blocked"
+        "BLOCKED_STUCK" -> if (isIndo) "Cegah macet" else "Loop guard"
+        "NEEDS_CONFIRMATION" -> if (isIndo) "Perlu izin" else "Approval needed"
+        else -> status.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
+    }
 }

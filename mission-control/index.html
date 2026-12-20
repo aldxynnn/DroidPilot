@@ -1,29 +1,31 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="id" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0E0F11" />
+    <meta name="theme-color" content="#070A10" />
     <meta
       name="description"
-      content="Read-only loopback debug inspector and recorded trace viewer for DroidPilot."
+      content="Debug Inspector loopback (read-only) untuk memantau Step Trace dan UI Tree DroidPilot."
     />
-    <title>DroidPilot — Debug Inspector</title>
+    <title>DroidPilot — Inspector</title>
     <script>
       (function () {
         try {
-          var saved = localStorage.getItem('droidpilot-inspector-theme');
-          var theme = saved === 'light' || saved === 'dark' ? saved : 'dark';
+          var savedTheme = localStorage.getItem('droidpilot-inspector-theme');
+          var theme = savedTheme === 'light' || savedTheme === 'dark' ? savedTheme : 'dark';
           document.documentElement.setAttribute('data-theme', theme);
           var meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.setAttribute('content', theme === 'light' ? '#F7F6F2' : '#0E0F11');
+          if (meta) meta.setAttribute('content', theme === 'light' ? '#ECF1F8' : '#070A10');
+          var savedLang = localStorage.getItem('droidpilot-inspector-lang');
+          document.documentElement.setAttribute('lang', savedLang === 'en' ? 'en' : 'id');
         } catch (_) {}
       })();
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
   </head>

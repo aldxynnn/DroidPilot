@@ -238,6 +238,10 @@ internal class SkillFastPathExecutor(
                 if (!approved) {
                     FastStepOutcome.Cancelled("Dibatalkan oleh pengguna pada dialog sensitif pasca-aksi.")
                 } else {
+                    dismissedPopupKeys += "${postScreen.screenHash}:${recoveryPlan.pause.targetNodeId}"
+                    postScreen.nodes.forEach { node ->
+                        dismissedPopupKeys += "${postScreen.screenHash}:${node.id}"
+                    }
                     FastStepOutcome.Succeeded(postScreen)
                 }
             }

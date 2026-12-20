@@ -1,10 +1,7 @@
 package com.aldxynnnn.droidpilot.ui.settings
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -22,11 +20,7 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -37,9 +31,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -48,8 +39,12 @@ import com.aldxynnnn.droidpilot.core.model.ConnectionTestResult
 import com.aldxynnnn.droidpilot.core.model.LlmMode
 import com.aldxynnnn.droidpilot.core.model.LlmProviderConfig
 import com.aldxynnnn.droidpilot.ui.components.SectionLabel
-import com.aldxynnnn.droidpilot.ui.components.SurfaceGroup
+import com.aldxynnnn.droidpilot.ui.components.SpatialGlassSurface
+import com.aldxynnnn.droidpilot.ui.components.SpatialSegmentedControl
+import com.aldxynnnn.droidpilot.ui.components.spatialSpecularBorder
 import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
+import com.aldxynnnn.droidpilot.ui.theme.MonoCaption
+import com.aldxynnnn.droidpilot.ui.theme.MonoLabelMedium
 
 @Composable
 internal fun AiProviderSettingsSection(
@@ -67,162 +62,207 @@ internal fun AiProviderSettingsSection(
     onTestConnection: () -> Unit,
 ) {
     val colors = DroidPilotTheme.colors
+    val strings = DroidPilotTheme.strings
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedContainerColor = colors.deepSurface,
         unfocusedContainerColor = colors.deepSurface,
         focusedBorderColor = colors.accent,
         unfocusedBorderColor = colors.hairline,
+        focusedTextColor = colors.inkPrimary,
+        unfocusedTextColor = colors.inkPrimary,
     )
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionLabel("AI Provider")
-        SurfaceGroup(modifier = Modifier.fillMaxWidth()) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionLabel(strings.connectionSection)
+        SpatialGlassSurface(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                HybridSegmentedToggle(
-                    isByokSelected = state.mode.isByok,
+                SpatialSegmentedControl(
+                    options = listOf(false to strings.modeManaged, true to strings.modeCustomApi),
+                    selected = state.mode.isByok,
                     onSelect = onToggleHybridMode,
                 )
 
                 if (!state.mode.isByok) {
-                    OutlinedTextField(
-                        value = state.proxyUrl,
-                        onValueChange = onProxyUrlChanged,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = fieldColors,
-                        label = { Text("Worker Proxy URL") },
-                        placeholder = { Text("https://droidpilot-proxy.<subdomain>.workers.dev") },
-                        singleLine = true,
-                        trailingIcon = {
-                            IconButton(onClick = onResetProxyUrl) {
-                                Icon(Icons.Rounded.Refresh, contentDescription = "Reset default URL")
-                            }
-                        },
-                    )
-                    val shortDeviceId = state.deviceId.take(8).ifBlank { "initializing" }
-                    val quotaText = state.remainingDailyQuota?.let { " · $it left today" }.orEmpty()
-                    Text(
-                        text = "Device ID: $shortDeviceId$quotaText",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = state.mode == LlmMode.BYOK_GEMINI,
-                            onClick = { onSelectByokProvider(LlmMode.BYOK_GEMINI) },
-                            label = { Text("Google Gemini") },
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = strings.proxyUrlLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.inkSecondary,
                         )
-                        FilterChip(
-                            selected = state.mode == LlmMode.BYOK_OPENAI_COMPATIBLE,
-                            onClick = { onSelectByokProvider(LlmMode.BYOK_OPENAI_COMPATIBLE) },
-                            label = { Text("OpenAI-Compatible") },
+                        OutlinedTextField(
+                            value = state.proxyUrl,
+                            onValueChange = onProxyUrlChanged,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = fieldColors,
+                            placeholder = { Text("https://droidpilot-proxy.<subdomain>.workers.dev") },
+                            singleLine = true,
+                            trailingIcon = {
+                                IconButton(onClick = onResetProxyUrl) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = "Reset default URL",
+                                        tint = colors.inkSecondary,
+                                    )
+                                }
+                            },
                         )
                     }
-                    OutlinedTextField(
-                        value = state.apiKey,
-                        onValueChange = onApiKeyChanged,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = fieldColors,
-                        label = {
-                            Text(
-                                when {
-                                    state.mode == LlmMode.BYOK_GEMINI -> "Gemini API Key"
-                                    LlmProviderConfig.isLocalEmulatorEndpoint(state.baseUrl) ->
-                                        "API Key (optional for local host)"
-                                    else -> "Provider API Key"
-                                },
-                            )
-                        },
-                        supportingText = { Text("Encrypted via Android Keystore (AES-256-GCM)") },
-                        singleLine = true,
-                        visualTransformation = if (apiKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                        trailingIcon = {
-                            IconButton(onClick = onToggleApiKeyVisibility) {
-                                Icon(
-                                    imageVector = if (apiKeyVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                    contentDescription = "Toggle API key visibility",
-                                )
-                            }
-                        },
+
+                    val shortDeviceId = state.deviceId.take(8).ifBlank { "..." }
+                    val quotaText = state.remainingDailyQuota?.let { " · $it${strings.leftTodaySuffix}" }.orEmpty()
+                    Text(
+                        text = "${strings.deviceIdPrefix}$shortDeviceId$quotaText",
+                        style = MonoCaption,
+                        color = colors.inkSecondary,
                     )
-                    if (state.mode == LlmMode.BYOK_OPENAI_COMPATIBLE) {
-                        OutlinedTextField(
-                            value = state.baseUrl,
-                            onValueChange = onBaseUrlChanged,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = fieldColors,
-                            label = { Text("Base URL") },
-                            placeholder = { Text(LlmProviderConfig.EMULATOR_OLLAMA_BASE_URL) },
-                            singleLine = true,
+                } else {
+                    SpatialSegmentedControl(
+                        options = listOf(
+                            LlmMode.BYOK_GEMINI to "Google Gemini",
+                            LlmMode.BYOK_OPENAI_COMPATIBLE to "OpenAI-Compatible",
+                        ),
+                        selected = state.mode,
+                        onSelect = onSelectByokProvider,
+                    )
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = when {
+                                state.mode == LlmMode.BYOK_GEMINI -> "Gemini API Key"
+                                LlmProviderConfig.isLocalEmulatorEndpoint(state.baseUrl) ->
+                                    "API Key (optional for local host)"
+                                else -> "Provider API Key"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.inkSecondary,
                         )
+                        OutlinedTextField(
+                            value = state.apiKey,
+                            onValueChange = onApiKeyChanged,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = fieldColors,
+                            placeholder = { Text("Paste API key") },
+                            supportingText = {
+                                Text(
+                                    text = "Encrypted via Android Keystore (AES-256-GCM)",
+                                    style = MonoCaption,
+                                    color = colors.inkTertiary,
+                                )
+                            },
+                            singleLine = true,
+                            visualTransformation = if (apiKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = onToggleApiKeyVisibility) {
+                                    Icon(
+                                        imageVector = if (apiKeyVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = "Toggle API key visibility",
+                                        tint = colors.inkSecondary,
+                                    )
+                                }
+                            },
+                        )
+                    }
+
+                    if (state.mode == LlmMode.BYOK_OPENAI_COMPATIBLE) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Base URL",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.inkSecondary,
+                            )
+                            OutlinedTextField(
+                                value = state.baseUrl,
+                                onValueChange = onBaseUrlChanged,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = fieldColors,
+                                placeholder = { Text(LlmProviderConfig.EMULATOR_OLLAMA_BASE_URL) },
+                                singleLine = true,
+                            )
+                        }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             item {
-                                AssistChip(
-                                    onClick = onApplyEmulatorOllamaPreset,
-                                    label = { Text("Emulator Ollama", style = MaterialTheme.typography.labelSmall) },
-                                )
+                                PresetGlassChip("Emulator Ollama", onApplyEmulatorOllamaPreset)
                             }
                             item {
-                                AssistChip(
-                                    onClick = { onBaseUrlChanged(LlmProviderConfig.DEFAULT_OPENAI_BASE_URL) },
-                                    label = { Text("Groq Cloud", style = MaterialTheme.typography.labelSmall) },
-                                )
+                                PresetGlassChip("Groq Cloud") {
+                                    onBaseUrlChanged(LlmProviderConfig.DEFAULT_OPENAI_BASE_URL)
+                                    if (state.modelName == LlmProviderConfig.EMULATOR_OLLAMA_MODEL) {
+                                        onModelNameChanged(LlmProviderConfig.DEFAULT_OPENAI_MODEL)
+                                    }
+                                }
                             }
                         }
                     }
-                    OutlinedTextField(
-                        value = state.modelName,
-                        onValueChange = onModelNameChanged,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = fieldColors,
-                        label = { Text("Model") },
-                        singleLine = true,
-                    )
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Model",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.inkSecondary,
+                        )
+                        OutlinedTextField(
+                            value = state.modelName,
+                            onValueChange = onModelNameChanged,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = fieldColors,
+                            singleLine = true,
+                        )
+                    }
                     val presets = if (state.mode == LlmMode.BYOK_GEMINI) {
-                        listOf("gemini-2.5-flash", "gemini-2.5-pro")
+                        listOf("gemini-3.8-flash", "gemini-3-flash-preview", "gemini-2.5-flash")
                     } else {
                         listOf("openai/gpt-oss-20b", "qwen2.5:7b", "llama-3.3-70b-versatile")
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(presets) { preset ->
-                            AssistChip(
-                                onClick = { onModelNameChanged(preset) },
-                                label = { Text(preset, style = MaterialTheme.typography.labelSmall) },
-                            )
+                            PresetGlassChip(preset) { onModelNameChanged(preset) }
                         }
                     }
                 }
 
-                Button(
+                Surface(
                     onClick = onTestConnection,
                     enabled = state.connectionTestState !is ConnectionTestUiState.Testing,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(44.dp),
+                        .height(46.dp),
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.accent,
-                        contentColor = colors.onAccent,
-                    ),
+                    color = colors.accent,
+                    tonalElevation = 0.dp,
                 ) {
-                    if (state.connectionTestState is ConnectionTestUiState.Testing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = colors.onAccent,
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Testing connection...")
-                    } else {
-                        Text("Test connection", fontWeight = FontWeight.SemiBold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        if (state.connectionTestState is ConnectionTestUiState.Testing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = colors.onAccent,
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = strings.testingConnection,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.onAccent,
+                            )
+                        } else {
+                            Text(
+                                text = strings.testConnection,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.onAccent,
+                            )
+                        }
                     }
                 }
 
@@ -235,50 +275,23 @@ internal fun AiProviderSettingsSection(
 }
 
 @Composable
-private fun HybridSegmentedToggle(
-    isByokSelected: Boolean,
-    onSelect: (useByok: Boolean) -> Unit,
+private fun PresetGlassChip(
+    label: String,
+    onClick: () -> Unit,
 ) {
     val colors = DroidPilotTheme.colors
     Surface(
+        onClick = onClick,
+        shape = CircleShape,
         color = colors.elevated,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, colors.hairline),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            SegmentedOption("Managed Proxy", !isByokSelected, { onSelect(false) }, Modifier.weight(1f))
-            SegmentedOption("BYOK", isByokSelected, { onSelect(true) }, Modifier.weight(1f))
-        }
-    }
-}
-
-@Composable
-private fun SegmentedOption(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = DroidPilotTheme.colors
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(9.dp))
-            .background(if (selected) colors.surface else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(vertical = 9.dp),
-        contentAlignment = Alignment.Center,
+        border = spatialSpecularBorder(),
+        tonalElevation = 0.dp,
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) colors.accent else MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MonoLabelMedium,
+            color = colors.inkSecondary,
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
         )
     }
 }
@@ -298,9 +311,10 @@ private fun ConnectionResultBanner(result: ConnectionTestResult) {
     Surface(
         color = bg,
         contentColor = fg,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, fg.copy(alpha = 0.3f)),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, fg.copy(alpha = 0.35f)),
         modifier = Modifier.fillMaxWidth(),
+        tonalElevation = 0.dp,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),

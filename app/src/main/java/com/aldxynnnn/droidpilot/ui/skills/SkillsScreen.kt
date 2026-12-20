@@ -1,20 +1,16 @@
 package com.aldxynnnn.droidpilot.ui.skills
 
 import android.content.Intent
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -25,7 +21,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -46,7 +41,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aldxynnnn.droidpilot.core.data.local.dao.SkillWithSteps
 import com.aldxynnnn.droidpilot.core.model.AgentState
 import com.aldxynnnn.droidpilot.service.AgentForegroundService
-import com.aldxynnnn.droidpilot.ui.components.SurfaceGroup
+import com.aldxynnnn.droidpilot.ui.components.SpatialCircleButton
+import com.aldxynnnn.droidpilot.ui.components.SpatialGlassSurface
+import com.aldxynnnn.droidpilot.ui.components.spatialSpecularBorder
 import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
 import com.aldxynnnn.droidpilot.util.PermissionChecker
 import com.aldxynnnn.droidpilot.util.copyTextToClipboard
@@ -63,6 +60,7 @@ fun SkillsScreen(
     val haptic = LocalHapticFeedback.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = DroidPilotTheme.colors
+    val strings = DroidPilotTheme.strings
 
     var showAddSheet by rememberSaveable { mutableStateOf(false) }
     var selectedSkillId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -88,15 +86,15 @@ fun SkillsScreen(
         viewModel.refreshPermissions()
         when {
             !freshPerms.accessibilityEnabled ->
-                onShowMessage("Enable Accessibility Service before recording a skill.")
+                onShowMessage(strings.enableAccessibilityFirstToast)
             !freshPerms.overlayGranted ->
-                onShowMessage("Enable Display Over Other Apps to show recording controls.")
+                onShowMessage(strings.enableOverlayFirstToast)
             else -> {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 AgentForegroundService.startSkillRecording(context)
                     .onSuccess { context.minimizeAppToBackground() }
                     .onFailure { err ->
-                        onShowMessage("Could not start skill recording: ${err.message ?: err.javaClass.simpleName}")
+                        onShowMessage("Could not start recording: ${err.message ?: err.javaClass.simpleName}")
                     }
             }
         }
@@ -107,9 +105,9 @@ fun SkillsScreen(
         viewModel.refreshPermissions()
         when {
             !freshPerms.accessibilityEnabled ->
-                onShowMessage("Enable Accessibility Service first.")
+                onShowMessage(strings.enableAccessibilityFirstToast)
             !freshPerms.overlayGranted ->
-                onShowMessage("Enable Display Over Other Apps first.")
+                onShowMessage(strings.enableOverlayFirstToast)
             else -> {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 AgentForegroundService.startSkillReplay(
@@ -119,7 +117,7 @@ fun SkillsScreen(
                 ).onSuccess {
                     context.minimizeAppToBackground()
                 }.onFailure { err ->
-                    onShowMessage("Could not start skill replay: ${err.message ?: err.javaClass.simpleName}")
+                    onShowMessage("Could not run skill: ${err.message ?: err.javaClass.simpleName}")
                 }
             }
         }
@@ -187,7 +185,7 @@ fun SkillsScreen(
                     targetPackage = draft.targetPackage,
                     steps = editedSteps,
                     onSaved = { savedName ->
-                        onShowMessage("Saved '$savedName' for deterministic replay.")
+                        onShowMessage("Saved '$savedName'.")
                     },
                 )
             },
@@ -208,7 +206,7 @@ fun SkillsScreen(
                     putExtra(Intent.EXTRA_SUBJECT, "DroidPilot Skill: $skillName")
                     putExtra(Intent.EXTRA_TEXT, jsonText)
                 }
-                runCatching { context.startActivity(Intent.createChooser(shareIntent, "Share Skill JSON")) }
+                runCatching { context.startActivity(Intent.createChooser(shareIntent, "Share skill")) }
             },
             onDismiss = { exportedSkillDialog = null },
         )
@@ -240,71 +238,96 @@ fun SkillsScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Skills", style = MaterialTheme.typography.headlineSmall)
                 Text(
-                    text = "Local replay with AI self-healing",
+                    text = strings.skillsTitle,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = colors.inkPrimary,
+                )
+                Text(
+                    text = if (state.skills.isEmpty()) {
+                        strings.skillsEmptySubtitle
+                    } else {
+                        strings.skillsSavedCount(state.skills.size)
+                    },
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = colors.inkSecondary,
                 )
             }
-            Surface(
+            SpatialCircleButton(
                 onClick = { showAddSheet = true },
-                modifier = Modifier.size(40.dp),
-                shape = CircleShape,
-                color = colors.surface,
-                border = BorderStroke(1.dp, colors.hairline),
+                size = 40.dp,
+                emphasized = true,
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = "Add or record skill",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "Add skill",
+                    tint = colors.accent,
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
-        HorizontalDivider(color = colors.hairline)
 
         if (state.skills.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 32.dp),
+                    .padding(horizontal = 24.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Bolt,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(32.dp),
-                    )
-                    Text("No skills saved yet", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = "Record a workflow once to replay it locally with zero LLM calls, or import a JSON skill.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
+                SpatialGlassSurface(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        SpatialCircleButton(
                             onClick = ::startRecording,
                             enabled = !isAgentBusy,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+                            size = 48.dp,
+                            emphasized = true,
                         ) {
-                            Text("Record skill")
+                            Icon(
+                                imageVector = Icons.Rounded.Bolt,
+                                contentDescription = null,
+                                tint = colors.accent,
+                                modifier = Modifier.size(24.dp),
+                            )
                         }
-                        OutlinedButton(
-                            onClick = { showImportDialog = true },
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, colors.hairline),
+                        Text(
+                            text = strings.skillsEmptyTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.inkPrimary,
+                        )
+                        Text(
+                            text = strings.skillsEmptyBody,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.inkSecondary,
+                            textAlign = TextAlign.Center,
+                        )
+                        Row(
+                            modifier = Modifier.padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text("Import JSON")
+                            Button(
+                                onClick = ::startRecording,
+                                enabled = !isAgentBusy,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.accent,
+                                    contentColor = colors.onAccent,
+                                ),
+                            ) {
+                                Text(strings.recordSkill)
+                            }
+                            OutlinedButton(
+                                onClick = { showImportDialog = true },
+                                shape = RoundedCornerShape(12.dp),
+                                border = spatialSpecularBorder(),
+                            ) {
+                                Text(strings.importJson, color = colors.inkPrimary)
+                            }
                         }
                     }
                 }
@@ -312,10 +335,11 @@ fun SkillsScreen(
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 item {
-                    SurfaceGroup(modifier = Modifier.fillMaxWidth()) {
+                    SpatialGlassSurface(modifier = Modifier.fillMaxWidth()) {
                         state.skills.forEachIndexed { index, skillWithSteps ->
                             SkillListRow(
                                 skillWithSteps = skillWithSteps,

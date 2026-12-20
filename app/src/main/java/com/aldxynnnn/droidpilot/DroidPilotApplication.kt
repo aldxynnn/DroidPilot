@@ -28,6 +28,8 @@ class DroidPilotApplication : Application() {
                 .onFailure { Log.e(TAG, "Failed to seed default routines", it) }
             runCatching { container.database.seedDefaultSkillsIfEmpty() }
                 .onFailure { Log.e(TAG, "Failed to seed default skills", it) }
+            runCatching { container.database.taskRunDao().markOrphanedRunningAsCancelled(System.currentTimeMillis()) }
+                .onFailure { Log.e(TAG, "Failed to clean orphaned running tasks", it) }
         }
     }
 

@@ -8,22 +8,28 @@ DroidPilot executes multi-step tasks across Android apps using `AccessibilitySer
 
 | Surface | Link | Notes |
 | --- | --- | --- |
-| **Android APK (`v1.0.0`)** | [Download from GitHub Releases](https://github.com/aldxynnn/DroidPilot/releases/tag/v1.0.0) | Android 10+ (API 29+). Debug-signed evaluation APK (includes offline Debug Mock AI mode). On Android 13+, sideloaded APKs require manually enabling **Allow restricted settings** in App Info before turning on AccessibilityService. |
-| **Web Debug Inspector** | [droidpilot-mission-control.vercel.app](https://droidpilot-mission-control.vercel.app) | Read-only trace inspector and **Recorded Sample Trace (Demo Mode)** viewer with Dark/Light themes. Connects strictly to `ws://127.0.0.1:8765` via `adb forward` with a 192-bit session token; cannot execute actions or approve SafetyGuard prompts remotely. |
+| **Android APK (`v1.1.0`)** | [Download from GitHub Releases](https://github.com/aldxynnn/DroidPilot/releases/tag/v1.1.0) | Android 10+ (API 29+). Debug-signed evaluation APK connected to the live Managed Proxy (`gemini-3.8-flash` + Groq failover) with BYOK Gemini/OpenAI-compatible support. On Android 13+, sideloaded APKs require enabling **Allow restricted settings** in App Info before turning on AccessibilityService. |
+| **Web Debug Inspector** | [droidpilot-mission-control.vercel.app](https://droidpilot-mission-control.vercel.app) | Read-only trace inspector with Dual-Mode Dark/Light parity and **Bahasa Indonesia / English** toggle (`ID`/`EN`). Connects strictly to `ws://127.0.0.1:8765` via `adb forward` with a 192-bit session token; cannot execute actions or approve SafetyGuard prompts remotely. |
 
 ## Screenshots
 
-### Android App (Real Emulator Captures, API 37)
+### Android App (Real Non-Mock Emulator Captures, API 37)
 
-| Command Hub | Semantic Skills | Settings & Security | Floating HUD (Active Run) |
+| Home (Dark Mode) | Home (Light Mode · Real Run Result) | Assist Overlay (Voice Stage) | Floating HUD (Active Run) |
 | :---: | :---: | :---: | :---: |
-| ![Command Hub](docs/screenshots/android-command-hub.png) | ![Semantic Skills](docs/screenshots/android-skills.png) | ![Settings](docs/screenshots/android-settings.png) | ![Floating HUD over Settings](docs/screenshots/android-floating-hud.png) |
+| ![Home Dark Mode](docs/screenshots/android-command-hub.png) | ![Home Light Mode](docs/screenshots/android-command-hub-light.png) | ![Assist Overlay](docs/screenshots/android-assist-overlay.png) | ![Floating HUD](docs/screenshots/android-floating-hud.png) |
+
+| Semantic Skills | History (Date-Grouped) | Task Detail (Real AI Trace) | Settings (Dual-Mode & ID/EN) |
+| :---: | :---: | :---: | :---: |
+| ![Semantic Skills](docs/screenshots/android-skills.png) | ![History](docs/screenshots/android-history.png) | ![Task Detail](docs/screenshots/android-task-detail.png) | ![Settings](docs/screenshots/android-settings.png) |
+
+> **Real Demo Recording:** See [`droidpilot-real-demo.mp4`](https://github.com/aldxynnn/DroidPilot/releases/tag/v1.1.0) attached to the `v1.1.0` release — an unedited real-AI run (Mock AI **OFF**) navigating Android Settings to **Battery & charging** (`100% Charged, Battery Saver Off`) in 5 steps (~7s active execution).
 
 ### Web Debug Inspector (Read-Only Telemetry & Recorded Sample Trace)
 
-| SafetyGuard Keyword Gate Pause & Compressed UI Tree | Vision Set-of-Mark Fallback (0-Node WebView) |
-| :---: | :---: |
-| ![Web Debug Inspector](docs/screenshots/web-debug-inspector.png) | ![Web Debug Inspector Vision Fallback](docs/screenshots/web-debug-inspector-vision.png) |
+| Sample Trace · SafetyGuard & UI Tree | Live ADB Setup (Dark Mode) | Live ADB Setup (Light Mode) |
+| :---: | :---: | :---: |
+| ![Web Debug Inspector Sample Trace](docs/screenshots/web-debug-inspector.png) | ![Web Debug Inspector Live Dark](docs/screenshots/web-debug-inspector-live-dark.png) | ![Web Debug Inspector Live Light](docs/screenshots/web-debug-inspector-live-light.png) |
 
 ## How It Works
 
@@ -97,19 +103,15 @@ npx wrangler deploy
 
 ## Verification Summary
 
-Latest local run of `./gradlew :core:model:test testDebugUnitTest :app:lintDebug :app:assembleDebug` passed with **118 unit tests passing (0 failures, 0 errors, 0 skipped)** and 0 lint errors:
+Latest local run passed all unit tests across all modules (**0 failures, 0 errors, 0 skipped**) plus live non-mock E2E verification on Android API 37 emulator (`Web_Clean_Phone`) against the deployed Cloudflare Worker proxy (`https://droidpilot-proxy.aldxynnn.workers.dev`):
 
-| Module | Unit Tests | Notes |
+| Check | Result | Notes |
 | --- | :---: | --- |
-| `:core:model` | 4 | Pure Kotlin contracts & skill parameter utilities |
-| `:core:accessibility` | 25 | UI tree compression, semantic matching, gesture/click resolution, SoM annotator |
-| `:core:safety` | 15 | Blocklist, sensitive keyword gate, step budget, stuck detector |
-| `:core:agent` | 61 | Orchestrator, LLM client/parser, recovery helpers, skill replay, vision policy, `AgentRegressionSuiteTest` (6 tests / 18 deterministic scenarios) |
-| `:core:data` | 4 | Skill JSON codec (Schema v1) & persistence helpers |
-| `:app` | 9 | Read-only Debug Bridge protocol & voice dictation helpers |
-| **Total** | **118** | **0 failures, 0 errors, 0 skipped** |
-
-`mission-control` passes `npm run typecheck && npm run build` and `proxy` passes `npm run typecheck`.
+| Android unit tests (`testDebugUnitTest`) | Pass | All modules (`:core:model`, `:core:accessibility`, `:core:safety`, `:core:agent`, `:core:data`, `:app`) incl. regression tests for launcher filtering, popup false-positives, and WebSocket `timestamp` serialization |
+| Web Debug Inspector (`mission-control`) | Pass | `tsc --noEmit && vite build` (0 errors); visually verified Desktop `1440×900` & Mobile `375×812` in Dark/Light & `ID`/`EN` |
+| Cloudflare Worker Proxy (`proxy`) | Pass | `tsc --noEmit` & live deployed (`gemini-3.8-flash` `thinkingLevel: LOW` + 60s circuit-breaker failover to Groq `openai/gpt-oss-20b` with `reasoning_effort: low`, `2048` max tokens) |
+| Real Non-Mock AI E2E (`Mock AI` OFF) | Pass | Task *"Buka Setelan, cek persentase dan penggunaan baterai, lalu rangkum singkat."* completed **`DONE`** in **5 steps** (`"Baterai 100%, terisi penuh, Battery Saver mati"`) with steps `2–5` running in **453ms–701ms** each |
+| Live ADB Loopback Bridge (`127.0.0.1:8765`) | Pass | Authenticated RFC 6455 handshake returning real `HELLO`, `PONG`, and live `UI_TREE_SNAPSHOT` (**35 nodes**) |
 
 ## License
 

@@ -4,9 +4,13 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.aldxynnnn.droidpilot.bridge.MissionControlBridge
+import com.aldxynnnn.droidpilot.bridge.MissionControlBridgeStatus
 import com.aldxynnnn.droidpilot.core.agent.AgentOrchestrator
 import com.aldxynnnn.droidpilot.core.agent.AgentRunUiState
 import com.aldxynnnn.droidpilot.core.data.local.dao.RoutineDao
+import com.aldxynnnn.droidpilot.core.data.local.dao.SkillDao
+import com.aldxynnnn.droidpilot.core.data.local.dao.SkillWithSteps
 import com.aldxynnnn.droidpilot.core.data.local.dao.TaskRunDao
 import com.aldxynnnn.droidpilot.core.data.local.entity.RoutineEntity
 import com.aldxynnnn.droidpilot.core.data.local.entity.TaskRunEntity
@@ -20,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -28,7 +33,9 @@ data class CommandHubUiState(
     val permissions: DevicePermissionsState = DevicePermissionsState(),
     val settings: AppSettings = AppSettings(),
     val routines: List<RoutineEntity> = emptyList(),
+    val skills: List<SkillWithSteps> = emptyList(),
     val latestTaskRun: TaskRunEntity? = null,
+    val bridgeStatus: MissionControlBridgeStatus = MissionControlBridgeStatus(),
     val agentRunState: AgentRunUiState = AgentRunUiState(),
 ) {
     val effectiveRemainingQuota: Int?
@@ -39,8 +46,10 @@ class CommandHubViewModel(
     private val appContext: Context,
     settingsRepository: SettingsRepository,
     routineDao: RoutineDao,
+    skillDao: SkillDao,
     taskRunDao: TaskRunDao,
     private val agentOrchestrator: AgentOrchestrator,
+    missionControlBridge: MissionControlBridge? = null,
 ) : ViewModel() {
 
     private val commandTextFlow = MutableStateFlow("")
@@ -50,7 +59,7 @@ class CommandHubViewModel(
         refreshPermissions()
     }
 
-    private val baseStateFlow = combine(
+    private val coreStateFlow = combine(
         commandTextFlow,
         permissionsFlow,
         settingsRepository.settingsFlow,
@@ -66,11 +75,23 @@ class CommandHubViewModel(
         )
     }
 
-    val uiState: StateFlow<CommandHubUiState> = combine(
-        baseStateFlow,
+    private val liveSignalsFlow = combine(
+        skillDao.observeAllSkillsWithSteps(),
+        missionControlBridge?.status ?: flowOf(MissionControlBridgeStatus()),
         agentOrchestrator.uiState,
-    ) { baseState, agentRunState ->
-        baseState.copy(agentRunState = agentRunState)
+    ) { skills, bridgeStatus, agentRunState ->
+        Triple(skills, bridgeStatus, agentRunState)
+    }
+
+    val uiState: StateFlow<CommandHubUiState> = combine(
+        coreStateFlow,
+        liveSignalsFlow,
+    ) { baseState, (skills, bridgeStatus, agentRunState) ->
+        baseState.copy(
+            skills = skills,
+            bridgeStatus = bridgeStatus,
+            agentRunState = agentRunState,
+        )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
@@ -108,8 +129,10 @@ class CommandHubViewModel(
         private val appContext: Context,
         private val settingsRepository: SettingsRepository,
         private val routineDao: RoutineDao,
+        private val skillDao: SkillDao,
         private val taskRunDao: TaskRunDao,
         private val agentOrchestrator: AgentOrchestrator,
+        private val missionControlBridge: MissionControlBridge? = null,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -117,8 +140,10 @@ class CommandHubViewModel(
                 appContext = appContext.applicationContext,
                 settingsRepository = settingsRepository,
                 routineDao = routineDao,
+                skillDao = skillDao,
                 taskRunDao = taskRunDao,
                 agentOrchestrator = agentOrchestrator,
+                missionControlBridge = missionControlBridge,
             ) as T
         }
     }

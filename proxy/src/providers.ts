@@ -3,6 +3,7 @@ import {
   DEFAULT_GEMINI_MODEL,
   DEFAULT_GROQ_MODEL,
   DEFAULT_WORKER_RETRY_DELAY_MS,
+  GEMINI_COOLDOWN_MS,
   GEMINI_TIMEOUT_MS,
   GROQ_CHAT_COMPLETIONS_URL,
   MAX_HISTORY_STEPS,
@@ -27,10 +28,10 @@ Your job is to complete the user's goal step by step by observing the current An
 RULES:
 1. Output ONLY valid raw JSON matching this schema:
    {"thought": string, "action": "OPEN_APP"|"CLICK"|"TYPE"|"SCROLL_DOWN"|"SCROLL_UP"|"BACK"|"HOME"|"WAIT"|"ASK_CONFIRMATION"|"DONE"|"FAIL", "targetNodeId": int|null, "text": string|null, "requiresConfirmation": boolean}
-2. Never wrap JSON in markdown code fences or add extra commentary.
+2. Keep "thought" concise (under 15 words) for low latency. Never wrap JSON in markdown code fences.
 3. Only reference a targetNodeId that exists in the current "nodes" array.
 4. SAFETY FIRST: Before clicking any button related to payments, transfers, checkout, placing orders, sending messages/emails, deleting data, or changing security settings, you MUST return action "ASK_CONFIRMATION" (or set "requiresConfirmation": true) and explain clearly in "text" what will happen.
-5. LOOP RECOVERY: If the previous 2 steps did not change the screenHash, do NOT repeat the exact same action. Try scrolling, going BACK, or return "FAIL" with a clear reason.
+5. NAVIGATION & LOOP RECOVERY: If you are on a sub-page of an app (e.g., has a Back/Navigate up button like Modes, Connected devices, or Do Not Disturb) and the target menu is not visible, press "BACK" immediately — do NOT alternate SCROLL_DOWN and SCROLL_UP on the same sub-page. Repeat BACK until you reach the main menu. If the previous 2 steps did not change screenHash, do NOT repeat the exact same action.
 6. When the goal is achieved, return action "DONE" with a clear, concise summary in "text" (in the same language as the user's goal).`;
 
 export const VISION_SYSTEM_PROMPT = `You are DroidPilot Vision Set-of-Mark (SoM) Fallback Agent for Android.
@@ -179,6 +180,8 @@ function isGroqVisionCapableModel(model: string): boolean {
   );
 }
 
+let geminiCooldownUntilMs = 0;
+
 export async function planWithMultiProviderFailover(params: {
   geminiApiKey?: string;
   geminiModel: string;
@@ -189,11 +192,13 @@ export async function planWithMultiProviderFailover(params: {
   textOnlyUserPrompt: string;
   visionImageBase64?: string;
   visionMimeType?: string;
-}): Promise<{ action: AgentActionPayload; provider: "gemini" | "groq" }> {
+}): Promise<{ action: AgentActionPayload; provider: "gemini" | "groq"; fallbackReason?: string }> {
   const { geminiApiKey, geminiModel, groqApiKey, groqModel, visionSystemPrompt, visionUserPrompt, textOnlyUserPrompt, visionImageBase64, visionMimeType } = params;
   const hasVisionImage = Boolean(visionImageBase64);
+  const now = Date.now();
+  const skipGeminiForCooldown = Boolean(groqApiKey) && !hasVisionImage && now < geminiCooldownUntilMs;
 
-  if (geminiApiKey) {
+  if (geminiApiKey && !skipGeminiForCooldown) {
     try {
       const action = await callGeminiPlanner(
         geminiApiKey,
@@ -203,9 +208,17 @@ export async function planWithMultiProviderFailover(params: {
         visionImageBase64,
         visionMimeType,
       );
+      geminiCooldownUntilMs = 0;
       return { action, provider: "gemini" };
     } catch (err) {
+      const isTransientOutage =
+        (err instanceof UpstreamHttpError && (err.status === 429 || err.status === 503)) ||
+        (err instanceof Error && /timeout|abort|high demand/i.test(err.message));
+      if (isTransientOutage) {
+        geminiCooldownUntilMs = Date.now() + GEMINI_COOLDOWN_MS;
+      }
       if (groqApiKey) {
+        const fallbackReason = err instanceof Error ? err.message.slice(0, 120) : "gemini_error";
         const canGroqUseVision = hasVisionImage && isGroqVisionCapableModel(groqModel);
         const action = await callGroqPlanner(
           groqApiKey,
@@ -215,7 +228,7 @@ export async function planWithMultiProviderFailover(params: {
           canGroqUseVision ? visionImageBase64 : undefined,
           canGroqUseVision ? visionMimeType : undefined,
         );
-        return { action, provider: "groq" };
+        return { action, provider: "groq", fallbackReason };
       }
       throw err;
     }
@@ -231,7 +244,11 @@ export async function planWithMultiProviderFailover(params: {
       canGroqUseVision ? visionImageBase64 : undefined,
       canGroqUseVision ? visionMimeType : undefined,
     );
-    return { action, provider: "groq" };
+    return {
+      action,
+      provider: "groq",
+      fallbackReason: skipGeminiForCooldown ? "gemini_cooldown_active" : undefined,
+    };
   }
 
   throw new Error("Tidak ada provider LLM yang terkonfigurasi.");
@@ -251,34 +268,64 @@ async function callGeminiPlanner(
     userParts.push({ inline_data: { mime_type: visionMimeType ?? "image/jpeg", data: visionImageBase64 } });
   }
 
-  const response = await fetch(endpoint, {
-    method: "POST",
-    signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
-    headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-    body: JSON.stringify({
-      system_instruction: { parts: [{ text: systemPrompt }] },
-      contents: [{ role: "user", parts: userParts }],
-      generationConfig: { temperature: 0.1, responseMimeType: "application/json", responseSchema: AGENT_ACTION_RESPONSE_SCHEMA },
-    }),
-  });
+  let includeThinkingLow = model.trim().toLowerCase().startsWith("gemini-3");
+  while (true) {
+    const generationConfig: Record<string, unknown> = {
+      temperature: 0.1,
+      responseMimeType: "application/json",
+      responseSchema: AGENT_ACTION_RESPONSE_SCHEMA,
+    };
+    if (includeThinkingLow) {
+      generationConfig.thinkingConfig = { thinkingLevel: "LOW" };
+    }
 
-  const rawBodyText = await response.text().catch(() => "");
-  let data: GeminiResponsePayload | null = null;
-  try {
-    data = rawBodyText ? (JSON.parse(rawBodyText) as GeminiResponsePayload) : null;
-  } catch {
-    data = null;
+    const response = await fetch(endpoint, {
+      method: "POST",
+      signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({
+        system_instruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: "user", parts: userParts }],
+        generationConfig,
+      }),
+    });
+
+    const rawBodyText = await response.text().catch(() => "");
+    let data: GeminiResponsePayload | null = null;
+    try {
+      data = rawBodyText ? (JSON.parse(rawBodyText) as GeminiResponsePayload) : null;
+    } catch {
+      data = null;
+    }
+
+    if (
+      response.status === 400 &&
+      includeThinkingLow &&
+      /thinkingconfig|thinkinglevel/i.test(rawBodyText)
+    ) {
+      includeThinkingLow = false;
+      continue;
+    }
+
+    if (!response.ok) {
+      const upstreamMsg = data?.error?.message ?? `Gemini API HTTP ${response.status}`;
+      throw new UpstreamHttpError(upstreamMsg, response.status, resolveRetryDelayMs(response.headers.get("Retry-After"), upstreamMsg || rawBodyText));
+    }
+
+    const parts = data?.candidates?.[0]?.content?.parts ?? [];
+    const rawText = parts.filter((part) => part.thought !== true && typeof part.text === "string").map((part) => part.text ?? "").join("\n").trim();
+    if (!rawText) throw new Error("Gemini API tidak mengembalikan konten teks aksi.");
+    return parseAndValidateAgentAction(rawText);
   }
+}
 
-  if (!response.ok) {
-    const upstreamMsg = data?.error?.message ?? `Gemini API HTTP ${response.status}`;
-    throw new UpstreamHttpError(upstreamMsg, response.status, resolveRetryDelayMs(response.headers.get("Retry-After"), upstreamMsg || rawBodyText));
-  }
-
-  const parts = data?.candidates?.[0]?.content?.parts ?? [];
-  const rawText = parts.filter((part) => part.thought !== true && typeof part.text === "string").map((part) => part.text ?? "").join("\n").trim();
-  if (!rawText) throw new Error("Gemini API tidak mengembalikan konten teks aksi.");
-  return parseAndValidateAgentAction(rawText);
+function isReasoningOpenAiModel(model: string): boolean {
+  const normalized = model.trim().toLowerCase();
+  return (
+    normalized.includes("gpt-oss") ||
+    normalized.includes("deepseek-r1") ||
+    normalized.includes("qwen3")
+  );
 }
 
 async function callGroqPlanner(
@@ -290,10 +337,25 @@ async function callGroqPlanner(
   visionMimeType?: string,
 ): Promise<AgentActionPayload> {
   let includeResponseFormat = true;
+  let includeReasoningEffort = isReasoningOpenAiModel(model);
   let retryAttempt = 0;
+  let emptyRetries = 0;
 
   while (true) {
-    const result = await executeGroqRequest(apiKey, model, systemPrompt, userPrompt, includeResponseFormat, visionImageBase64, visionMimeType);
+    const result = await executeGroqRequest(
+      apiKey,
+      model,
+      systemPrompt,
+      userPrompt,
+      includeResponseFormat,
+      includeReasoningEffort,
+      visionImageBase64,
+      visionMimeType,
+    );
+    if (result.status === 400 && includeReasoningEffort && /reasoning_effort/i.test(result.rawText)) {
+      includeReasoningEffort = false;
+      continue;
+    }
     if (result.status === 400 && includeResponseFormat && shouldRetryWithoutResponseFormat(result.rawText)) {
       includeResponseFormat = false;
       continue;
@@ -318,7 +380,14 @@ async function callGroqPlanner(
       (typeof message?.reasoning_content === "string" && message.reasoning_content.includes("{") ? message.reasoning_content.trim() : "") ||
       (typeof message?.reasoning === "string" && message.reasoning.includes("{") ? message.reasoning.trim() : "");
 
-    if (!rawText) throw new Error("Groq API tidak mengembalikan konten teks aksi.");
+    if (!rawText) {
+      if (emptyRetries < 1) {
+        emptyRetries++;
+        includeResponseFormat = false;
+        continue;
+      }
+      throw new Error("Groq API tidak mengembalikan konten teks aksi.");
+    }
     return parseAndValidateAgentAction(rawText);
   }
 }
@@ -329,6 +398,7 @@ async function executeGroqRequest(
   systemPrompt: string,
   userPrompt: string,
   includeResponseFormat: boolean,
+  includeReasoningEffort: boolean,
   visionImageBase64?: string,
   visionMimeType?: string,
 ): Promise<{
@@ -356,6 +426,7 @@ async function executeGroqRequest(
     ],
   };
   if (includeResponseFormat) bodyPayload.response_format = { type: "json_object" };
+  if (includeReasoningEffort) bodyPayload.reasoning_effort = "low";
 
   const response = await fetch(GROQ_CHAT_COMPLETIONS_URL, {
     method: "POST",

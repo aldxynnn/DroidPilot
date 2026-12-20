@@ -16,122 +16,178 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import com.aldxynnnn.droidpilot.core.model.AppLanguage
+import com.aldxynnnn.droidpilot.core.model.ThemeMode
 
 @Immutable
 data class DroidPilotExtendedColors(
     val isDark: Boolean,
     val canvas: Color,
+    val canvasTop: Color,
+    val canvasBottom: Color,
+    val canvasDepth: Color,
     val surface: Color,
+    val surfaceOpaque: Color,
     val elevated: Color,
+    val elevatedOpaque: Color,
     val deepSurface: Color,
+    val specularTop: Color,
+    val specularMid: Color,
+    val specularBottom: Color,
+    val ambientShadow: Color,
     val hairline: Color,
+    val borderStrong: Color,
+    val inkPrimary: Color,
+    val inkSecondary: Color,
+    val inkTertiary: Color,
     val accent: Color,
+    val brandBadge: Color,
     val onAccent: Color,
     val accentSoft: Color,
+    val accentBorder: Color,
+    val opticalIce: Color,
+    val opticalIceSoft: Color,
     val success: Color,
     val successSoft: Color,
     val warning: Color,
     val warningSoft: Color,
     val danger: Color,
     val dangerSoft: Color,
+    val dangerBorder: Color,
 )
 
 private val DarkExtendedColors = DroidPilotExtendedColors(
     isDark = true,
     canvas = DarkCanvas,
-    surface = DarkSurface,
-    elevated = DarkElevated,
-    deepSurface = DarkDeep,
+    canvasTop = DarkCanvas,
+    canvasBottom = DarkCanvas,
+    canvasDepth = DarkCanvasDepth,
+    surface = DarkGlassFill,
+    surfaceOpaque = DarkSurfaceOpaque,
+    elevated = DarkGlassElevated,
+    elevatedOpaque = DarkElevatedOpaque,
+    deepSurface = DarkGlassRecessed,
+    specularTop = DarkSpecularTop,
+    specularMid = DarkSpecularMid,
+    specularBottom = DarkSpecularBottom,
+    ambientShadow = Color(0x55000000),
     hairline = DarkHairline,
-    accent = TerracottaDark,
-    onAccent = TerracottaDarkOnAccent,
-    accentSoft = TerracottaDarkSoft,
-    success = ReadyDark,
-    successSoft = ReadyDarkSoft,
-    warning = WarnDark,
-    warningSoft = WarnDarkSoft,
-    danger = DangerDark,
-    dangerSoft = DangerDarkSoft,
+    borderStrong = DarkBorderStrong,
+    inkPrimary = DarkInkPrimary,
+    inkSecondary = DarkInkSecondary,
+    inkTertiary = DarkInkTertiary,
+    accent = PilotCobaltDark,
+    brandBadge = PilotCobaltBadgeDark,
+    onAccent = PilotCobaltDarkOnAccent,
+    accentSoft = PilotCobaltDarkSoft,
+    accentBorder = PilotCobaltDarkBorder,
+    opticalIce = OpticalIceDark,
+    opticalIceSoft = OpticalIceDarkSoft,
+    success = SemanticSuccessDark,
+    successSoft = SemanticSuccessDarkSoft,
+    warning = SemanticWarnDark,
+    warningSoft = SemanticWarnDarkSoft,
+    danger = SemanticDangerDark,
+    dangerSoft = SemanticDangerDarkSoft,
+    dangerBorder = SemanticDangerDarkBorder,
 )
 
 private val LightExtendedColors = DroidPilotExtendedColors(
     isDark = false,
-    canvas = LightCanvas,
-    surface = LightSurface,
-    elevated = LightElevated,
-    deepSurface = LightDeep,
+    canvas = LightCanvasBottom,
+    canvasTop = LightCanvasTop,
+    canvasBottom = LightCanvasBottom,
+    canvasDepth = Color.White,
+    surface = LightGlassFill,
+    surfaceOpaque = LightSurfaceOpaque,
+    elevated = LightGlassElevated,
+    elevatedOpaque = LightElevatedOpaque,
+    deepSurface = LightGlassRecessed,
+    specularTop = LightSpecularTop,
+    specularMid = LightSpecularMid,
+    specularBottom = LightSpecularBottom,
+    ambientShadow = LightAmbientShadow,
     hairline = LightHairline,
-    accent = TerracottaLight,
-    onAccent = TerracottaLightOnAccent,
-    accentSoft = TerracottaLightSoft,
-    success = ReadyLight,
-    successSoft = ReadyLightSoft,
-    warning = WarnLight,
-    warningSoft = WarnLightSoft,
-    danger = DangerLight,
-    dangerSoft = DangerLightSoft,
+    borderStrong = LightBorderStrong,
+    inkPrimary = LightInkPrimary,
+    inkSecondary = LightInkSecondary,
+    inkTertiary = LightInkTertiary,
+    accent = PilotCobaltLight,
+    brandBadge = PilotCobaltBadgeLight,
+    onAccent = PilotCobaltLightOnAccent,
+    accentSoft = PilotCobaltLightSoft,
+    accentBorder = PilotCobaltLightBorder,
+    opticalIce = OpticalIceLight,
+    opticalIceSoft = OpticalIceLightSoft,
+    success = SemanticSuccessLight,
+    successSoft = SemanticSuccessLightSoft,
+    warning = SemanticWarnLight,
+    warningSoft = SemanticWarnLightSoft,
+    danger = SemanticDangerLight,
+    dangerSoft = SemanticDangerLightSoft,
+    dangerBorder = SemanticDangerLightBorder,
 )
 
 val LocalDroidPilotColors = staticCompositionLocalOf { DarkExtendedColors }
 
 private val DarkColorScheme = darkColorScheme(
-    primary = TerracottaDark,
-    onPrimary = TerracottaDarkOnAccent,
-    primaryContainer = TerracottaDarkSoft,
-    onPrimaryContainer = TerracottaDark,
-    secondary = DarkInkSecondary,
+    primary = PilotCobaltDark,
+    onPrimary = PilotCobaltDarkOnAccent,
+    primaryContainer = PilotCobaltDarkSoft,
+    onPrimaryContainer = PilotCobaltDark,
+    secondary = OpticalIceDark,
     onSecondary = DarkCanvas,
-    secondaryContainer = DarkElevated,
+    secondaryContainer = DarkElevatedOpaque,
     onSecondaryContainer = DarkInkPrimary,
-    tertiary = ReadyDark,
+    tertiary = SemanticSuccessDark,
     onTertiary = DarkCanvas,
     background = DarkCanvas,
     onBackground = DarkInkPrimary,
-    surface = DarkSurface,
+    surface = DarkSurfaceOpaque,
     onSurface = DarkInkPrimary,
-    surfaceVariant = DarkElevated,
+    surfaceVariant = DarkElevatedOpaque,
     onSurfaceVariant = DarkInkSecondary,
-    surfaceContainerLowest = DarkDeep,
-    surfaceContainerLow = DarkSurface,
-    surfaceContainer = DarkSurface,
-    surfaceContainerHigh = DarkElevated,
-    surfaceContainerHighest = DarkElevated,
-    outline = DarkHairline,
+    surfaceContainerLowest = DarkRecessedOpaque,
+    surfaceContainerLow = DarkSurfaceOpaque,
+    surfaceContainer = DarkSurfaceOpaque,
+    surfaceContainerHigh = DarkElevatedOpaque,
+    surfaceContainerHighest = DarkElevatedOpaque,
+    outline = DarkBorderStrong,
     outlineVariant = DarkHairline,
-    error = DangerDark,
+    error = SemanticDangerDark,
     onError = Color.White,
-    errorContainer = DangerDarkSoft,
-    onErrorContainer = DangerDark,
+    errorContainer = SemanticDangerDarkSoft,
+    onErrorContainer = SemanticDangerDark,
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = TerracottaLight,
-    onPrimary = TerracottaLightOnAccent,
-    primaryContainer = TerracottaLightSoft,
-    onPrimaryContainer = TerracottaLight,
-    secondary = LightInkSecondary,
+    primary = PilotCobaltLight,
+    onPrimary = PilotCobaltLightOnAccent,
+    primaryContainer = PilotCobaltLightSoft,
+    onPrimaryContainer = PilotCobaltLight,
+    secondary = OpticalIceLight,
     onSecondary = Color.White,
-    secondaryContainer = LightElevated,
+    secondaryContainer = LightElevatedOpaque,
     onSecondaryContainer = LightInkPrimary,
-    tertiary = ReadyLight,
+    tertiary = SemanticSuccessLight,
     onTertiary = Color.White,
-    background = LightCanvas,
+    background = LightCanvasBottom,
     onBackground = LightInkPrimary,
-    surface = LightSurface,
+    surface = LightSurfaceOpaque,
     onSurface = LightInkPrimary,
-    surfaceVariant = LightElevated,
+    surfaceVariant = LightElevatedOpaque,
     onSurfaceVariant = LightInkSecondary,
-    surfaceContainerLowest = LightSurface,
-    surfaceContainerLow = LightSurface,
-    surfaceContainer = LightElevated,
-    surfaceContainerHigh = LightElevated,
-    surfaceContainerHighest = LightDeep,
-    outline = LightHairline,
+    surfaceContainerLowest = LightSurfaceOpaque,
+    surfaceContainerLow = LightSurfaceOpaque,
+    surfaceContainer = LightElevatedOpaque,
+    surfaceContainerHigh = LightElevatedOpaque,
+    surfaceContainerHighest = LightRecessedOpaque,
+    outline = LightBorderStrong,
     outlineVariant = LightHairline,
-    error = DangerLight,
+    error = SemanticDangerLight,
     onError = Color.White,
-    errorContainer = DangerLightSoft,
-    onErrorContainer = DangerLight,
+    errorContainer = SemanticDangerLightSoft,
+    onErrorContainer = SemanticDangerLight,
 )
 
 val DroidPilotShapes = Shapes(
@@ -145,15 +201,28 @@ object DroidPilotTheme {
     val colors: DroidPilotExtendedColors
         @Composable
         get() = LocalDroidPilotColors.current
+
+    val strings: AppStrings
+        @Composable
+        get() = LocalAppStrings.current
+}
+
+@Composable
+fun resolveDarkTheme(themeMode: ThemeMode): Boolean = when (themeMode) {
+    ThemeMode.SYSTEM -> isSystemInDarkTheme()
+    ThemeMode.DARK -> true
+    ThemeMode.LIGHT -> false
 }
 
 @Composable
 fun DroidPilotTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    language: AppLanguage = AppLanguage.INDONESIAN,
     content: @Composable () -> Unit,
 ) {
     val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
     val extendedColors = if (darkTheme) DarkExtendedColors else LightExtendedColors
+    val strings = resolveStrings(language)
 
     val view = LocalView.current
     if (!view.isInEditMode) {
@@ -167,7 +236,10 @@ fun DroidPilotTheme(
         }
     }
 
-    CompositionLocalProvider(LocalDroidPilotColors provides extendedColors) {
+    CompositionLocalProvider(
+        LocalDroidPilotColors provides extendedColors,
+        LocalAppStrings provides strings,
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = Typography,

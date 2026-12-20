@@ -2,48 +2,88 @@ package com.aldxynnnn.droidpilot.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Dark Surface — Warm Charcoal (DESIGN.md)
-val DarkCanvas = Color(0xFF0E0F11)
-val DarkSurface = Color(0xFF16181C)
-val DarkElevated = Color(0xFF1F2228)
-val DarkDeep = Color(0xFF0A0B0D)
-val DarkHairline = Color(0xFF2A2E36)
-val DarkInkPrimary = Color(0xFFF5F4F0)
-val DarkInkSecondary = Color(0xFF9CA0AA)
+// ---------------------------------------------------------------------------
+// Dark Mode — Spatial Carbon Glass ("Pilot Cobalt")
+// ---------------------------------------------------------------------------
+val DarkCanvas = Color(0xFF070A10)
+val DarkCanvasDepth = Color(0xFF0E1626)
+val DarkSurfaceOpaque = Color(0xFF111722)
+val DarkElevatedOpaque = Color(0xFF192232)
+val DarkRecessedOpaque = Color(0xFF0B0F17)
 
-// Light Surface — Warm Paper (DESIGN.md)
-val LightCanvas = Color(0xFFF7F6F2)
-val LightSurface = Color(0xFFFFFFFF)
-val LightElevated = Color(0xFFEFEDE8)
-val LightDeep = Color(0xFFEAE7E0)
-val LightHairline = Color(0xFFE2DFD7)
-val LightInkPrimary = Color(0xFF18191B)
-val LightInkSecondary = Color(0xFF5C5E63)
+val DarkGlassFill = Color(0x14FFFFFF)          // ~8% frosted glass over obsidian
+val DarkGlassElevated = Color(0x1EFFFFFF)      // ~12% elevated glass control
+val DarkGlassRecessed = Color(0x94070A10)      // smoked recessed tray
+val DarkSpecularTop = Color(0x2BFFFFFF)        // crisp specular top hairline
+val DarkSpecularMid = Color(0x14FFFFFF)        // subtle mid edge
+val DarkSpecularBottom = Color(0x0AFFFFFF)     // gentle bottom fade
+val DarkHairline = Color(0x1AFFFFFF)
+val DarkBorderStrong = Color(0x2EFFFFFF)
 
-// Primary Accent — Signal Terracotta
-val TerracottaDark = Color(0xFFF07346)
-val TerracottaDarkOnAccent = Color(0xFF1A0B05)
-val TerracottaDarkSoft = Color(0xFF2C1913)
+val DarkInkPrimary = Color(0xFFF3F6FA)
+val DarkInkSecondary = Color(0xFF9AA6B8)
+val DarkInkTertiary = Color(0xFF68758A)
 
-val TerracottaLight = Color(0xFFE05A2B)
-val TerracottaLightOnAccent = Color(0xFFFFFFFF)
-val TerracottaLightSoft = Color(0xFFFAEAE3)
+// Brand Accent — Pilot Cobalt + Optical Ice Refraction (Zero Purple)
+val PilotCobaltDark = Color(0xFF4B83FF)
+val PilotCobaltDarkOnAccent = Color(0xFFFFFFFF)
+val PilotCobaltDarkSoft = Color(0x244B83FF)
+val PilotCobaltDarkBorder = Color(0x524B83FF)
+val PilotCobaltBadgeDark = Color(0xFF2563EB)
 
-// Semantic Status — Dark
-val ReadyDark = Color(0xFF34D399)
-val ReadyDarkSoft = Color(0xFF11261E)
-val WarnDark = Color(0xFFF59E0B)
-val WarnDarkSoft = Color(0xFF2B200E)
-val DangerDark = Color(0xFFF87171)
-val DangerDarkSoft = Color(0xFF2D1517)
+val OpticalIceDark = Color(0xFF38BDF8)
+val OpticalIceDarkSoft = Color(0x1F38BDF8)
 
-// Semantic Status — Light
-val ReadyLight = Color(0xFF16A34A)
-val ReadyLightSoft = Color(0xFFE7F6EC)
-val WarnLight = Color(0xFFD97706)
-val WarnLightSoft = Color(0xFFFEF3DC)
-val DangerLight = Color(0xFFDC2626)
-val DangerLightSoft = Color(0xFFFDECEC)
+// Dark Semantics
+val SemanticSuccessDark = Color(0xFF34D399)
+val SemanticSuccessDarkSoft = Color(0x1F34D399)
+val SemanticWarnDark = Color(0xFFFBBF24)
+val SemanticWarnDarkSoft = Color(0x1FFBBF24)
+val SemanticDangerDark = Color(0xFFF87171)
+val SemanticDangerDarkSoft = Color(0x26EF4444)
+val SemanticDangerDarkBorder = Color(0x66EF4444)
 
-// High-Contrast Stop Action
+// ---------------------------------------------------------------------------
+// Light Mode — Crystal Mist Glass ("Pilot Cobalt")
+// ---------------------------------------------------------------------------
+val LightCanvasTop = Color(0xFFECF1F8)
+val LightCanvasBottom = Color(0xFFF7F9FC)
+val LightSurfaceOpaque = Color(0xFFFFFFFF)
+val LightElevatedOpaque = Color(0xFFF0F4FA)
+val LightRecessedOpaque = Color(0xFFE7EDF6)
+
+val LightGlassFill = Color(0xE0FFFFFF)         // ~88% crisp frosted pearl white
+val LightGlassElevated = Color(0xF2FFFFFF)     // ~95% elevated crystal surface
+val LightGlassRecessed = Color(0x8AE3EAF5)     // soft frosted recessed tray
+val LightSpecularTop = Color(0xFFFFFFFF)       // crisp pure white specular top edge
+val LightSpecularMid = Color(0xCCFFFFFF)
+val LightSpecularBottom = Color(0x1A0F172A)    // cool slate bottom edge
+val LightAmbientShadow = Color(0x120F172A)     // ultra-soft cool slate shadow
+val LightHairline = Color(0x160F172A)
+val LightBorderStrong = Color(0x260F172A)
+
+val LightInkPrimary = Color(0xFF0F172A)
+val LightInkSecondary = Color(0xFF526074)
+val LightInkTertiary = Color(0xFF7C8B9E)
+
+// Brand Accent — Pilot Cobalt + Optical Ice Refraction (Zero Purple)
+val PilotCobaltLight = Color(0xFF1D5BF5)
+val PilotCobaltLightOnAccent = Color(0xFFFFFFFF)
+val PilotCobaltLightSoft = Color(0x181D5BF5)
+val PilotCobaltLightBorder = Color(0x451D5BF5)
+val PilotCobaltBadgeLight = Color(0xFF1D5BF5)
+
+val OpticalIceLight = Color(0xFF0EA5E9)
+val OpticalIceLightSoft = Color(0x160EA5E9)
+
+// Light Semantics
+val SemanticSuccessLight = Color(0xFF15803D)
+val SemanticSuccessLightSoft = Color(0x1415803D)
+val SemanticWarnLight = Color(0xFFB45309)
+val SemanticWarnLightSoft = Color(0x18D97706)
+val SemanticDangerLight = Color(0xFFDC2626)
+val SemanticDangerLightSoft = Color(0x16DC2626)
+val SemanticDangerLightBorder = Color(0x4DDC2626)
+
+// High-Contrast Solid Stop / Emergency fallback
 val EmergencyStopRed = Color(0xFFDC2626)

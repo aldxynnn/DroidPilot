@@ -19,8 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.aldxynnnn.droidpilot.ui.components.SectionLabel
-import com.aldxynnnn.droidpilot.ui.components.StatusPill
-import com.aldxynnnn.droidpilot.ui.components.SurfaceGroup
+import com.aldxynnnn.droidpilot.ui.components.SpatialGlassSurface
 import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
 import com.aldxynnnn.droidpilot.util.DevicePermissionsState
 
@@ -31,64 +30,87 @@ internal fun SystemAssistantSettingsSection(
     onOpenOverlay: () -> Unit,
     onOpenDefaultAssistant: () -> Unit,
     onTestOverlay: () -> Unit,
+    onPreviewFloatingHud: () -> Unit,
 ) {
     val colors = DroidPilotTheme.colors
+    val strings = DroidPilotTheme.strings
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionLabel("System & Assistant")
-        SurfaceGroup(modifier = Modifier.fillMaxWidth()) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionLabel(strings.androidPermissionsSection)
+        SpatialGlassSurface(modifier = Modifier.fillMaxWidth()) {
             SystemActionRow(
-                title = "Accessibility Service",
-                subtitle = "Reads UI tree and executes gestures",
-                statusLabel = if (permissions.accessibilityEnabled) "On" else "Off",
+                title = strings.accessibilityServiceTitle,
+                subtitle = strings.accessibilityServiceDesc,
+                statusLabel = if (permissions.accessibilityEnabled) strings.onLabel else strings.offLabel,
                 statusPositive = permissions.accessibilityEnabled,
                 onClick = onOpenAccessibility,
             )
             HorizontalDivider(color = colors.hairline, modifier = Modifier.padding(horizontal = 16.dp))
             SystemActionRow(
-                title = "Display Over Other Apps",
-                subtitle = "Shows the Floating HUD and Stop button",
-                statusLabel = if (permissions.overlayGranted) "On" else "Off",
+                title = strings.overlayPermissionTitle,
+                subtitle = strings.overlayPermissionDesc,
+                statusLabel = if (permissions.overlayGranted) strings.onLabel else strings.offLabel,
                 statusPositive = permissions.overlayGranted,
                 onClick = onOpenOverlay,
             )
             HorizontalDivider(color = colors.hairline, modifier = Modifier.padding(horizontal = 16.dp))
             SystemActionRow(
-                title = "Default Digital Assistant",
-                subtitle = "Trigger from Home/Power hold or Quick Settings tile",
-                statusLabel = if (permissions.isDefaultAssistant) "Active" else "Not set",
+                title = strings.defaultAssistantTitle,
+                subtitle = strings.defaultAssistantDesc,
+                statusLabel = if (permissions.isDefaultAssistant) strings.activeLabel else strings.notSetLabel,
                 statusPositive = permissions.isDefaultAssistant,
                 onClick = onOpenDefaultAssistant,
             )
             HorizontalDivider(color = colors.hairline, modifier = Modifier.padding(horizontal = 16.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onTestOverlay)
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Preview assistant overlay",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Text(
-                        text = "Open the quick voice & text command sheet",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
+            SimpleChevronRow(
+                title = strings.previewFloatingHudTitle,
+                subtitle = strings.previewFloatingHudDesc,
+                onClick = onPreviewFloatingHud,
+            )
+            HorizontalDivider(color = colors.hairline, modifier = Modifier.padding(horizontal = 16.dp))
+            SimpleChevronRow(
+                title = strings.previewOverlayTitle,
+                subtitle = strings.previewOverlayDesc,
+                onClick = onTestOverlay,
+            )
         }
+    }
+}
+
+@Composable
+private fun SimpleChevronRow(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    val colors = DroidPilotTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = colors.inkPrimary,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.inkSecondary,
+            )
+        }
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = colors.inkTertiary,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 
@@ -114,23 +136,24 @@ private fun SystemActionRow(
                 text = title,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
+                color = colors.inkPrimary,
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = colors.inkSecondary,
             )
         }
-        StatusPill(
-            label = statusLabel,
-            containerColor = if (statusPositive) colors.successSoft else colors.elevated,
-            contentColor = if (statusPositive) colors.success else MaterialTheme.colorScheme.onSurfaceVariant,
-            dotColor = if (statusPositive) colors.success else MaterialTheme.colorScheme.onSurfaceVariant,
+        Text(
+            text = statusLabel,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            color = if (statusPositive) colors.success else colors.inkTertiary,
         )
         Icon(
             imageVector = Icons.Rounded.ChevronRight,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = colors.inkTertiary,
             modifier = Modifier.size(18.dp),
         )
     }

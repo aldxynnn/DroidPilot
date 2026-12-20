@@ -3,7 +3,6 @@ package com.aldxynnnn.droidpilot.ui.inspector
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,7 +44,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -55,8 +53,12 @@ import com.aldxynnnn.droidpilot.BuildConfig
 import com.aldxynnnn.droidpilot.core.accessibility.AgentAccessibilityService
 import com.aldxynnnn.droidpilot.core.accessibility.observer.CompactScreenSerializer
 import com.aldxynnnn.droidpilot.core.model.CompressedScreen
-import com.aldxynnnn.droidpilot.ui.components.StatusPill
+import com.aldxynnnn.droidpilot.ui.components.InlineStatusText
+import com.aldxynnnn.droidpilot.ui.components.spatialSpecularBorder
 import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
+import com.aldxynnnn.droidpilot.ui.theme.JetBrainsMonoFamily
+import com.aldxynnnn.droidpilot.ui.theme.MonoCaption
+import com.aldxynnnn.droidpilot.ui.theme.MonoLabelMedium
 import com.aldxynnnn.droidpilot.util.UiSnapshotExporter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -70,12 +72,13 @@ fun LiveUiTreeInspectorDialog(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val colors = DroidPilotTheme.colors
+    val strings = DroidPilotTheme.strings
     val isServiceConnected by AgentAccessibilityService.isConnected.collectAsStateWithLifecycle()
 
     var capturedScreen by remember { mutableStateOf<CompressedScreen?>(null) }
     var formattedJson by remember { mutableStateOf<String?>(null) }
-    var statusMessage by remember {
-        mutableStateOf("Tap Capture or Delay 3s, then switch to another app to inspect its compressed UI tree.")
+    var statusMessage by remember(strings) {
+        mutableStateOf(strings.inspectorDefaultHint)
     }
     var countdownSeconds by remember { mutableIntStateOf(0) }
     var isCapturing by remember { mutableStateOf(false) }
@@ -117,15 +120,15 @@ fun LiveUiTreeInspectorDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(16.dp),
-            shape = RoundedCornerShape(20.dp),
-            color = colors.surface,
-            border = BorderStroke(1.dp, colors.hairline),
+            shape = RoundedCornerShape(24.dp),
+            color = colors.surfaceOpaque,
+            border = spatialSpecularBorder(),
             tonalElevation = 0.dp,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(16.dp),
+                    .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(
@@ -143,36 +146,36 @@ fun LiveUiTreeInspectorDialog(
                             tint = colors.accent,
                         )
                         Text(
-                            text = "UI Tree Inspector",
+                            text = strings.uiInspectorTitle,
                             style = MaterialTheme.typography.titleLarge,
+                            color = colors.inkPrimary,
                         )
                     }
                     IconButton(onClick = onDismiss) {
-                        Icon(imageVector = Icons.Rounded.Close, contentDescription = "Close")
+                        Icon(imageVector = Icons.Rounded.Close, contentDescription = strings.close, tint = colors.inkSecondary)
                     }
                 }
 
-                StatusPill(
-                    label = if (isServiceConnected) "Accessibility connected" else "Accessibility disconnected",
-                    containerColor = if (isServiceConnected) colors.successSoft else colors.warningSoft,
-                    contentColor = if (isServiceConnected) colors.success else colors.warning,
-                    dotColor = if (isServiceConnected) colors.success else colors.warning,
+                InlineStatusText(
+                    label = if (isServiceConnected) strings.accessibilityConnected else strings.accessibilityDisconnected,
+                    toneColor = if (isServiceConnected) colors.success else colors.warning,
+                    textColor = colors.inkSecondary,
                 )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Button(
                         onClick = { captureNow() },
                         enabled = countdownSeconds == 0 && !isCapturing,
                         modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
                     ) {
                         Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Capture")
+                        Text(strings.captureLabel)
                     }
                     OutlinedButton(
                         onClick = {
@@ -189,42 +192,41 @@ fun LiveUiTreeInspectorDialog(
                         },
                         enabled = countdownSeconds == 0 && !isCapturing,
                         modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, colors.hairline),
+                        shape = RoundedCornerShape(14.dp),
+                        border = spatialSpecularBorder(),
                     ) {
-                        Icon(Icons.Rounded.Timer, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Icon(Icons.Rounded.Timer, contentDescription = null, modifier = Modifier.size(17.dp), tint = colors.inkPrimary)
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (countdownSeconds > 0) "${countdownSeconds}s..." else "Delay 3s")
+                        Text(if (countdownSeconds > 0) "${countdownSeconds}s..." else strings.delay3sLabel, color = colors.inkPrimary)
                     }
                 }
 
                 Text(
                     text = statusMessage,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = colors.inkSecondary,
                 )
 
                 capturedScreen?.let { screen ->
                     Surface(
-                        color = colors.elevated,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, colors.hairline),
+                        color = colors.deepSurface,
+                        shape = RoundedCornerShape(12.dp),
+                        border = spatialSpecularBorder(),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
-                            modifier = Modifier.padding(10.dp),
+                            modifier = Modifier.padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(
                                 text = screen.packageName,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontFamily = FontFamily.Monospace,
+                                style = MonoLabelMedium,
+                                color = colors.inkPrimary,
                             )
                             Text(
                                 text = "hash ${screen.screenHash} · ${screen.nodes.size}/60 nodes",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MonoCaption,
+                                color = colors.inkSecondary,
                             )
                         }
                     }
@@ -234,8 +236,8 @@ fun LiveUiTreeInspectorDialog(
 
                 Surface(
                     color = colors.deepSurface,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, colors.hairline),
+                    shape = RoundedCornerShape(14.dp),
+                    border = spatialSpecularBorder(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
@@ -253,10 +255,11 @@ fun LiveUiTreeInspectorDialog(
                             Text(
                                 text = formattedJson ?: "{\n  \"info\": \"No UI tree snapshot captured yet.\"\n}",
                                 style = MaterialTheme.typography.bodySmall.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 12.sp,
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontSize = 11.5.sp,
                                     lineHeight = 17.sp,
                                 ),
+                                color = colors.inkPrimary,
                             )
                         }
                     }
@@ -281,12 +284,12 @@ fun LiveUiTreeInspectorDialog(
                                 }
                             },
                             enabled = capturedScreen != null,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, colors.hairline),
+                            shape = RoundedCornerShape(12.dp),
+                            border = spatialSpecularBorder(),
                         ) {
-                            Icon(Icons.Rounded.SaveAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.SaveAlt, contentDescription = null, modifier = Modifier.size(16.dp), tint = colors.inkPrimary)
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Save", style = MaterialTheme.typography.labelMedium)
+                            Text("Save", style = MaterialTheme.typography.labelMedium, color = colors.inkPrimary)
                         }
                     }
                     OutlinedButton(
@@ -300,19 +303,19 @@ fun LiveUiTreeInspectorDialog(
                             statusMessage = if (copied) "Snapshot JSON copied to clipboard." else "Clipboard unavailable."
                         },
                         enabled = formattedJson != null,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, colors.hairline),
+                        shape = RoundedCornerShape(12.dp),
+                        border = spatialSpecularBorder(),
                     ) {
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp), tint = colors.inkPrimary)
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Copy", style = MaterialTheme.typography.labelMedium)
+                        Text("Copy", style = MaterialTheme.typography.labelMedium, color = colors.inkPrimary)
                     }
                     Button(
                         onClick = onDismiss,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
                     ) {
-                        Text("Done")
+                        Text(strings.done)
                     }
                 }
             }

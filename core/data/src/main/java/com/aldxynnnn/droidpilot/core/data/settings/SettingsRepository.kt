@@ -11,15 +11,21 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.aldxynnnn.droidpilot.core.model.AppLanguage
 import com.aldxynnnn.droidpilot.core.model.AppSettings
 import com.aldxynnnn.droidpilot.core.model.DefaultSafetyConfig
 import com.aldxynnnn.droidpilot.core.model.LlmMode
 import com.aldxynnnn.droidpilot.core.model.LlmProviderConfig
+import com.aldxynnnn.droidpilot.core.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
 
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(
@@ -152,8 +158,10 @@ class SettingsRepository(
         dataStore.edit { prefs ->
             if (remaining == null) {
                 prefs.remove(KEY_REMAINING_DAILY_QUOTA)
+                prefs.remove(KEY_QUOTA_UPDATED_UTC_DAY)
             } else {
                 prefs[KEY_REMAINING_DAILY_QUOTA] = remaining.coerceAtLeast(0)
+                prefs[KEY_QUOTA_UPDATED_UTC_DAY] = currentUtcDayString()
             }
         }
     }
@@ -174,6 +182,18 @@ class SettingsRepository(
         val clamped = port.coerceIn(AppSettings.MIN_MISSION_CONTROL_PORT, AppSettings.MAX_MISSION_CONTROL_PORT)
         dataStore.edit { prefs ->
             prefs[KEY_MISSION_CONTROL_PORT] = clamped
+        }
+    }
+
+    suspend fun updateThemeMode(themeMode: ThemeMode) {
+        dataStore.edit { prefs ->
+            prefs[KEY_THEME_MODE] = themeMode.name
+        }
+    }
+
+    suspend fun updateLanguage(language: AppLanguage) {
+        dataStore.edit { prefs ->
+            prefs[KEY_APP_LANGUAGE] = language.name
         }
     }
 
@@ -210,6 +230,21 @@ class SettingsRepository(
         val missionControlPort = (prefs[KEY_MISSION_CONTROL_PORT] ?: AppSettings.DEFAULT_MISSION_CONTROL_PORT)
             .coerceIn(AppSettings.MIN_MISSION_CONTROL_PORT, AppSettings.MAX_MISSION_CONTROL_PORT)
 
+        val themeMode = prefs[KEY_THEME_MODE]
+            ?.let { raw -> enumValues<ThemeMode>().firstOrNull { it.name == raw } }
+            ?: ThemeMode.SYSTEM
+
+        val language = prefs[KEY_APP_LANGUAGE]
+            ?.let { raw -> enumValues<AppLanguage>().firstOrNull { it.name == raw } }
+            ?: AppLanguage.INDONESIAN
+
+        val quotaDay = prefs[KEY_QUOTA_UPDATED_UTC_DAY]
+        val remainingDailyQuota = if (quotaDay != null && quotaDay != currentUtcDayString()) {
+            null
+        } else {
+            prefs[KEY_REMAINING_DAILY_QUOTA]
+        }
+
         return AppSettings(
             llmConfig = LlmProviderConfig(
                 mode = mode,
@@ -222,11 +257,19 @@ class SettingsRepository(
             maxSteps = maxSteps,
             stepDelayMs = stepDelayMs,
             blockedPackages = blockedPackages.toSortedSet(),
-            remainingDailyQuota = prefs[KEY_REMAINING_DAILY_QUOTA],
+            remainingDailyQuota = remainingDailyQuota,
             useMockAiInDebug = prefs[KEY_USE_MOCK_AI_IN_DEBUG] ?: false,
             missionControlEnabled = prefs[KEY_MISSION_CONTROL_ENABLED] ?: false,
             missionControlPort = missionControlPort,
+            themeMode = themeMode,
+            language = language,
         )
+    }
+
+    private fun currentUtcDayString(): String {
+        val formatter = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        formatter.timeZone = TimeZone.getTimeZone("UTC")
+        return formatter.format(Date())
     }
 
     private companion object {
@@ -241,8 +284,11 @@ class SettingsRepository(
         val KEY_BLOCKED_PACKAGES = stringSetPreferencesKey("blocked_packages")
         val KEY_BLOCKLIST_INITIALIZED = booleanPreferencesKey("blocklist_initialized")
         val KEY_REMAINING_DAILY_QUOTA = intPreferencesKey("remaining_daily_quota")
+        val KEY_QUOTA_UPDATED_UTC_DAY = stringPreferencesKey("quota_updated_utc_day")
         val KEY_USE_MOCK_AI_IN_DEBUG = booleanPreferencesKey("use_mock_ai_in_debug")
         val KEY_MISSION_CONTROL_ENABLED = booleanPreferencesKey("mission_control_enabled")
         val KEY_MISSION_CONTROL_PORT = intPreferencesKey("mission_control_port")
+        val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
+        val KEY_APP_LANGUAGE = stringPreferencesKey("app_language")
     }
 }

@@ -28,6 +28,9 @@ interface TaskRunDao {
     @Update
     suspend fun updateTaskRun(taskRun: TaskRunEntity)
 
+    @Query("UPDATE task_runs SET status = 'CANCELLED', finishedAt = :now WHERE status = 'RUNNING'")
+    suspend fun markOrphanedRunningAsCancelled(now: Long)
+
     @Query("DELETE FROM task_runs WHERE id = :id")
     suspend fun deleteTaskRun(id: Long)
 

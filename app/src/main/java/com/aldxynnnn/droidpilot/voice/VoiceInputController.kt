@@ -133,6 +133,7 @@ class VoiceInputController(
                 it.copy(
                     isListening = false,
                     amplitude = 0f,
+                    partialText = "",
                 )
             }
         }

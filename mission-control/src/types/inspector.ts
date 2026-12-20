@@ -146,6 +146,7 @@ export interface InspectorState {
   mode: InspectorMode;
   connectionStatus: ConnectionStatus;
   connectionError: string | null;
+  agentError: string | null;
   wsPort: string;
   sessionToken: string;
   deviceModel: string;

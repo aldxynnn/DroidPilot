@@ -5,18 +5,23 @@ import android.graphics.Typeface
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.animation.OvershootInterpolator
+import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.aldxynnnn.droidpilot.core.agent.AgentRunUiState
 import com.aldxynnnn.droidpilot.core.agent.PendingConfirmation
 import com.aldxynnnn.droidpilot.core.model.AgentState
+import com.aldxynnnn.droidpilot.core.model.AppLanguage
 
 /**
- * Safety Gate confirmation card inside the Floating HUD, requiring explicit human
- * approval before executing sensitive actions (`WAITING_CONFIRMATION`).
+ * Safety Gate confirmation card sliding smoothly beneath the Floating HUD pill,
+ * fully synchronized with Dual-Mode theme and Indonesian/English language.
  */
 internal class HudConfirmationCardViewHolder(
     private val context: Context,
+    initialTokens: HudThemeTokens,
+    initialLanguage: AppLanguage,
     private val callbacksProvider: () -> AgentHudCallbacks,
 ) {
     val root: LinearLayout
@@ -24,6 +29,10 @@ internal class HudConfirmationCardViewHolder(
     private val titleText: TextView
     private val messageText: TextView
     private val targetText: TextView
+    private val denyButton: Button
+    private val approveButton: Button
+
+    private var language: AppLanguage = initialLanguage
 
     val isVisible: Boolean
         get() = root.visibility == View.VISIBLE
@@ -32,54 +41,31 @@ internal class HudConfirmationCardViewHolder(
         root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            background = roundedRect(
-                fillColor = HudPalette.CARD_BG,
-                strokeColor = HudPalette.SEMANTIC_WARN_BORDER,
-                strokeWidthPx = context.dp(1),
-                radiusPx = context.dp(18).toFloat(),
-            )
             setPadding(context.dp(16), context.dp(14), context.dp(16), context.dp(14))
-            elevation = context.dp(10).toFloat()
+            elevation = context.dp(14).toFloat()
         }
 
         badgeText = TextView(context).apply {
-            setTextColor(HudPalette.SEMANTIC_WARN_TEXT)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            typeface = Typeface.DEFAULT_BOLD
-            letterSpacing = 0.05f
-            background = roundedRect(
-                fillColor = HudPalette.SEMANTIC_WARN_BG,
-                strokeColor = HudPalette.SEMANTIC_WARN_BORDER,
-                strokeWidthPx = context.dp(1),
-                radiusPx = context.dp(999).toFloat(),
-            )
-            setPadding(context.dp(10), context.dp(3), context.dp(10), context.dp(3))
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            letterSpacing = 0.04f
         }
 
         titleText = TextView(context).apply {
-            setTextColor(HudPalette.TEXT_PRIMARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, context.dp(8), 0, 0)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setPadding(0, context.dp(6), 0, 0)
         }
 
         messageText = TextView(context).apply {
-            setTextColor(HudPalette.TEXT_SECONDARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setLineSpacing(context.dp(2).toFloat(), 1f)
-            setPadding(0, context.dp(6), 0, context.dp(8))
+            setPadding(0, context.dp(5), 0, context.dp(8))
         }
 
         targetText = TextView(context).apply {
-            setTextColor(HudPalette.ACCENT_TEXT)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.MONOSPACE
-            background = roundedRect(
-                fillColor = HudPalette.DEEP_SURFACE,
-                strokeColor = HudPalette.BORDER_SUBTLE,
-                strokeWidthPx = context.dp(1),
-                radiusPx = context.dp(10).toFloat(),
-            )
             setPadding(context.dp(10), context.dp(6), context.dp(10), context.dp(6))
         }
 
@@ -89,20 +75,20 @@ internal class HudConfirmationCardViewHolder(
             setPadding(0, context.dp(12), 0, 0)
         }
 
-        val denyButton = context.createPillButton(
-            label = "Deny",
-            bgColor = HudPalette.SURFACE_ELEVATED,
-            strokeColor = HudPalette.BORDER_SUBTLE,
-            textColor = HudPalette.TEXT_PRIMARY,
+        denyButton = context.createPillButton(
+            label = if (language == AppLanguage.INDONESIAN) "Tolak" else "Deny",
+            bgColor = initialTokens.surfaceElevated,
+            strokeColor = initialTokens.borderSpecular,
+            textColor = initialTokens.textPrimary,
             hapticKind = HudHapticKind.TAP,
             onClick = { callbacksProvider().onDeny() },
         )
 
-        val approveButton = context.createPillButton(
-            label = "Approve",
-            bgColor = HudPalette.CONFIRM_BTN,
-            strokeColor = HudPalette.CONFIRM_BTN_BORDER,
-            textColor = HudPalette.TEXT_ON_SOLID,
+        approveButton = context.createPillButton(
+            label = if (language == AppLanguage.INDONESIAN) "Izinkan" else "Approve",
+            bgColor = initialTokens.confirmBtn,
+            strokeColor = initialTokens.confirmBtnBorder,
+            textColor = initialTokens.textOnSolid,
             hapticKind = HudHapticKind.CONFIRM,
             onClick = { callbacksProvider().onConfirm() },
         )
@@ -133,11 +119,50 @@ internal class HudConfirmationCardViewHolder(
             ),
         )
         root.addView(buttonRow)
+
+        applyTheme(initialTokens)
     }
 
-    /**
-     * Binds confirmation state and returns `true` if card visibility changed.
-     */
+    fun setLanguage(newLanguage: AppLanguage) {
+        language = newLanguage
+        val isIndo = language == AppLanguage.INDONESIAN
+        denyButton.text = if (isIndo) "Tolak" else "Deny"
+        approveButton.text = if (isIndo) "Izinkan" else "Approve"
+    }
+
+    fun applyTheme(tokens: HudThemeTokens) {
+        root.background = roundedRect(
+            fillColor = tokens.cardBg,
+            strokeColor = tokens.warnBorder,
+            strokeWidthPx = context.dp(1),
+            radiusPx = context.dp(20).toFloat(),
+        )
+        badgeText.setTextColor(tokens.warnText)
+        titleText.setTextColor(tokens.textPrimary)
+        messageText.setTextColor(tokens.textSecondary)
+        targetText.setTextColor(tokens.accentText)
+        targetText.background = roundedRect(
+            fillColor = tokens.deepSurface,
+            strokeColor = tokens.borderSpecular,
+            strokeWidthPx = context.dp(1),
+            radiusPx = context.dp(12).toFloat(),
+        )
+        denyButton.setTextColor(tokens.textPrimary)
+        denyButton.background = roundedRect(
+            fillColor = tokens.surfaceElevated,
+            strokeColor = tokens.borderSpecular,
+            strokeWidthPx = context.dp(1),
+            radiusPx = context.dp(999).toFloat(),
+        )
+        approveButton.setTextColor(tokens.textOnSolid)
+        approveButton.background = roundedRect(
+            fillColor = tokens.confirmBtn,
+            strokeColor = tokens.confirmBtnBorder,
+            strokeWidthPx = context.dp(1),
+            radiusPx = context.dp(999).toFloat(),
+        )
+    }
+
     fun bind(state: AgentRunUiState): Boolean {
         val pending: PendingConfirmation? = state.pendingConfirmation
         val wasVisible = root.visibility == View.VISIBLE
@@ -146,29 +171,37 @@ internal class HudConfirmationCardViewHolder(
             return wasVisible
         }
 
+        val isIndo = language == AppLanguage.INDONESIAN
         root.visibility = View.VISIBLE
         if (!wasVisible) {
             root.alpha = 0f
-            root.translationY = -context.dp(6).toFloat()
+            root.scaleX = 0.95f
+            root.scaleY = 0.95f
+            root.translationY = -context.dp(10).toFloat()
             root.animate()
                 .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
                 .translationY(0f)
-                .setDuration(160L)
+                .setDuration(240L)
+                .setInterpolator(OvershootInterpolator(0.8f))
                 .start()
         }
 
         badgeText.text = if (pending.isFromSafetyGate) {
             val kw = pending.matchedKeyword?.uppercase()?.let { " · $it" }.orEmpty()
-            "SAFETY PAUSE$kw"
+            if (isIndo) "PENGAMAN$kw" else "SAFETY PAUSE$kw"
         } else {
-            "SAFETY PAUSE · APPROVAL"
+            if (isIndo) "PERLU PERSETUJUAN" else "APPROVAL REQUIRED"
         }
         titleText.text = if (pending.isFromSafetyGate) {
-            "Sensitive action detected"
+            if (isIndo) "Aksi sensitif terdeteksi" else "Sensitive action detected"
         } else {
-            "Approval required"
+            if (isIndo) "Izinkan langkah berikutnya?" else "Approve next action?"
         }
         messageText.text = pending.reason
+        denyButton.text = if (isIndo) "Tolak" else "Deny"
+        approveButton.text = if (isIndo) "Izinkan" else "Approve"
 
         val target = pending.targetLabel?.takeIf { it.isNotBlank() }
         if (target != null) {
@@ -180,9 +213,6 @@ internal class HudConfirmationCardViewHolder(
         return !wasVisible
     }
 
-    /**
-     * Hides the card and returns `true` if it was previously visible.
-     */
     fun hide(): Boolean {
         val wasVisible = root.visibility == View.VISIBLE
         root.visibility = View.GONE

@@ -7,25 +7,19 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -36,141 +30,81 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.aldxynnnn.droidpilot.core.model.AgentActionType
+import com.aldxynnnn.droidpilot.core.model.AppLanguage
 import com.aldxynnnn.droidpilot.core.model.TaskStatus
 import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
 
-/**
- * Minimalist geometric mark for DroidPilot — a precision frame with a directional
- * pilot chevron and focus dot, avoiding generic AI sparkle iconography.
- */
-@Composable
-fun DroidPilotMark(
-    modifier: Modifier = Modifier,
-    size: Dp = 26.dp,
-) {
-    val colors = DroidPilotTheme.colors
-    Canvas(modifier = modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val stroke = w * 0.085f
-        val inset = stroke / 2f
-        val corner = w * 0.26f
-
-        drawRoundRect(
-            color = colors.accentSoft,
-            topLeft = Offset(inset, inset),
-            size = Size(w - stroke, h - stroke),
-            cornerRadius = CornerRadius(corner, corner),
-        )
-        drawRoundRect(
-            color = colors.accent.copy(alpha = 0.55f),
-            topLeft = Offset(inset, inset),
-            size = Size(w - stroke, h - stroke),
-            cornerRadius = CornerRadius(corner, corner),
-            style = Stroke(width = stroke),
-        )
-
-        val chevron = Path().apply {
-            moveTo(w * 0.34f, h * 0.31f)
-            lineTo(w * 0.67f, h * 0.50f)
-            lineTo(w * 0.34f, h * 0.69f)
-        }
-        drawPath(
-            path = chevron,
-            color = colors.accent,
-            style = Stroke(
-                width = stroke * 1.15f,
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round,
-            ),
-        )
-    }
-}
-
 @Composable
 fun SurfaceGroup(
     modifier: Modifier = Modifier,
     containerColor: Color = DroidPilotTheme.colors.surface,
-    borderColor: Color = DroidPilotTheme.colors.hairline,
+    borderColor: Color? = null,
     shape: Shape = RoundedCornerShape(16.dp),
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Surface(
-        modifier = modifier
-            .clip(shape)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        color = containerColor,
+    SpatialGlassSurface(
+        modifier = modifier,
         shape = shape,
-        border = BorderStroke(1.dp, borderColor),
-    ) {
-        Column(content = content)
-    }
+        containerColor = containerColor,
+        borderTint = borderColor,
+        onClick = onClick,
+        content = content,
+    )
 }
 
+/**
+ * Quiet, native section heading — calm sentence case instead of shouty all-caps monospace.
+ */
 @Composable
 fun SectionLabel(
     text: String,
     modifier: Modifier = Modifier,
 ) {
     Text(
-        text = text.uppercase(),
-        style = MaterialTheme.typography.labelMedium,
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
         fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        color = DroidPilotTheme.colors.inkSecondary,
         modifier = modifier.padding(horizontal = 4.dp),
     )
 }
 
+/**
+ * Clean native inline status indicator (subtle 7dp dot + calm text, zero bordered pill clutter).
+ */
 @Composable
-fun StatusPill(
+fun InlineStatusText(
     label: String,
-    containerColor: Color,
-    contentColor: Color,
+    toneColor: Color,
     modifier: Modifier = Modifier,
-    dotColor: Color? = null,
-    borderColor: Color = contentColor.copy(alpha = 0.24f),
-    onClick: (() -> Unit)? = null,
+    textColor: Color = toneColor,
 ) {
-    Surface(
-        modifier = modifier
-            .clip(CircleShape)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        color = containerColor,
-        contentColor = contentColor,
-        shape = CircleShape,
-        border = BorderStroke(1.dp, borderColor),
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (dotColor != null) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(dotColor),
-                )
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Medium,
-            )
-        }
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(toneColor),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            color = textColor,
+            maxLines = 1,
+        )
     }
 }
 
@@ -180,44 +114,45 @@ fun TaskStatusBadge(
     modifier: Modifier = Modifier,
 ) {
     val colors = DroidPilotTheme.colors
-    val (bg, fg, label) = when (status) {
-        TaskStatus.DONE -> Triple(colors.successSoft, colors.success, "Done")
-        TaskStatus.RUNNING -> Triple(colors.accentSoft, colors.accent, "Running")
-        TaskStatus.CANCELLED -> Triple(colors.warningSoft, colors.warning, "Stopped")
-        TaskStatus.FAILED -> Triple(colors.dangerSoft, colors.danger, "Failed")
-        TaskStatus.BLOCKED_BY_SAFETY -> Triple(colors.dangerSoft, colors.danger, "Blocked")
+    val strings = DroidPilotTheme.strings
+    val (tone, label) = when (status) {
+        TaskStatus.DONE -> colors.success to strings.statusCompleted
+        TaskStatus.RUNNING -> colors.accent to strings.statusRunning
+        TaskStatus.CANCELLED -> colors.warning to strings.statusStopped
+        TaskStatus.FAILED -> colors.danger to strings.statusFailed
+        TaskStatus.BLOCKED_BY_SAFETY -> colors.danger to strings.statusBlocked
     }
 
-    StatusPill(
+    InlineStatusText(
         label = label,
-        containerColor = bg,
-        contentColor = fg,
-        dotColor = fg,
+        toneColor = tone,
         modifier = modifier,
     )
 }
 
+/**
+ * Clean native audio-level equalizer bars used only while voice dictation is actively listening.
+ */
 @Composable
 fun VoiceWaveformVisualizer(
     amplitude: Float,
     isListening: Boolean,
     modifier: Modifier = Modifier,
-    barCount: Int = 19,
 ) {
     val colors = DroidPilotTheme.colors
     val smoothAmp by animateFloatAsState(
-        targetValue = if (isListening) amplitude.coerceIn(0.06f, 1f) else 0f,
+        targetValue = if (isListening) amplitude.coerceIn(0.22f, 1f) else 0.08f,
         animationSpec = tween(durationMillis = 120),
-        label = "voiceAmplitude",
+        label = "voiceBarAmplitude",
     )
 
     val phase = if (isListening) {
-        val transition = rememberInfiniteTransition(label = "voiceWaveformPhase")
+        val transition = rememberInfiniteTransition(label = "voiceBarPhase")
         val animatedPhase by transition.animateFloat(
             initialValue = 0f,
             targetValue = (2f * PI).toFloat(),
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1_100, easing = LinearEasing),
+                animation = tween(durationMillis = 1_400, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart,
             ),
             label = "phaseValue",
@@ -227,35 +162,99 @@ fun VoiceWaveformVisualizer(
         0f
     }
 
-    Row(
+    Canvas(
         modifier = modifier
             .fillMaxWidth()
             .height(36.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        val centerIndex = (barCount - 1) / 2f
-        for (index in 0 until barCount) {
-            val distanceNorm = abs(index - centerIndex) / centerIndex.coerceAtLeast(1f)
-            val envelope = 1f - (distanceNorm * 0.62f)
-            val wave = if (isListening) {
-                0.45f + 0.55f * ((sin(phase + index * 0.65f) + 1f) * 0.5f)
-            } else {
-                0.2f
-            }
-            val fraction = if (isListening) {
-                (0.16f + smoothAmp * envelope * wave * 0.84f).coerceIn(0.14f, 1f)
-            } else {
-                0.14f
-            }
+        val barCount = 21
+        val barWidth = 3.5.dp.toPx()
+        val gap = (size.width - barCount * barWidth) / (barCount - 1).coerceAtLeast(1)
+        val cy = size.height * 0.5f
 
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .fillMaxHeight(fraction)
-                    .clip(CircleShape)
-                    .background(colors.accent),
+        for (i in 0 until barCount) {
+            val normalizedPos = (i.toFloat() / (barCount - 1).toFloat()) * 2f - 1f // -1..1
+            val centerWeight = (1f - normalizedPos * normalizedPos * 0.72f).coerceIn(0.2f, 1f)
+            val wave = if (isListening) {
+                0.35f + 0.65f * abs(sin(phase + i * 0.52f).toFloat())
+            } else {
+                0.22f
+            }
+            val barH = (size.height * 0.85f * smoothAmp * centerWeight * wave).coerceAtLeast(4.dp.toPx())
+            val x = i * (barWidth + gap)
+            drawRoundRect(
+                color = colors.accent.copy(alpha = 0.45f + 0.55f * centerWeight),
+                topLeft = Offset(x, cy - barH * 0.5f),
+                size = Size(barWidth, barH),
+                cornerRadius = CornerRadius(barWidth * 0.5f, barWidth * 0.5f),
             )
         }
+    }
+}
+
+/**
+ * Formats recorded task goals cleanly for human reading — strips raw `[Skill]` tags,
+ * raw `({{param}})` placeholders, and formats trailing `(key=value)` concisely.
+ */
+fun formatTaskGoalDisplay(rawGoal: String): String {
+    var text = rawGoal.trim()
+    text = text.removePrefix("[Skill]").trim()
+    text = text.replace(Regex("""\s*\(\s*\{\{[^}]+\}\}\s*\)"""), "")
+    text = text.replace(Regex("""\s*\{\{[^}]+\}\}"""), "")
+    // Convert trailing "(query=baterai)" into "· baterai"
+    val paramMatch = Regex("""\s*\(([^()=]+)=([^()]+)\)\s*$""").find(text)
+    if (paramMatch != null) {
+        val paramVal = paramMatch.groupValues[2].trim()
+        val base = text.removeRange(paramMatch.range).trim()
+        if (base.isNotEmpty() && paramVal.isNotEmpty()) {
+            return "$base · $paramVal"
+        }
+    }
+    return text.ifEmpty { rawGoal.trim() }
+}
+
+/**
+ * Cleans internal debug prefixes like `[MockAI]` from user-facing outcome summaries.
+ */
+fun formatCleanSummary(rawSummary: String): String {
+    return rawSummary
+        .trim()
+        .replace(Regex("""^\[MockAI\]\s*""", RegexOption.IGNORE_CASE), "")
+        .trim()
+}
+
+/**
+ * Converts internal [AgentActionType] enum values into readable localized labels.
+ */
+fun formatActionTypeLabel(
+    actionType: AgentActionType,
+    language: AppLanguage = AppLanguage.INDONESIAN,
+): String = if (language == AppLanguage.INDONESIAN) {
+    when (actionType) {
+        AgentActionType.CLICK -> "Ketuk"
+        AgentActionType.TYPE -> "Ketik"
+        AgentActionType.SCROLL_DOWN -> "Gulir bawah"
+        AgentActionType.SCROLL_UP -> "Gulir atas"
+        AgentActionType.OPEN_APP -> "Buka aplikasi"
+        AgentActionType.BACK -> "Kembali"
+        AgentActionType.HOME -> "Beranda"
+        AgentActionType.WAIT -> "Tunggu"
+        AgentActionType.ASK_CONFIRMATION -> "Konfirmasi"
+        AgentActionType.DONE -> "Selesai"
+        AgentActionType.FAIL -> "Gagal"
+    }
+} else {
+    when (actionType) {
+        AgentActionType.CLICK -> "Tap"
+        AgentActionType.TYPE -> "Type"
+        AgentActionType.SCROLL_DOWN -> "Scroll down"
+        AgentActionType.SCROLL_UP -> "Scroll up"
+        AgentActionType.OPEN_APP -> "Open app"
+        AgentActionType.BACK -> "Back"
+        AgentActionType.HOME -> "Home"
+        AgentActionType.WAIT -> "Wait"
+        AgentActionType.ASK_CONFIRMATION -> "Confirm"
+        AgentActionType.DONE -> "Done"
+        AgentActionType.FAIL -> "Failed"
     }
 }

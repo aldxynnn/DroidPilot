@@ -56,8 +56,21 @@ class LocalPopupInterceptor(
             return PopupInterceptResult.None
         }
 
+        val inDialogContext = hasDialogContext(screen.nodes)
+        // Pastikan tombol dismiss benar-benar berada pada konteks pop-up/dialog/overlay sebelum memeriksa kata kunci sensitif
+        // agar layar normal yang padat (mis. Settings/Chrome dengan tombol X) tidak memicu false-positive Safety Pause.
+        if (!inDialogContext) {
+            if (!dismissCandidate.isStrongDismiss) {
+                return PopupInterceptResult.None
+            }
+            // Abaikan glyph tutup generik ("x", "×") pada layar penuh non-dialog.
+            if (normalize(dismissCandidate.matchedLabel) in CLOSE_GLYPHS) {
+                return PopupInterceptResult.None
+            }
+        }
+
         // Periksa apakah tombol atau konteks dialog pop-up mengandung kata kunci sensitif.
-        val sensitiveHit = findSensitiveContext(screen.nodes)
+        val sensitiveHit = if (inDialogContext) findSensitiveContext(screen.nodes) else null
         if (sensitiveHit != null) {
             val (matchedKeyword, sensitiveNode) = sensitiveHit
             val targetLabel = sensitiveNode.bestLabel()
@@ -75,11 +88,6 @@ class LocalPopupInterceptor(
                 targetNodeId = sensitiveNode.id,
                 targetLabel = targetLabel,
             )
-        }
-
-        // Pastikan tombol dismiss benar-benar berada pada konteks pop-up/dialog/overlay atau berlabel dismiss kuat.
-        if (!dismissCandidate.isStrongDismiss && !hasDialogContext(screen.nodes)) {
-            return PopupInterceptResult.None
         }
 
         val label = dismissCandidate.matchedLabel

@@ -124,4 +124,25 @@ class LocalPopupInterceptorTest {
         )
         assertEquals(PopupInterceptResult.None, result)
     }
+
+    @Test
+    fun `does not trigger false-positive safety pause on dense non-dialog screen with close icon and sensitive words`() {
+        val nodes = buildList {
+            add(UiNode(1, "Button", desc = "X", clickable = true))
+            add(UiNode(2, "TextView", "Delete cached files"))
+            add(UiNode(3, "TextView", "Payment settings"))
+            for (i in 4..18) {
+                add(UiNode(i, "TextView", "Setting row $i", clickable = true))
+            }
+        }
+        val screen = CompressedScreen(
+            packageName = "com.android.settings",
+            timestamp = 1_000L,
+            screenHash = "dense_settings",
+            nodes = nodes,
+        )
+
+        val result = interceptor.inspect(screen)
+        assertEquals(PopupInterceptResult.None, result)
+    }
 }

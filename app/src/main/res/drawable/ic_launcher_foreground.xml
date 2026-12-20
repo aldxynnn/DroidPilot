@@ -6,46 +6,104 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Primary pilot / cursor chevron pointing top-right inside safe zone (24..84) -->
-    <path android:pathData="M78,30L30,49L49.5,56.5L57,76Z">
+    <!-- Soft sky-cobalt inner radiance on bright crystal pearl canvas -->
+    <path android:pathData="M54,24 A30,30 0 1,1 53.99,24 Z">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:endX="30"
-                android:endY="76"
-                android:startX="78"
+                android:centerX="54"
+                android:centerY="56"
+                android:gradientRadius="30"
+                android:type="radial">
+                <item
+                    android:color="#2638BDF8"
+                    android:offset="0.0" />
+                <item
+                    android:color="#122563EB"
+                    android:offset="0.62" />
+                <item
+                    android:color="#00FFFFFF"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Sleek Open Orbital Trajectory Arc (sweeps 272 deg, symmetrically framing top-right 45 deg launch corridor) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M79.2,49.55 A25.6,25.6 0 1,1 50.4,28.65"
+        android:strokeLineCap="round"
+        android:strokeWidth="5.4">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="78"
+                android:endY="78"
+                android:startX="30"
                 android:startY="30"
                 android:type="linear">
                 <item
                     android:color="#FF38BDF8"
                     android:offset="0.0" />
                 <item
-                    android:color="#FF6366F1"
+                    android:color="#FF2563EB"
+                    android:offset="0.52" />
+                <item
+                    android:color="#FF1D4ED8"
                     android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- Subtle upper-wing highlight facet for crisp depth -->
-    <path android:pathData="M78,30L30,49L49.5,56.5Z">
+    <!-- Delicate inner kinetic echo arc (bottom-left optical balance) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M36.5,61.0 A19.0,19.0 0 0,0 47.0,71.5"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.0"
+        android:strokeColor="#5C38BDF8" />
+
+    <!-- Subtle soft contact shadow beneath the sculptural flight wing -->
+    <path
+        android:fillColor="#201D4ED8"
+        android:pathData="M72.8,37.2 L39.8,48.6 L51.4,54.4 L57.2,66.0 Z" />
+
+    <!-- Sculptural 3D Autopilot Wing — Upper radiant sky-to-cobalt sunlit facet -->
+    <path android:pathData="M72.8,35.2 L39.4,46.8 L51.4,52.8 Z">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:endX="40"
+                android:endX="52"
                 android:endY="53"
-                android:startX="78"
-                android:startY="30"
+                android:startX="73"
+                android:startY="35"
                 android:type="linear">
                 <item
-                    android:color="#667DD3FC"
+                    android:color="#FF38BDF8"
                     android:offset="0.0" />
                 <item
-                    android:color="#4038BDF8"
+                    android:color="#FF2563EB"
+                    android:offset="0.58" />
+                <item
+                    android:color="#FF1D5BF5"
                     android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- 4-point AI spark star inside safe zone -->
-    <path
-        android:fillColor="#FFE0F2FE"
-        android:pathData="M37,29L38.7,33.3L43,35L38.7,36.7L37,41L35.3,36.7L31,35L35.3,33.3Z" />
+    <!-- Sculptural 3D Autopilot Wing — Lower rich cobalt depth fold -->
+    <path android:pathData="M72.8,35.2 L51.4,52.8 L57.4,64.8 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="57"
+                android:endY="65"
+                android:startX="73"
+                android:startY="35"
+                android:type="linear">
+                <item
+                    android:color="#FF1E40AF"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FF1D4ED8"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
 </vector>

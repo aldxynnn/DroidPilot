@@ -1,16 +1,12 @@
 package com.aldxynnnn.droidpilot.ui.commandhub
 
-import android.os.SystemClock
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -18,36 +14,31 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aldxynnnn.droidpilot.core.agent.AgentRunUiState
 import com.aldxynnnn.droidpilot.core.model.AgentState
-import com.aldxynnnn.droidpilot.ui.components.StatusPill
-import com.aldxynnnn.droidpilot.ui.components.SurfaceGroup
-import com.aldxynnnn.droidpilot.ui.components.VoiceWaveformVisualizer
+import com.aldxynnnn.droidpilot.core.model.AppLanguage
+import com.aldxynnnn.droidpilot.ui.components.InlineStatusText
+import com.aldxynnnn.droidpilot.ui.components.SpatialGlassSurface
+import com.aldxynnnn.droidpilot.ui.components.SpatialProgressTrack
+import com.aldxynnnn.droidpilot.ui.components.formatCleanSummary
+import com.aldxynnnn.droidpilot.ui.components.formatTaskGoalDisplay
+import com.aldxynnnn.droidpilot.ui.components.spatialSpecularBorder
 import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
+import com.aldxynnnn.droidpilot.ui.theme.MonoLabelMedium
 import com.aldxynnnn.droidpilot.voice.VoiceInputController
 import com.aldxynnnn.droidpilot.voice.VoiceInputState
-import kotlinx.coroutines.delay
 
 @Composable
 internal fun HubListeningCanvas(
@@ -57,32 +48,31 @@ internal fun HubListeningCanvas(
     modifier: Modifier = Modifier,
 ) {
     val colors = DroidPilotTheme.colors
+    val strings = DroidPilotTheme.strings
     val langLabel = if (voiceState.languageTag == VoiceInputController.INDONESIAN_LANGUAGE_TAG) "ID" else "EN"
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+            .padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        SurfaceGroup(
+        SpatialGlassSurface(
             modifier = Modifier.fillMaxWidth(),
-            borderColor = colors.accent.copy(alpha = 0.45f),
+            borderTint = colors.accent,
         ) {
             Column(
                 modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    StatusPill(
-                        label = "Listening",
-                        containerColor = colors.accentSoft,
-                        contentColor = colors.accent,
-                        dotColor = colors.accent,
+                    InlineStatusText(
+                        label = strings.coreListening,
+                        toneColor = colors.accent,
                     )
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -90,15 +80,15 @@ internal fun HubListeningCanvas(
                     ) {
                         Surface(
                             onClick = onToggleLanguage,
-                            shape = CircleShape,
+                            shape = RoundedCornerShape(8.dp),
                             color = colors.elevated,
-                            border = BorderStroke(1.dp, colors.hairline),
+                            tonalElevation = 0.dp,
                         ) {
                             Text(
                                 text = langLabel,
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MonoLabelMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = colors.inkPrimary,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             )
                         }
@@ -106,19 +96,16 @@ internal fun HubListeningCanvas(
                             onClick = onStopListening,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         ) {
-                            Text("Done", color = colors.accent)
+                            Text(strings.done, color = colors.accent, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
-                VoiceWaveformVisualizer(
-                    amplitude = voiceState.amplitude,
-                    isListening = true,
-                )
+
                 Text(
-                    text = voiceState.partialText.ifBlank { "Speak your command clearly..." },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 3,
+                    text = voiceState.partialText.ifBlank { strings.listeningHint },
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (voiceState.partialText.isBlank()) colors.inkSecondary else colors.inkPrimary,
+                    maxLines = 4,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -129,44 +116,36 @@ internal fun HubListeningCanvas(
 @Composable
 internal fun HubActiveRunFeed(
     agentState: AgentRunUiState,
+    elapsedSec: Long,
     onApprove: () -> Unit,
     onDeny: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = DroidPilotTheme.colors
-    val startRealtime = remember(agentState.taskRunId) { SystemClock.elapsedRealtime() }
-    var elapsedSec by remember(agentState.taskRunId) { mutableLongStateOf(0L) }
-
-    LaunchedEffect(agentState.taskRunId, agentState.status) {
-        while (agentState.status == AgentState.RUNNING) {
-            elapsedSec = ((SystemClock.elapsedRealtime() - startRealtime) / 1_000L).coerceAtLeast(0L)
-            delay(1_000L)
-        }
+    val strings = DroidPilotTheme.strings
+    val secUnit = if (strings.language == AppLanguage.INDONESIAN) "dtk" else "s"
+    val progress = if (agentState.maxSteps > 0) {
+        (agentState.currentStep.toFloat() / agentState.maxSteps.toFloat()).coerceIn(0.06f, 1f)
+    } else {
+        0.1f
     }
 
-    val progress = if (agentState.maxSteps > 0) {
-        (agentState.currentStep.toFloat() / agentState.maxSteps.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
+    val phaseColor = when (agentState.status) {
+        AgentState.PAUSED, AgentState.WAITING_CONFIRMATION -> colors.warning
+        else -> colors.accent
     }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (agentState.goal.isNotBlank()) {
-            Text(
-                text = agentState.goal,
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onBackground,
-            )
-        }
-
-        SurfaceGroup(modifier = Modifier.fillMaxWidth()) {
+        SpatialGlassSurface(modifier = Modifier.fillMaxWidth()) {
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(
@@ -174,83 +153,86 @@ internal fun HubActiveRunFeed(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val phaseColor = when (agentState.status) {
-                        AgentState.PAUSED, AgentState.WAITING_CONFIRMATION -> colors.warning
-                        else -> colors.accent
-                    }
-                    val phaseBg = when (agentState.status) {
-                        AgentState.PAUSED, AgentState.WAITING_CONFIRMATION -> colors.warningSoft
-                        else -> colors.accentSoft
-                    }
-                    StatusPill(
+                    InlineStatusText(
                         label = agentState.phase.hudLabel,
-                        containerColor = phaseBg,
-                        contentColor = phaseColor,
-                        dotColor = phaseColor,
+                        toneColor = phaseColor,
                     )
                     Text(
-                        text = "Step ${agentState.currentStep}/${agentState.maxSteps} · ${elapsedSec}s",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = "${strings.stepOfSteps(agentState.currentStep, agentState.maxSteps)} · ${elapsedSec}$secUnit",
+                        style = MonoLabelMedium,
+                        color = colors.inkSecondary,
                     )
                 }
 
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(CircleShape),
-                    color = colors.accent,
-                    trackColor = colors.hairline,
-                    strokeCap = StrokeCap.Round,
+                if (agentState.goal.isNotBlank()) {
+                    Text(
+                        text = formatTaskGoalDisplay(agentState.goal),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.inkPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                SpatialProgressTrack(
+                    progress = progress,
+                    activeColor = phaseColor,
                 )
 
                 Text(
                     text = agentState.lastActionSummary
                         .ifBlank { agentState.lastThought }
-                        .ifBlank { "Reading screen..." },
+                        .ifBlank { strings.readingScreen },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = colors.inkSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
 
         val pending = agentState.pendingConfirmation
         if (agentState.status == AgentState.WAITING_CONFIRMATION && pending != null) {
-            SurfaceGroup(
+            SpatialGlassSurface(
                 modifier = Modifier.fillMaxWidth(),
-                borderColor = colors.warning.copy(alpha = 0.5f),
+                borderTint = colors.warning,
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    StatusPill(
-                        label = "Safety Pause",
-                        containerColor = colors.warningSoft,
-                        contentColor = colors.warning,
-                        dotColor = colors.warning,
+                    InlineStatusText(
+                        label = strings.approvalRequired,
+                        toneColor = colors.warning,
                     )
                     Text(
                         text = pending.reason,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = colors.inkPrimary,
                     )
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
                         OutlinedButton(
                             onClick = onDeny,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, colors.hairline),
-                        ) { Text("Deny") }
+                            border = spatialSpecularBorder(),
+                        ) {
+                            Text(strings.deny, color = colors.inkPrimary)
+                        }
                         Button(
                             onClick = onApprove,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = colors.success, contentColor = Color.White),
-                        ) { Text("Approve") }
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.accent,
+                                contentColor = Color.White,
+                            ),
+                        ) {
+                            Text(strings.approve, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }
@@ -266,22 +248,27 @@ internal fun HubResultBanner(
     modifier: Modifier = Modifier,
 ) {
     val colors = DroidPilotTheme.colors
+    val strings = DroidPilotTheme.strings
     val isSuccess = agentState.status == AgentState.COMPLETED
-    val toneColor = if (isSuccess) colors.success else colors.danger
-    val toneBg = if (isSuccess) colors.successSoft else colors.dangerSoft
+    val isCancelled = agentState.status == AgentState.CANCELLED
+    val toneColor = when {
+        isSuccess -> colors.success
+        isCancelled -> colors.warning
+        else -> colors.danger
+    }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 16.dp),
+            .padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        SurfaceGroup(
+        SpatialGlassSurface(
             modifier = Modifier.fillMaxWidth(),
-            borderColor = toneColor.copy(alpha = 0.4f),
+            borderTint = toneColor,
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
@@ -289,22 +276,20 @@ internal fun HubResultBanner(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    StatusPill(
+                    InlineStatusText(
                         label = when (agentState.status) {
-                            AgentState.COMPLETED -> "Completed · ${agentState.currentStep} steps"
-                            AgentState.CANCELLED -> "Stopped"
-                            AgentState.BLOCKED_BY_SAFETY -> "Blocked by SafetyGuard"
-                            else -> "Failed"
+                            AgentState.COMPLETED -> "${strings.statusCompleted} · ${strings.stepsCount(agentState.currentStep)}"
+                            AgentState.CANCELLED -> strings.statusStopped
+                            AgentState.BLOCKED_BY_SAFETY -> strings.coreBlocked
+                            else -> strings.statusFailed
                         },
-                        containerColor = toneBg,
-                        contentColor = toneColor,
-                        dotColor = toneColor,
+                        toneColor = toneColor,
                     )
                     IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Dismiss summary",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            contentDescription = strings.close,
+                            tint = colors.inkSecondary,
                             modifier = Modifier.size(18.dp),
                         )
                     }
@@ -312,18 +297,20 @@ internal fun HubResultBanner(
 
                 if (agentState.goal.isNotBlank()) {
                     Text(
-                        text = agentState.goal,
+                        text = formatTaskGoalDisplay(agentState.goal),
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = colors.inkPrimary,
                     )
                 }
 
+                val summaryText = agentState.finalSummary?.takeIf { it.isNotBlank() }?.let(::formatCleanSummary)
+                    ?: agentState.errorMessage?.takeIf { it.isNotBlank() }
+                    ?: strings.taskFinished
+
                 Text(
-                    text = agentState.finalSummary?.takeIf { it.isNotBlank() }
-                        ?: agentState.errorMessage?.takeIf { it.isNotBlank() }
-                        ?: "Task finished.",
+                    text = summaryText,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = colors.inkSecondary,
                 )
 
                 val runId = agentState.taskRunId
@@ -332,7 +319,7 @@ internal fun HubResultBanner(
                         onClick = { onOpenDetails(runId) },
                         contentPadding = PaddingValues(0.dp),
                     ) {
-                        Text("Inspect full trace", color = colors.accent)
+                        Text(strings.viewTaskDetails, color = colors.accent, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

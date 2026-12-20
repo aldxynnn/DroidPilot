@@ -1,6 +1,5 @@
 package com.aldxynnnn.droidpilot.ui.settings
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -32,15 +31,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.aldxynnnn.droidpilot.bridge.MissionControlBridgeStatus
 import com.aldxynnnn.droidpilot.core.model.AppSettings
+import com.aldxynnnn.droidpilot.ui.components.InlineStatusText
 import com.aldxynnnn.droidpilot.ui.components.SectionLabel
-import com.aldxynnnn.droidpilot.ui.components.StatusPill
-import com.aldxynnnn.droidpilot.ui.components.SurfaceGroup
+import com.aldxynnnn.droidpilot.ui.components.SpatialGlassSurface
+import com.aldxynnnn.droidpilot.ui.components.spatialSpecularBorder
 import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
+import com.aldxynnnn.droidpilot.ui.theme.MonoCaption
+import com.aldxynnnn.droidpilot.ui.theme.MonoLabelMedium
 import com.aldxynnnn.droidpilot.util.copyTextToClipboard
 
 @Composable
@@ -54,6 +55,7 @@ internal fun DebugBridgeSettingsSection(
 ) {
     val context = LocalContext.current
     val colors = DroidPilotTheme.colors
+    val strings = DroidPilotTheme.strings
     var tokenVisible by rememberSaveable { mutableStateOf(false) }
     var copiedNotice by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -68,12 +70,12 @@ internal fun DebugBridgeSettingsSection(
             ?: AppSettings.DEFAULT_MISSION_CONTROL_PORT
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionLabel("Debug Bridge")
-        SurfaceGroup(modifier = Modifier.fillMaxWidth()) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionLabel(strings.loopbackBridgeSection)
+        SpatialGlassSurface(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -82,14 +84,15 @@ internal fun DebugBridgeSettingsSection(
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "Loopback WebSocket (Read-Only)",
+                            text = strings.loopbackServerTitle,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium,
+                            color = colors.inkPrimary,
                         )
                         Text(
-                            text = "Binds to 127.0.0.1 for ADB-forwarded Web Inspector",
+                            text = strings.loopbackServerDesc,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = colors.inkSecondary,
                         )
                     }
                     Switch(
@@ -107,55 +110,63 @@ internal fun DebugBridgeSettingsSection(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    StatusPill(
+                    InlineStatusText(
                         label = if (bridgeStatus.isRunning) {
-                            "Online · ${bridgeStatus.bindHost}:${bridgeStatus.port}"
+                            strings.bridgeRunningStatus(bridgeStatus.bindHost, bridgeStatus.port)
                         } else {
-                            "Offline"
+                            strings.bridgeStoppedStatus
                         },
-                        containerColor = if (bridgeStatus.isRunning) colors.successSoft else colors.elevated,
-                        contentColor = if (bridgeStatus.isRunning) colors.success else MaterialTheme.colorScheme.onSurfaceVariant,
-                        dotColor = if (bridgeStatus.isRunning) colors.success else MaterialTheme.colorScheme.onSurfaceVariant,
+                        toneColor = if (bridgeStatus.isRunning) colors.success else colors.inkTertiary,
+                        textColor = if (bridgeStatus.isRunning) colors.inkPrimary else colors.inkSecondary,
                     )
                     if (bridgeStatus.isRunning) {
                         Text(
-                            text = "${bridgeStatus.connectedClients} ${if (bridgeStatus.connectedClients == 1) "client" else "clients"}",
-                            style = MaterialTheme.typography.labelMedium,
+                            text = strings.connectedClientsCount(bridgeStatus.connectedClients),
+                            style = MonoLabelMedium,
                             color = colors.accent,
                         )
                     }
                 }
 
-                OutlinedTextField(
-                    value = portInput,
-                    onValueChange = onPortChanged,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = colors.deepSurface,
-                        unfocusedContainerColor = colors.deepSurface,
-                        focusedBorderColor = colors.accent,
-                        unfocusedBorderColor = colors.hairline,
-                    ),
-                    label = { Text("Local port (default 8765)") },
-                    placeholder = { Text("8765") },
-                    isError = isPortInvalid,
-                    supportingText = if (isPortInvalid) {
-                        { Text("Use a port between 1024 and 65535.") }
-                    } else {
-                        null
-                    },
-                    singleLine = true,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = strings.localPortLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.inkSecondary,
+                    )
+                    OutlinedTextField(
+                        value = portInput,
+                        onValueChange = onPortChanged,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = colors.deepSurface,
+                            unfocusedContainerColor = colors.deepSurface,
+                            focusedBorderColor = colors.accent,
+                            unfocusedBorderColor = colors.hairline,
+                            focusedTextColor = colors.inkPrimary,
+                            unfocusedTextColor = colors.inkPrimary,
+                        ),
+                        placeholder = { Text("8765") },
+                        isError = isPortInvalid,
+                        supportingText = if (isPortInvalid) {
+                            { Text("Use a port between 1024 and 65535.") }
+                        } else {
+                            null
+                        },
+                        singleLine = true,
+                    )
+                }
 
                 Surface(
                     color = colors.deepSurface,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, colors.hairline),
+                    shape = RoundedCornerShape(14.dp),
+                    border = spatialSpecularBorder(),
                     modifier = Modifier.fillMaxWidth(),
+                    tonalElevation = 0.dp,
                 ) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Row(
@@ -164,18 +175,19 @@ internal fun DebugBridgeSettingsSection(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "192-bit session token",
-                                style = MaterialTheme.typography.labelMedium,
+                                text = strings.sessionTokenLabel,
+                                style = MonoLabelMedium,
                                 color = colors.accent,
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                 IconButton(
                                     onClick = { tokenVisible = !tokenVisible },
-                                    modifier = Modifier.size(30.dp),
+                                    modifier = Modifier.size(32.dp),
                                 ) {
                                     Icon(
                                         imageVector = if (tokenVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                                         contentDescription = "Toggle token visibility",
+                                        tint = colors.inkSecondary,
                                         modifier = Modifier.size(16.dp),
                                     )
                                 }
@@ -184,18 +196,28 @@ internal fun DebugBridgeSettingsSection(
                                         context.copyTextToClipboard("DroidPilot Token", bridgeStatus.sessionToken)
                                         copiedNotice = "Session token copied."
                                     },
-                                    modifier = Modifier.size(30.dp),
+                                    modifier = Modifier.size(32.dp),
                                 ) {
-                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy token", modifier = Modifier.size(16.dp))
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentCopy,
+                                        contentDescription = "Copy token",
+                                        tint = colors.inkSecondary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
                                 }
                                 IconButton(
                                     onClick = {
                                         onRegenerateToken()
                                         copiedNotice = "Rotated session token."
                                     },
-                                    modifier = Modifier.size(30.dp),
+                                    modifier = Modifier.size(32.dp),
                                 ) {
-                                    Icon(Icons.Rounded.Refresh, contentDescription = "Rotate token", modifier = Modifier.size(16.dp))
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = "Rotate token",
+                                        tint = colors.inkSecondary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
                                 }
                             }
                         }
@@ -209,9 +231,8 @@ internal fun DebugBridgeSettingsSection(
                         }
                         Text(
                             text = displayToken,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MonoLabelMedium,
+                            color = colors.inkPrimary,
                         )
 
                         HorizontalDivider(color = colors.hairline)
@@ -224,9 +245,8 @@ internal fun DebugBridgeSettingsSection(
                         ) {
                             Text(
                                 text = adbCmd,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MonoCaption,
+                                color = colors.inkSecondary,
                                 modifier = Modifier.weight(1f),
                             )
                             TextButton(
@@ -235,17 +255,17 @@ internal fun DebugBridgeSettingsSection(
                                     copiedNotice = "ADB forward command copied."
                                 },
                             ) {
-                                Text("Copy", color = colors.accent, style = MaterialTheme.typography.labelMedium)
+                                Text(strings.copy, color = colors.accent, style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
                 }
 
                 bridgeStatus.lastError?.let { err ->
-                    Text("Bridge error: $err", style = MaterialTheme.typography.labelSmall, color = colors.danger)
+                    Text("Bridge error: $err", style = MonoCaption, color = colors.danger)
                 }
                 copiedNotice?.let { notice ->
-                    Text(notice, style = MaterialTheme.typography.labelSmall, color = colors.success)
+                    Text(notice, style = MonoCaption, color = colors.success)
                 }
             }
         }
