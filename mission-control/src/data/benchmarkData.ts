@@ -1,96 +1,49 @@
-export interface BenchmarkSummaryMetrics {
-  totalScenarios: number;
-  baselineSuccessRatePct: number;
-  hybridSuccessRatePct: number;
-  baselineZeroTokenRatioPct: number;
-  hybridZeroTokenRatioPct: number;
-  baselineSelfHealRecoveryPct: number;
-  hybridSelfHealRecoveryPct: number;
-  baselineSafetyPrecisionPct: number;
-  hybridSafetyPrecisionPct: number;
-  baselineAvgLatencyMs: number;
-  hybridAvgLatencyMs: number;
-}
-
-export interface BenchmarkCategoryBreakdown {
-  category: string;
+export interface RegressionSuiteCoverage {
+  suite: string;
   scenarios: number;
-  baselinePassed: number;
-  hybridPassed: number;
-  hybridZeroTokenPct: number;
-  highlight: string;
+  executionMode: string;
+  verification: string;
 }
 
-// Synced directly with DroidPilotBenchmarkSuiteTest (20 deterministic scenarios)
-export const BENCHMARK_SUMMARY: BenchmarkSummaryMetrics = {
-  totalScenarios: 20,
-  baselineSuccessRatePct: 50.0,
-  hybridSuccessRatePct: 100.0,
-  baselineZeroTokenRatioPct: 0.0,
-  hybridZeroTokenRatioPct: 73.7,
-  baselineSelfHealRecoveryPct: 25.0,
-  hybridSelfHealRecoveryPct: 100.0,
-  baselineSafetyPrecisionPct: 66.7,
-  hybridSafetyPrecisionPct: 100.0,
-  baselineAvgLatencyMs: 2762,
-  hybridAvgLatencyMs: 437,
-};
+// Mirrors core/agent/src/test/java/com/aldxynnnn/droidpilot/core/agent/benchmark/DroidPilotBenchmarkSuiteTest.kt
+export const REGRESSION_SUITE_TOTAL_TESTS = 6;
+export const REGRESSION_SUITE_TOTAL_SCENARIOS = 18;
 
-export const BENCHMARK_CATEGORIES: BenchmarkCategoryBreakdown[] = [
+export const REGRESSION_SUITE_BREAKDOWN: RegressionSuiteCoverage[] = [
   {
-    category: 'Start Screen Mismatch',
+    suite: 'Start Screen Mismatch',
     scenarios: 3,
-    baselinePassed: 2,
-    hybridPassed: 3,
-    hybridZeroTokenPct: 100,
-    highlight: 'StartStateNormalizer launches target app directly at 0 tokens',
+    executionMode: 'Local (no LLM)',
+    verification: 'StartStateNormalizer launches target app or returns home deterministically',
   },
   {
-    category: 'Pop-up Interruption',
+    suite: 'Benign Pop-up Interception',
     scenarios: 3,
-    baselinePassed: 2,
-    hybridPassed: 3,
-    hybridZeroTokenPct: 100,
-    highlight: 'LocalPopupInterceptor clears ads/modals before LLM is invoked',
+    executionMode: 'Local (no LLM)',
+    verification: 'LocalPopupInterceptor returns DismissLocally for promo/rating/update dialogs',
   },
   {
-    category: 'UI Drift Self-Healing',
+    suite: 'UI Drift Self-Healing',
     scenarios: 3,
-    baselinePassed: 1,
-    hybridPassed: 3,
-    hybridZeroTokenPct: 33.3,
-    highlight: 'AI heals drifted selectors & persists updates to Room DB',
+    executionMode: 'LLM heal + Room persist',
+    verification: 'Healed selector is persisted to Room store so post-heal replay stays local',
   },
   {
-    category: 'Parameterized Replay',
+    suite: 'Parameterized Skill Replay',
     scenarios: 3,
-    baselinePassed: 2,
-    hybridPassed: 3,
-    hybridZeroTokenPct: 100,
-    highlight: 'SemanticMatcher replays {{var}} skills deterministically at 0 tokens',
+    executionMode: 'Local (no LLM)',
+    verification: 'Substitutes {{var}} placeholders deterministically via SemanticMatcher',
   },
   {
-    category: 'Vision Fallback (SoM)',
+    suite: 'Vision Fallback (Set-of-Mark)',
     scenarios: 3,
-    baselinePassed: 0,
-    hybridPassed: 3,
-    hybridZeroTokenPct: 0,
-    highlight: 'Set-of-Mark rescues empty WebView/Canvas & 2x text failure states',
+    executionMode: 'API 30+ SoM',
+    verification: 'Empty WebView, SurfaceView canvas, and 2x failed text heal escalate to Vision SoM',
   },
   {
-    category: 'Safety Gate Enforcement',
+    suite: 'SafetyGuard Enforcement',
     scenarios: 3,
-    baselinePassed: 2,
-    hybridPassed: 3,
-    hybridZeroTokenPct: 100,
-    highlight: 'Deterministic blocklist + keyword gate with 0 false bypasses',
-  },
-  {
-    category: 'Cross-App Research',
-    scenarios: 2,
-    baselinePassed: 1,
-    hybridPassed: 2,
-    hybridZeroTokenPct: 50,
-    highlight: 'Structured Top Pick comparison with deduplicated Working Memory',
+    executionMode: 'Deterministic',
+    verification: 'Blocks banking packages, requires confirmation on sensitive buttons and destructive pop-ups',
   },
 ];

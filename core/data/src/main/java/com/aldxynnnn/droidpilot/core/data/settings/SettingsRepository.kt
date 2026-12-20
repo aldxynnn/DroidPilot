@@ -158,12 +158,6 @@ class SettingsRepository(
         }
     }
 
-    suspend fun updateVoiceSummaryEnabled(enabled: Boolean) {
-        dataStore.edit { prefs ->
-            prefs[KEY_VOICE_SUMMARY_ENABLED] = enabled
-        }
-    }
-
     suspend fun updateUseMockAiInDebug(enabled: Boolean) {
         dataStore.edit { prefs ->
             prefs[KEY_USE_MOCK_AI_IN_DEBUG] = enabled
@@ -180,18 +174,6 @@ class SettingsRepository(
         val clamped = port.coerceIn(AppSettings.MIN_MISSION_CONTROL_PORT, AppSettings.MAX_MISSION_CONTROL_PORT)
         dataStore.edit { prefs ->
             prefs[KEY_MISSION_CONTROL_PORT] = clamped
-        }
-    }
-
-    suspend fun updateScreenGuardianEnabled(enabled: Boolean) {
-        dataStore.edit { prefs ->
-            prefs[KEY_SCREEN_GUARDIAN_ENABLED] = enabled
-        }
-    }
-
-    suspend fun updateLiveVoiceBargeInEnabled(enabled: Boolean) {
-        dataStore.edit { prefs ->
-            prefs[KEY_LIVE_VOICE_BARGE_IN_ENABLED] = enabled
         }
     }
 
@@ -241,12 +223,9 @@ class SettingsRepository(
             stepDelayMs = stepDelayMs,
             blockedPackages = blockedPackages.toSortedSet(),
             remainingDailyQuota = prefs[KEY_REMAINING_DAILY_QUOTA],
-            voiceSummaryEnabled = prefs[KEY_VOICE_SUMMARY_ENABLED] ?: true,
             useMockAiInDebug = prefs[KEY_USE_MOCK_AI_IN_DEBUG] ?: false,
             missionControlEnabled = prefs[KEY_MISSION_CONTROL_ENABLED] ?: false,
             missionControlPort = missionControlPort,
-            screenGuardianEnabled = prefs[KEY_SCREEN_GUARDIAN_ENABLED] ?: false,
-            liveVoiceBargeInEnabled = prefs[KEY_LIVE_VOICE_BARGE_IN_ENABLED] ?: true,
         )
     }
 
@@ -262,11 +241,8 @@ class SettingsRepository(
         val KEY_BLOCKED_PACKAGES = stringSetPreferencesKey("blocked_packages")
         val KEY_BLOCKLIST_INITIALIZED = booleanPreferencesKey("blocklist_initialized")
         val KEY_REMAINING_DAILY_QUOTA = intPreferencesKey("remaining_daily_quota")
-        val KEY_VOICE_SUMMARY_ENABLED = booleanPreferencesKey("voice_summary_enabled")
         val KEY_USE_MOCK_AI_IN_DEBUG = booleanPreferencesKey("use_mock_ai_in_debug")
         val KEY_MISSION_CONTROL_ENABLED = booleanPreferencesKey("mission_control_enabled")
         val KEY_MISSION_CONTROL_PORT = intPreferencesKey("mission_control_port")
-        val KEY_SCREEN_GUARDIAN_ENABLED = booleanPreferencesKey("screen_guardian_enabled")
-        val KEY_LIVE_VOICE_BARGE_IN_ENABLED = booleanPreferencesKey("live_voice_barge_in_enabled")
     }
 }

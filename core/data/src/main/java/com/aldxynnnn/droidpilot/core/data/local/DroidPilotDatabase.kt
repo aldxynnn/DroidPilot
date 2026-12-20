@@ -69,7 +69,7 @@ abstract class DroidPilotDatabase : RoomDatabase() {
 
         /**
          * Migrasi aman Room v1 -> v2 untuk menambahkan tabel Teach-by-Showing Semantic Skills
-         * (`skills` & `skill_steps`) tanpa menghapus riwayat tugas atau rutinitas v1.0.
+         * (`skills` & `skill_steps`) tanpa menghapus riwayat tugas atau rutinitas sebelumnya.
          */
         val MIGRATION_1_2: Migration = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -152,8 +152,8 @@ object DefaultRoutines {
 }
 
 /**
- * 2 Preset Demo Semantic Skill bawaan v1.5 agar pengguna dapat langsung menguji
- * Fast-Replay 0-Token, parameterisasi `{{query}}`, dan Self-Healing AI di Android Emulator.
+ * 2 Preset Demo Semantic Skill bawaan agar pengguna dapat langsung menguji
+ * replay deterministik, parameterisasi `{{query}}`, dan AI self-healing di Android Emulator.
  */
 object DefaultSkills {
     private const val SETTINGS_PKG = "com.android.settings"

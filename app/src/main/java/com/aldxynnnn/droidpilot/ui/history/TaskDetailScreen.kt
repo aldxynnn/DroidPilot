@@ -58,6 +58,7 @@ import com.aldxynnnn.droidpilot.ui.components.TaskStatusBadge
 import com.aldxynnnn.droidpilot.ui.theme.DroidPilotTheme
 import java.text.DateFormat
 import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -477,7 +478,7 @@ private fun formatDuration(durationMs: Long): String {
         "$durationMs ms"
     } else {
         val seconds = durationMs / 1_000.0
-        String.format("%.1f dtk", seconds)
+        String.format(Locale.US, "%.1f dtk", seconds)
     }
 }
 
@@ -492,7 +493,6 @@ private fun formatSafetyStatusLabel(status: String): String = when (status) {
     "CONFIRMED_KEYWORD_GATE" -> "Safety Gate OK"
     "FAST_LOCAL_NORMALIZER" -> "Fast Local • Launch"
     "FAST_LOCAL_POPUP" -> "Fast Local • Pop-up"
-    "COPILOT_GUIDE" -> "Co-Pilot AR"
     "BLOCKED", "BLOCKED_APP", "BLOCKED_BY_SAFETY" -> "Diblokir"
     "BLOCKED_STUCK" -> "Stuck Guard"
     "NEEDS_CONFIRMATION" -> "Perlu Konfirmasi"

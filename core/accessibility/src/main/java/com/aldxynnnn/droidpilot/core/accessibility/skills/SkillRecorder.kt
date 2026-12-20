@@ -86,7 +86,7 @@ data class PendingRecordedSkill(
 )
 
 /**
- * Perekam Teach-by-Showing Semantic Skill v1.5.
+ * Perekam Teach-by-Showing Semantic Skill.
  *
  * Merekam event `TYPE_VIEW_CLICKED`, `TYPE_VIEW_TEXT_CHANGED`, dan `TYPE_VIEW_SCROLLED`
  * dari [com.aldxynnnn.droidpilot.core.accessibility.AgentAccessibilityService] saat mode rekam aktif:

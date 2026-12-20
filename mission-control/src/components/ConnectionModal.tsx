@@ -40,7 +40,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
       <div className="w-full max-w-lg rounded-2xl border border-[#263144] bg-[#111318] p-5 shadow-2xl">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -49,10 +49,10 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
             </div>
             <div>
               <h2 className="text-sm font-bold text-slate-100">
-                Connect Android Loopback Bridge
+                Connect Android Debug Bridge
               </h2>
               <p className="text-xs text-slate-400">
-                Encrypted ADB USB tunnel to <code className="text-[#7DD3FC]">127.0.0.1</code> only
+                Read-only ADB loopback tunnel to <code className="text-[#7DD3FC]">127.0.0.1</code> only
               </p>
             </div>
           </div>
@@ -66,7 +66,6 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
         </div>
 
         <div className="mt-4 space-y-3.5">
-          {/* Step 1: ADB Forward */}
           <div className="rounded-xl border border-[#1E2634] bg-[#0B0E14] p-3">
             <div className="mb-1.5 flex items-center justify-between">
               <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold text-slate-300">
@@ -87,12 +86,9 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
             </code>
           </div>
 
-          {/* Step 2: Port & Token */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">
-                Loopback Port
-              </label>
+              <label className="mb-1 block text-xs font-medium text-slate-300">Loopback Port</label>
               <input
                 type="text"
                 value={port}
@@ -103,25 +99,22 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
             </div>
             <div className="sm:col-span-2">
               <label className="mb-1 block text-xs font-medium text-slate-300">
-                Session Token (Android Settings → Mission Control)
+                Session Token (Android Settings → Debug Bridge)
               </label>
               <input
                 type="password"
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
                 className="w-full rounded-xl border border-[#232C3D] bg-[#0A0D13] px-3 py-2 font-mono text-xs text-slate-100 focus:border-[#38BDF8] focus:outline-none"
-                placeholder="Paste random 32-char session token..."
+                placeholder="Paste 192-bit session token..."
               />
             </div>
           </div>
 
-          {/* Security Notice */}
           <div className="flex items-start gap-2 rounded-xl border border-emerald-400/25 bg-emerald-950/20 p-3 text-[11.5px] text-emerald-200">
             <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
             <span>
-              <strong>Security Hardening:</strong> Android binds strictly to{' '}
-              <code>127.0.0.1</code> (never LAN/Wi-Fi). Connections without a valid session token
-              receive HTTP 401, and remote commands cannot bypass SafetyGuard.
+              <strong>Read-Only Bridge:</strong> Android binds strictly to <code>127.0.0.1</code> with 192-bit token auth (HTTP 401 on mismatch). Only <code>PING</code> and <code>GET_UI_SNAPSHOT</code> are accepted; SafetyGate approvals stay on-device.
             </span>
           </div>
 

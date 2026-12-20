@@ -97,38 +97,6 @@ interface AgentPlanner {
         maxSteps = maxSteps,
     )
 
-    suspend fun planGuidance(
-        config: LlmProviderConfig,
-        question: String,
-        screen: CompressedScreen,
-    ): LlmPlanResponse = planNextAction(
-        config = config,
-        goal = "[CO-PILOT GUIDE] $question",
-        screen = screen,
-        history = emptyList(),
-        currentStep = 1,
-        maxSteps = 1,
-    )
-
-    suspend fun planResearchNextAction(
-        config: LlmProviderConfig,
-        query: String,
-        screen: CompressedScreen,
-        history: List<StepHistoryItem>,
-        workingMemoryContext: String,
-        currentStep: Int,
-        maxSteps: Int,
-        failureContext: String? = null,
-    ): LlmPlanResponse = planNextActionWithContext(
-        config = config,
-        goal = "[RESEARCH COMPARE] $query\n$workingMemoryContext",
-        screen = screen,
-        history = history,
-        currentStep = currentStep,
-        maxSteps = maxSteps,
-        failureContext = failureContext,
-    )
-
     suspend fun planNextActionWithVision(
         config: LlmProviderConfig,
         goal: String,
@@ -219,100 +187,6 @@ class LlmClient(
                     goal = goal,
                     screen = screen,
                     history = history,
-                    currentStep = currentStep,
-                    maxSteps = maxSteps,
-                    failureContext = failureContext,
-                ),
-            )
-        }
-    }
-
-    override suspend fun planGuidance(
-        config: LlmProviderConfig,
-        question: String,
-        screen: CompressedScreen,
-    ): LlmPlanResponse = withContext(Dispatchers.IO) {
-        when (config.mode) {
-            LlmMode.MANAGED_PROXY -> {
-                val guideGoal = "[CO-PILOT GUIDE MODE - DO NOT AUTO-ACT] " +
-                    "Answer the user's question concisely in 'text', put a short AR tooltip label in 'thought', " +
-                    "and set 'targetNodeId' to the UI node to highlight (or null if none). Question: ${question.trim()}"
-                planViaManagedProxy(
-                    config = config,
-                    goal = guideGoal.take(1_800),
-                    screen = screen,
-                    history = emptyList(),
-                    currentStep = 1,
-                    maxSteps = 1,
-                )
-            }
-            LlmMode.BYOK_GEMINI -> planViaGemini(
-                config = config,
-                systemPrompt = PromptBuilder.COPILOT_SYSTEM_PROMPT,
-                userPrompt = PromptBuilder.buildCopilotUserPrompt(question, screen),
-            )
-            LlmMode.BYOK_OPENAI_COMPATIBLE -> planViaOpenAiCompatible(
-                config = config,
-                systemPrompt = PromptBuilder.COPILOT_SYSTEM_PROMPT,
-                userPrompt = PromptBuilder.buildCopilotUserPrompt(question, screen),
-            )
-        }
-    }
-
-    override suspend fun planResearchNextAction(
-        config: LlmProviderConfig,
-        query: String,
-        screen: CompressedScreen,
-        history: List<StepHistoryItem>,
-        workingMemoryContext: String,
-        currentStep: Int,
-        maxSteps: Int,
-        failureContext: String?,
-    ): LlmPlanResponse = withContext(Dispatchers.IO) {
-        when (config.mode) {
-            LlmMode.MANAGED_PROXY -> {
-                val researchGoal = buildString {
-                    append("[RESEARCH COMPARE MODE] Collect and compare options for: ")
-                    append(query.trim())
-                    append(". When ready, return DONE with 'text' as compact JSON: ")
-                    append("""{"topPickTitle":"...","recommendationSummary":"...","findings":[{"title":"...","sourceApp":"...","primaryMetric":"...","rating":"4.9","highlights":["..."],"deepLinkOrPackage":"...","isTopPick":true}]}""")
-                    if (workingMemoryContext.isNotBlank()) {
-                        append("\n").append(workingMemoryContext.take(650))
-                    }
-                    if (!failureContext.isNullOrBlank()) {
-                        append("\n[").append(failureContext.take(350)).append("]")
-                    }
-                }
-                planViaManagedProxy(
-                    config = config,
-                    goal = researchGoal.take(1_850),
-                    screen = screen,
-                    history = history,
-                    currentStep = currentStep,
-                    maxSteps = maxSteps,
-                )
-            }
-            LlmMode.BYOK_GEMINI -> planViaGemini(
-                config = config,
-                systemPrompt = PromptBuilder.RESEARCH_SYSTEM_PROMPT,
-                userPrompt = PromptBuilder.buildResearchUserPrompt(
-                    query = query,
-                    screen = screen,
-                    history = history,
-                    workingMemoryContext = workingMemoryContext,
-                    currentStep = currentStep,
-                    maxSteps = maxSteps,
-                    failureContext = failureContext,
-                ),
-            )
-            LlmMode.BYOK_OPENAI_COMPATIBLE -> planViaOpenAiCompatible(
-                config = config,
-                systemPrompt = PromptBuilder.RESEARCH_SYSTEM_PROMPT,
-                userPrompt = PromptBuilder.buildResearchUserPrompt(
-                    query = query,
-                    screen = screen,
-                    history = history,
-                    workingMemoryContext = workingMemoryContext,
                     currentStep = currentStep,
                     maxSteps = maxSteps,
                     failureContext = failureContext,
@@ -1102,7 +976,7 @@ class LlmClient(
             return combined
         }
 
-        // Prioritaskan konteks recovery / koreksi suara agar tidak terpotong habis
+        // Prioritaskan konteks recovery agar tidak terpotong habis
         val wrapperOverhead = 4 // "\n\n[]"
         val maxContextBudget = (maxLength / 2).coerceAtMost(900)
         val trimmedContext = cleanContext.take(maxContextBudget)

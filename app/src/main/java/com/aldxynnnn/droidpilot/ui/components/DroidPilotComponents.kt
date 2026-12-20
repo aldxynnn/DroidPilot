@@ -40,7 +40,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -202,9 +201,7 @@ fun VoiceWaveformVisualizer(
         0f
     }
 
-    val barBrush = Brush.verticalGradient(
-        colors = listOf(colors.accentCyan, colors.accentIndigo),
-    )
+    val barColor = colors.accentCyan
 
     Row(
         modifier = modifier.height(42.dp),
@@ -231,7 +228,7 @@ fun VoiceWaveformVisualizer(
                     .width(4.dp)
                     .fillMaxHeight(fraction)
                     .clip(CircleShape)
-                    .background(barBrush),
+                    .background(barColor),
             )
         }
     }

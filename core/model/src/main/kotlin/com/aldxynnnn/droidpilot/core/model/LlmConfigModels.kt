@@ -55,12 +55,9 @@ data class AppSettings(
     val stepDelayMs: Long = DEFAULT_STEP_DELAY_MS,
     val blockedPackages: Set<String> = DefaultSafetyConfig.DEFAULT_BLOCKED_PACKAGES,
     val remainingDailyQuota: Int? = null,
-    val voiceSummaryEnabled: Boolean = true,
     val useMockAiInDebug: Boolean = false,
     val missionControlEnabled: Boolean = false,
     val missionControlPort: Int = DEFAULT_MISSION_CONTROL_PORT,
-    val screenGuardianEnabled: Boolean = false,
-    val liveVoiceBargeInEnabled: Boolean = true,
 ) {
     companion object {
         const val DEFAULT_MAX_STEPS = 15

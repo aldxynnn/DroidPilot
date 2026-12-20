@@ -914,7 +914,7 @@ class LlmClientTest {
         )
 
         val hugeGoal = "Cari produk terbaik " + "A".repeat(2_400)
-        val hugeFailureContext = "LIVE_VOICE_CORRECTION: ganti ke warna hitam " + "B".repeat(1_200)
+        val hugeFailureContext = "RECOVERY_CONTEXT: coba scroll ke bawah " + "B".repeat(1_200)
 
         client.planNextActionWithContext(
             config = proxyConfig,
@@ -948,8 +948,8 @@ class LlmClientTest {
             assertTrue(sentGoal.isNotBlank())
         }
         assertTrue(
-            "Voice/failure context should be preserved when goal is truncated",
-            capturedGoals[0].contains("LIVE_VOICE_CORRECTION"),
+            "Recovery failure context should be preserved when goal is truncated",
+            capturedGoals[0].contains("RECOVERY_CONTEXT"),
         )
     }
 }

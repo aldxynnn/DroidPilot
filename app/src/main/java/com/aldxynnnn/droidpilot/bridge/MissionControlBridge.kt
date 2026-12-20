@@ -9,7 +9,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -30,7 +29,7 @@ import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 
 /**
- * Status reaktif dari server WebSocket lokal [MissionControlBridge] untuk ditampilkan di SettingsScreen.
+ * Status reaktif dari server WebSocket lokal [MissionControlBridge] untuk ditampilkan di Settings.
  */
 data class MissionControlBridgeStatus(
     val isRunning: Boolean = false,
@@ -42,28 +41,23 @@ data class MissionControlBridgeStatus(
 ) {
     val adbForwardCommand: String
         get() = "adb forward tcp:$port tcp:$port"
-
-    val wsUrlWithToken: String
-        get() = "ws://$bindHost:$port?token=$sessionToken"
 }
 
 /**
- * Server WebSocket lokal ringan (**Real-Time Mission Control Bridge** v3.0.1) untuk DroidPilot Android.
+ * Server WebSocket Debug Bridge lokal (read-only) untuk DroidPilot.
  *
- * Keamanan ketat:
- * - **WAJIB** hanya bind ke loopback `127.0.0.1` (tidak dapat diakses perangkat lain di Wi-Fi;
- *   diakses dari komputer pengembang secara aman melalui `adb forward tcp:8765 tcp:8765`).
- * - **WAJIB** autentikasi menggunakan token sesi acak (`?token=<token>` atau header `X-DroidPilot-Token`);
- *   koneksi tanpa token valid langsung ditolak dengan `HTTP/1.1 401 Unauthorized`.
- * - Seluruh perintah remote (`START_MISSION`, `PAUSE`, `RESUME`, `STOP`, `APPROVE_SAFETY`, `IMPORT_SKILL`)
- *   dieksekusi melalui [MissionControlCommandHandler] yang mempertahankan `SafetyGuard` tanpa bypass.
+ * Keamanan & batasan:
+ * - Hanya bind ke loopback `127.0.0.1` (diakses via `adb forward tcp:8765 tcp:8765`).
+ * - Wajib autentikasi token sesi acak 192-bit (`?token=<token>` atau `X-DroidPilot-Token`);
+ *   koneksi tanpa token valid ditolak dengan `HTTP/1.1 401 Unauthorized`.
+ * - Hanya menyiarkan telemetri step (`STEP_LOG`), snapshot UI tree (`UI_TREE_SNAPSHOT`),
+ *   dan status Safety Gate (`STATE_UPDATE`), serta melayani perintah read-only (`PING`, `GET_UI_SNAPSHOT`).
  */
 class MissionControlBridge(
     private val orchestrator: AgentOrchestrator,
-    private val commandHandler: MissionControlCommandHandler,
+    private val dataProvider: DebugBridgeDataProvider,
     private val deviceModelProvider: () -> String = { "Android" },
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
-    private val guardianTelemetryEvents: SharedFlow<MissionControlEvent>? = null,
 ) {
 
     private val _status = MutableStateFlow(
@@ -75,7 +69,7 @@ class MissionControlBridge(
 
     private val clients = CopyOnWriteArraySet<ClientSession>()
     private val ioExecutor = Executors.newCachedThreadPool { runnable ->
-        Thread(runnable, "droidpilot-mc-bridge").apply { isDaemon = true }
+        Thread(runnable, "droidpilot-debug-bridge").apply { isDaemon = true }
     }
 
     @Volatile
@@ -85,10 +79,8 @@ class MissionControlBridge(
     private var acceptThread: Thread? = null
 
     private var acceptFuture: Future<*>? = null
-
     private var stateObserverJob: Job? = null
     private var telemetryObserverJob: Job? = null
-    private var guardianObserverJob: Job? = null
 
     @Synchronized
     fun start(port: Int = MissionControlProtocol.DEFAULT_PORT): Result<Int> = runCatching {
@@ -115,7 +107,6 @@ class MissionControlBridge(
         )
 
         startOrchestratorObservers()
-
         acceptFuture = ioExecutor.submit { acceptLoop(socket) }
         actualPort
     }.onFailure { err ->
@@ -123,7 +114,7 @@ class MissionControlBridge(
             it.copy(
                 isRunning = false,
                 connectedClients = 0,
-                lastError = err.message ?: "Gagal memulai MissionControlBridge.",
+                lastError = err.message ?: "Gagal memulai Debug Bridge.",
             )
         }
     }
@@ -134,8 +125,6 @@ class MissionControlBridge(
         stateObserverJob = null
         telemetryObserverJob?.cancel()
         telemetryObserverJob = null
-        guardianObserverJob?.cancel()
-        guardianObserverJob = null
 
         val socket = serverSocket
         serverSocket = null
@@ -157,7 +146,7 @@ class MissionControlBridge(
     }
 
     /**
-     * Memutar ulang token sesi acak dan memutus klien lama agar sesi segera ter-rotasi.
+     * Memutar ulang token sesi 192-bit dan memutus klien lama.
      */
     @Synchronized
     fun regenerateToken(): String {
@@ -205,27 +194,15 @@ class MissionControlBridge(
         telemetryObserverJob?.cancel()
         telemetryObserverJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             orchestrator.telemetryEvents.collect { event ->
-                val outgoing = when (event.type) {
-                    MissionControlEventType.MESH_ARTIFACT ->
-                        MissionControlProtocol.sanitizeMeshArtifactEvent(
-                            event = event,
-                            deviceModel = deviceModelProvider(),
-                        )
-                    else -> if (event.deviceModel == null) {
+                if (event.type == MissionControlEventType.STEP_LOG ||
+                    event.type == MissionControlEventType.UI_TREE_SNAPSHOT
+                ) {
+                    val outgoing = if (event.deviceModel == null) {
                         event.copy(deviceModel = deviceModelProvider())
                     } else {
                         event
                     }
-                }
-                broadcastEvent(outgoing)
-            }
-        }
-
-        guardianObserverJob?.cancel()
-        guardianTelemetryEvents?.let { events ->
-            guardianObserverJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                events.collect { event ->
-                    broadcastEvent(event.copy(deviceModel = event.deviceModel ?: deviceModelProvider()))
+                    broadcastEvent(outgoing)
                 }
             }
         }
@@ -308,7 +285,6 @@ class MissionControlBridge(
                 return
             }
 
-            // 1. Validasi token sesi kriptografis (WAJIB)
             val expectedToken = _status.value.sessionToken
             val providedToken = MissionControlProtocol.extractRequestToken(handshake.requestTarget, handshake.headers)
             if (!MissionControlProtocol.isTokenValid(expectedToken, providedToken)) {
@@ -316,7 +292,6 @@ class MissionControlBridge(
                 return
             }
 
-            // 2. Validasi header upgrade WebSocket RFC 6455
             val wsKey = handshake.headers["sec-websocket-key"]
             val upgradeHeader = handshake.headers["upgrade"]
             if (wsKey.isNullOrBlank() || !upgradeHeader.equals("websocket", ignoreCase = true)) {
@@ -334,33 +309,39 @@ class MissionControlBridge(
             }
             output.write(upgradeResponse.toByteArray(StandardCharsets.US_ASCII))
             output.flush()
-
-            // Nonaktifkan read timeout setelah handshake agar koneksi persistent tetap terbuka
             socket.soTimeout = 0
 
             val activeSession = ClientSession(socket, output)
             session = activeSession
 
-            // Kirim event HELLO + snapshot state terkini sebelum mendaftarkan ke broadcast list
-            // agar event broadcast konkuren tidak pernah mendahului handshake HELLO.
+            val deviceModel = deviceModelProvider()
             val helloEvent = MissionControlEvent(
                 type = MissionControlEventType.HELLO,
-                deviceModel = deviceModelProvider(),
-                protocolVersion = MissionControlProtocol.MESH_PROTOCOL_VERSION,
-                message = "Connected to DroidPilot v3.0.1 Mission Control Bridge (${MissionControlProtocol.LOOPBACK_BIND_HOST}:${_status.value.port}).",
+                appVersion = MissionControlProtocol.APP_VERSION,
+                deviceModel = deviceModel,
+                message = "Connected to DroidPilot Debug Bridge (${MissionControlProtocol.LOOPBACK_BIND_HOST}:${_status.value.port}).",
             )
             activeSession.sendText(MissionControlProtocol.encodeEvent(helloEvent))
 
-            val initialSnapshot = MissionControlProtocol.mapUiStateToEvent(
-                state = commandHandler.currentUiState(),
-                deviceModel = deviceModelProvider(),
+            val initialState = MissionControlProtocol.mapUiStateToEvent(
+                state = dataProvider.currentUiState(),
+                deviceModel = deviceModel,
             )
-            activeSession.sendText(MissionControlProtocol.encodeEvent(initialSnapshot))
+            activeSession.sendText(MissionControlProtocol.encodeEvent(initialState))
+
+            runCatching { dataProvider.captureUiTreeSnapshot() }.getOrNull()?.let { snapshot ->
+                val snapshotEvent = MissionControlEvent(
+                    type = MissionControlEventType.UI_TREE_SNAPSHOT,
+                    appVersion = MissionControlProtocol.APP_VERSION,
+                    deviceModel = deviceModel,
+                    uiTreeSnapshot = snapshot,
+                )
+                activeSession.sendText(MissionControlProtocol.encodeEvent(snapshotEvent))
+            }
 
             clients.add(activeSession)
             updateClientCount()
 
-            // Loop baca frame perintah dari Web Mission Control
             while (!socket.isClosed) {
                 val frame = MissionControlProtocol.readFrame(input) ?: break
                 when (frame.opcode) {
@@ -368,19 +349,17 @@ class MissionControlBridge(
                         val rawJson = String(frame.payload, StandardCharsets.UTF_8)
                         val parsed = MissionControlProtocol.decodeCommand(rawJson)
                         parsed.onSuccess { cmd ->
-                            scope.launch {
-                                val response = MissionControlProtocol.dispatchCommand(
-                                    command = cmd,
-                                    handler = commandHandler,
-                                    deviceModel = deviceModelProvider(),
-                                )
-                                activeSession.sendText(MissionControlProtocol.encodeEvent(response))
-                            }
-                        }.onFailure { err ->
+                            val response = MissionControlProtocol.dispatchCommand(
+                                command = cmd,
+                                dataProvider = dataProvider,
+                                deviceModel = deviceModelProvider(),
+                            )
+                            activeSession.sendText(MissionControlProtocol.encodeEvent(response))
+                        }.onFailure {
                             val ack = MissionControlEvent(
                                 type = MissionControlEventType.COMMAND_ACK,
                                 accepted = false,
-                                message = "Format perintah tidak valid: ${err.message}",
+                                message = "Perintah tidak didukung. Debug bridge bersifat read-only (PING, GET_UI_SNAPSHOT).",
                             )
                             activeSession.sendText(MissionControlProtocol.encodeEvent(ack))
                         }
@@ -397,7 +376,7 @@ class MissionControlBridge(
                 }
             }
         } catch (_: Throwable) {
-            // Koneksi terputus / timeout / frame invalid: tutup bersih tanpa crash app
+            // Connection closed / timeout / invalid frame: close cleanly
         } finally {
             if (session != null) {
                 clients.remove(session)

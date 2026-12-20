@@ -50,12 +50,6 @@ class AgentAccessibilityService : AccessibilityService(), ScreenObserver, UiActi
                     recorderListener.onEvent(event, metrics.widthPixels, metrics.heightPixels)
                 }
             }
-            val guardianListener = guardianEventListenerRef.get()
-            if (guardianListener != null) {
-                runCatching {
-                    guardianListener.onEvent(event, metrics.widthPixels, metrics.heightPixels)
-                }
-            }
         }
     }
 
@@ -139,7 +133,6 @@ class AgentAccessibilityService : AccessibilityService(), ScreenObserver, UiActi
         private var instance: AgentAccessibilityService? = null
 
         private val eventListenerRef = AtomicReference<AccessibilityEventListener?>(null)
-        private val guardianEventListenerRef = AtomicReference<AccessibilityEventListener?>(null)
         private val packageBlockCheckerRef = AtomicReference<((String) -> Boolean)?>(null)
 
         private val _isConnected = MutableStateFlow(false)
@@ -152,10 +145,6 @@ class AgentAccessibilityService : AccessibilityService(), ScreenObserver, UiActi
 
         fun setEventListener(listener: AccessibilityEventListener?) {
             eventListenerRef.set(listener)
-        }
-
-        fun setGuardianEventListener(listener: AccessibilityEventListener?) {
-            guardianEventListenerRef.set(listener)
         }
 
         fun setPackageBlockChecker(checker: ((String) -> Boolean)?) {

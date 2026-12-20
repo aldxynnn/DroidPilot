@@ -28,7 +28,6 @@ class DroidPilotTileService : TileService() {
             ?: AgentState.IDLE
 
         val isAgentActive = status == AgentState.RUNNING ||
-            status == AgentState.GUIDING ||
             status == AgentState.PAUSED ||
             status == AgentState.WAITING_CONFIRMATION
 

@@ -13,7 +13,6 @@ import com.aldxynnnn.droidpilot.core.data.local.entity.TaskRunEntity
 import com.aldxynnnn.droidpilot.core.model.AgentAction
 import com.aldxynnnn.droidpilot.core.model.AgentActionType
 import com.aldxynnnn.droidpilot.core.model.AgentPhase
-import com.aldxynnnn.droidpilot.core.model.AgentRunMode
 import com.aldxynnnn.droidpilot.core.model.AgentState
 import com.aldxynnnn.droidpilot.core.model.AppSettings
 import com.aldxynnnn.droidpilot.core.model.BrainGraphNode
@@ -36,6 +35,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.BufferedInputStream
@@ -47,13 +48,14 @@ import java.nio.charset.StandardCharsets
 class MissionControlProtocolTest {
 
     @Test
-    fun `bridge enforces strict loopback host 127_0_0_1 and generates unique cryptographic session tokens`() {
+    fun `bridge enforces strict loopback host 127_0_0_1 and generates unique 192-bit session tokens`() {
         assertEquals("127.0.0.1", MissionControlProtocol.LOOPBACK_BIND_HOST)
         assertEquals(8765, MissionControlProtocol.DEFAULT_PORT)
+        assertEquals("1.0.0", MissionControlProtocol.APP_VERSION)
 
         val tokenA = MissionControlProtocol.generateSessionToken()
         val tokenB = MissionControlProtocol.generateSessionToken()
-        assertTrue(tokenA.length >= 32)
+        assertEquals(32, tokenA.length)
         assertNotEquals(tokenA, tokenB)
         assertTrue(MissionControlProtocol.isTokenValid(tokenA, tokenA))
         assertFalse(MissionControlProtocol.isTokenValid(tokenA, tokenB))
@@ -71,8 +73,6 @@ class MissionControlProtocolTest {
             "header-token-99",
             MissionControlProtocol.extractRequestToken("/", mapOf("X-DroidPilot-Token" to "header-token-99")),
         )
-
-        // Official RFC 6455 Section 1.3 test vector
         assertEquals(
             "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=",
             MissionControlProtocol.computeWebSocketAcceptKey("dGhlIHNhbXBsZSBub25jZQ=="),
@@ -80,22 +80,33 @@ class MissionControlProtocolTest {
     }
 
     @Test
-    fun `WebSocket frame codec handles masked client frames and rejects oversized DoS frames`() {
-        val samplePayload = """{"type":"START_MISSION","goal":"Cek Baterai","mode":"AUTO_ACT"}"""
+    fun `WebSocket frame codec handles masked client frames rejects oversized DoS frames and rejects mutating commands`() {
+        val samplePayload = """{"type":"GET_UI_SNAPSHOT","requestId":"snap-1"}"""
         val maskedClientBytes = buildMaskedClientTextFrame(samplePayload)
         val decoded = MissionControlProtocol.readFrame(ByteArrayInputStream(maskedClientBytes))
         assertEquals(MissionControlProtocol.OPCODE_TEXT, decoded?.opcode)
         assertEquals(samplePayload, String(decoded!!.payload, StandardCharsets.UTF_8))
 
         val cmd = MissionControlProtocol.decodeCommand(samplePayload).getOrThrow()
-        assertEquals(MissionControlCommandType.START_MISSION, cmd.type)
-        assertEquals("Cek Baterai", cmd.goal)
+        assertEquals(MissionControlCommandType.GET_UI_SNAPSHOT, cmd.type)
+        assertEquals("snap-1", cmd.requestId)
+
+        // Mutating or legacy commands must be rejected at decode time
+        listOf(
+            """{"type":"APPROVE_SAFETY","approved":true}""",
+            """{"type":"START_MISSION","goal":"transfer"}""",
+            """{"type":"PING_MESH"}""",
+            """{"type":"VOICE_INTERRUPT"}""",
+            """{"type":"RUN_SKILL"}""",
+        ).forEach { forbidden ->
+            assertTrue("Expected decode failure for $forbidden", MissionControlProtocol.decodeCommand(forbidden).isFailure)
+        }
 
         // Oversized frame header (> 256 KB) must be rejected cleanly
         val oversizedHeader = byteArrayOf(
             0x81.toByte(),
-            0x7F.toByte(), // 64-bit length follows
-            0, 0, 0, 0, 0, 0x10, 0, 0, // 1 MB > MAX_FRAME_PAYLOAD_BYTES
+            0x7F.toByte(),
+            0, 0, 0, 0, 0, 0x10, 0, 0,
         )
         var rejected = false
         try {
@@ -107,129 +118,67 @@ class MissionControlProtocolTest {
     }
 
     @Test
-    fun `SafetyGuard cannot be bypassed via remote APPROVE_SAFETY when blocked or idle`() = runBlocking {
-        var liveState = AgentRunUiState(
-            status = AgentState.BLOCKED_BY_SAFETY,
-            phase = AgentPhase.SAFETY_PAUSE,
-            errorMessage = "Blocked banking app com.bca",
+    fun `read-only dispatchCommand serves PING and GET_UI_SNAPSHOT accurately`() {
+        val sampleScreen = CompressedScreen(
+            packageName = "com.android.settings",
+            timestamp = 1_733_000_000_000L,
+            screenHash = "settings-home",
+            nodes = listOf(UiNode(id = 1, role = "Button", text = "Battery", clickable = true)),
         )
-        var safetyResolvedCount = 0
-
-        val handler = object : MissionControlCommandHandler {
-            override fun currentUiState(): AgentRunUiState = liveState
-            override fun startMission(goal: String, mode: AgentRunMode): Result<String> = Result.success("started")
-            override fun pauseMission(): Result<String> = Result.success("paused")
-            override fun resumeMission(): Result<String> = Result.success("resumed")
-            override fun stopMission(): Result<String> = Result.success("stopped")
-            override fun resolveSafetyGate(approved: Boolean): Result<String> {
-                safetyResolvedCount++
-                return Result.success("approved=$approved")
-            }
-            override suspend fun importSkillJson(rawJson: String): Result<String> = Result.success("imported")
+        val provider = object : DebugBridgeDataProvider {
+            override fun currentUiState(): AgentRunUiState = AgentRunUiState()
+            override fun captureUiTreeSnapshot(): CompressedScreen = sampleScreen
         }
 
-        // 1. Blocked app MUST reject remote APPROVE_SAFETY
-        val blockedAck = MissionControlProtocol.dispatchCommand(
-            MissionControlCommand(type = MissionControlCommandType.APPROVE_SAFETY, approved = true),
-            handler,
+        val pong = MissionControlProtocol.dispatchCommand(
+            command = MissionControlCommand(type = MissionControlCommandType.PING, requestId = "p-1"),
+            dataProvider = provider,
+            deviceModel = "Pixel Test",
         )
-        assertEquals(false, blockedAck.accepted)
-        assertEquals(0, safetyResolvedCount)
+        assertEquals(MissionControlEventType.PONG, pong.type)
+        assertEquals("p-1", pong.requestId)
+        assertEquals(true, pong.accepted)
+        assertEquals("1.0.0", pong.appVersion)
 
-        // 2. Idle state MUST reject remote APPROVE_SAFETY
-        liveState = AgentRunUiState(status = AgentState.IDLE)
-        val idleAck = MissionControlProtocol.dispatchCommand(
-            MissionControlCommand(type = MissionControlCommandType.APPROVE_SAFETY, approved = true),
-            handler,
+        val snap = MissionControlProtocol.dispatchCommand(
+            command = MissionControlCommand(type = MissionControlCommandType.GET_UI_SNAPSHOT, requestId = "s-1"),
+            dataProvider = provider,
+            deviceModel = "Pixel Test",
         )
-        assertEquals(false, idleAck.accepted)
-        assertEquals(0, safetyResolvedCount)
+        assertEquals(MissionControlEventType.UI_TREE_SNAPSHOT, snap.type)
+        assertEquals("s-1", snap.requestId)
+        assertEquals(true, snap.accepted)
+        assertEquals("com.android.settings", snap.uiTreeSnapshot?.packageName)
+        assertEquals(1, snap.uiTreeSnapshot?.nodes?.size)
 
-        // 3. Active WAITING_CONFIRMATION accepts explicit operator approval
-        liveState = AgentRunUiState(
-            status = AgentState.WAITING_CONFIRMATION,
-            phase = AgentPhase.SAFETY_PAUSE,
-            pendingConfirmation = PendingConfirmation(
-                action = AgentAction("Pay", AgentActionType.CLICK, targetNodeId = 5),
-                reason = "Sensitive keyword 'bayar'",
-                matchedKeyword = "bayar",
-                targetLabel = "Bayar Sekarang",
-                isFromSafetyGate = true,
-            ),
+        val emptyProvider = object : DebugBridgeDataProvider {
+            override fun currentUiState(): AgentRunUiState = AgentRunUiState()
+            override fun captureUiTreeSnapshot(): CompressedScreen? = null
+        }
+        val missingSnap = MissionControlProtocol.dispatchCommand(
+            command = MissionControlCommand(type = MissionControlCommandType.GET_UI_SNAPSHOT, requestId = "s-2"),
+            dataProvider = emptyProvider,
         )
-        val okAck = MissionControlProtocol.dispatchCommand(
-            MissionControlCommand(type = MissionControlCommandType.APPROVE_SAFETY, approved = true),
-            handler,
-        )
-        assertEquals(true, okAck.accepted)
-        assertEquals(1, safetyResolvedCount)
+        assertEquals(MissionControlEventType.UI_TREE_SNAPSHOT, missingSnap.type)
+        assertEquals(false, missingSnap.accepted)
+        assertNull(missingSnap.uiTreeSnapshot)
     }
 
     @Test
-    fun `live loopback MissionControlBridge rejects invalid token with 401 and executes authenticated commands`() = runBlocking {
+    fun `live loopback bridge enforces auth streams safety state and rejects mutating commands`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val receivedCommands = mutableListOf<String>()
-
         val bankingScreen = CompressedScreen(
             packageName = "com.bca",
             timestamp = 1_733_000_000_000L,
             screenHash = "bca-blocked",
             nodes = listOf(UiNode(id = 1, role = "Button", text = "Transfer", clickable = true)),
         )
-
-        val orchestrator = AgentOrchestrator(
-            screenObserver = object : ScreenObserver {
-                override fun captureScreen(): CompressedScreen = bankingScreen
-            },
-            actionExecutor = object : UiActionExecutor {
-                override suspend fun execute(action: AgentAction): Result<Unit> = Result.success(Unit)
-            },
-            planner = MockAiProvider(simulatedLatencyMs = 0L),
-            safetyEvaluator = SafetyGuard(),
-            settingsProvider = object : AgentSettingsProvider {
-                override suspend fun ensureInitialized() = Unit
-                override suspend fun getSettings(): AppSettings = AppSettings(stepDelayMs = 0L)
-                override suspend fun updateRemainingDailyQuota(remaining: Int?) = Unit
-            },
-            persistence = object : AgentPersistence {
-                override suspend fun insertTaskRun(taskRun: TaskRunEntity): Long = 1L
-                override suspend fun updateTaskRun(taskRun: TaskRunEntity) = Unit
-                override suspend fun insertActionStep(step: ActionStepEntity): Long = 1L
-            },
-            scope = scope,
-            observeRetryDelayMs = 0L,
-            loadingToleranceDelayMs = 0L,
-        )
-
+        val orchestrator = createTestOrchestrator(bankingScreen, scope)
         val bridge = MissionControlBridge(
             orchestrator = orchestrator,
-            commandHandler = object : MissionControlCommandHandler {
+            dataProvider = object : DebugBridgeDataProvider {
                 override fun currentUiState(): AgentRunUiState = orchestrator.uiState.value
-                override fun startMission(goal: String, mode: AgentRunMode): Result<String> {
-                    receivedCommands += "START:$goal:$mode"
-                    orchestrator.startTask(goal, mode)
-                    return Result.success("dispatched")
-                }
-                override fun pauseMission(): Result<String> {
-                    receivedCommands += "PAUSE"
-                    return Result.success("paused")
-                }
-                override fun resumeMission(): Result<String> {
-                    receivedCommands += "RESUME"
-                    return Result.success("resumed")
-                }
-                override fun stopMission(): Result<String> {
-                    receivedCommands += "STOP"
-                    return Result.success("stopped")
-                }
-                override fun resolveSafetyGate(approved: Boolean): Result<String> {
-                    receivedCommands += "SAFETY:$approved"
-                    return Result.success("resolved")
-                }
-                override suspend fun importSkillJson(rawJson: String): Result<String> {
-                    receivedCommands += "IMPORT:${rawJson.length}"
-                    return Result.success("imported")
-                }
+                override fun captureUiTreeSnapshot(): CompressedScreen = bankingScreen
             },
             deviceModelProvider = { "Pixel 9 Test" },
             scope = scope,
@@ -241,85 +190,76 @@ class MissionControlProtocolTest {
             assertTrue(bridge.status.value.isRunning)
             assertEquals("127.0.0.1", bridge.status.value.bindHost)
 
-            // 1. Unauthorized connection (wrong token) must get HTTP 401
+            // 1. Wrong token must receive HTTP 401
             Socket("127.0.0.1", port).use { badSocket ->
                 badSocket.soTimeout = 3_000
-                val out = badSocket.getOutputStream()
-                val req = "GET /?token=wrong-token HTTP/1.1\r\n" +
-                    "Host: 127.0.0.1:$port\r\n" +
-                    "Upgrade: websocket\r\n" +
-                    "Connection: Upgrade\r\n" +
-                    "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
-                    "Sec-WebSocket-Version: 13\r\n\r\n"
-                out.write(req.toByteArray(StandardCharsets.US_ASCII))
-                out.flush()
+                writeUpgradeRequest(badSocket, port, "/?token=wrong-token")
                 val responseLine = badSocket.getInputStream().bufferedReader().readLine()
                 assertTrue("Expected 401 Unauthorized, got: $responseLine", responseLine.contains("401"))
             }
 
-            // 2. Authorized connection upgrades to 101 and dispatches commands safely
+            // 2. Valid token upgrades and receives HELLO, STATE_UPDATE, and initial UI_TREE_SNAPSHOT
             Socket("127.0.0.1", port).use { wsSocket ->
                 wsSocket.soTimeout = 4_000
                 val out = wsSocket.getOutputStream()
                 val input = BufferedInputStream(wsSocket.getInputStream())
-                val req = "GET /?token=$token HTTP/1.1\r\n" +
-                    "Host: 127.0.0.1:$port\r\n" +
-                    "Upgrade: websocket\r\n" +
-                    "Connection: Upgrade\r\n" +
-                    "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
-                    "Sec-WebSocket-Version: 13\r\n\r\n"
-                out.write(req.toByteArray(StandardCharsets.US_ASCII))
-                out.flush()
+                writeUpgradeRequest(wsSocket, port, "/?token=$token")
 
                 val headers = readHttpResponseHeaders(input)
                 assertTrue(headers.contains("101 Switching Protocols"))
                 assertTrue(headers.contains("s3pPLMBiTxaQ9kYGzzhZRbK+xOo="))
 
-                // Read HELLO + initial STATE_UPDATE
-                val helloFrame = MissionControlProtocol.readFrame(input)!!
-                val helloEvt = MissionControlProtocol.json.decodeFromString<MissionControlEvent>(
-                    String(helloFrame.payload, StandardCharsets.UTF_8),
-                )
-                assertEquals(MissionControlEventType.HELLO, helloEvt.type)
+                val hello = decodeNextEvent(input)
+                assertEquals(MissionControlEventType.HELLO, hello.type)
+                assertEquals("1.0.0", hello.appVersion)
 
-                val initStateFrame = MissionControlProtocol.readFrame(input)!!
-                val initStateEvt = MissionControlProtocol.json.decodeFromString<MissionControlEvent>(
-                    String(initStateFrame.payload, StandardCharsets.UTF_8),
-                )
-                assertEquals(MissionControlEventType.STATE_UPDATE, initStateEvt.type)
+                val initState = decodeNextEvent(input)
+                assertEquals(MissionControlEventType.STATE_UPDATE, initState.type)
 
-                // Send START_MISSION targeting blocked banking screen -> SafetyGuard MUST block it!
-                val startJson = MissionControlProtocol.json.encodeToString(
-                    MissionControlCommand(
-                        type = MissionControlCommandType.START_MISSION,
-                        goal = "Transfer dana",
-                        mode = AgentRunMode.AUTO_ACT,
-                        requestId = "req-1",
-                    ),
+                val initSnap = decodeNextEvent(input)
+                assertEquals(MissionControlEventType.UI_TREE_SNAPSHOT, initSnap.type)
+                assertEquals("com.bca", initSnap.uiTreeSnapshot?.packageName)
+
+                // Read-only PING -> PONG
+                val pingJson = MissionControlProtocol.json.encodeToString(
+                    MissionControlCommand(type = MissionControlCommandType.PING, requestId = "ping-1"),
                 )
-                out.write(buildMaskedClientTextFrame(startJson))
+                out.write(buildMaskedClientTextFrame(pingJson))
                 out.flush()
+                val pong = decodeNextEvent(input)
+                assertEquals(MissionControlEventType.PONG, pong.type)
+                assertEquals("ping-1", pong.requestId)
 
-                var sawAck = false
+                // Mutating command must be rejected with accepted = false
+                out.write(buildMaskedClientTextFrame("""{"type":"APPROVE_SAFETY","approved":true}"""))
+                out.flush()
+                val rejectedAck = decodeNextEvent(input)
+                assertEquals(MissionControlEventType.COMMAND_ACK, rejectedAck.type)
+                assertEquals(false, rejectedAck.accepted)
+
+                // Explicit GET_UI_SNAPSHOT returns fresh snapshot
+                val snapCmd = MissionControlProtocol.json.encodeToString(
+                    MissionControlCommand(type = MissionControlCommandType.GET_UI_SNAPSHOT, requestId = "snap-2"),
+                )
+                out.write(buildMaskedClientTextFrame(snapCmd))
+                out.flush()
+                val snapEvt = decodeNextEvent(input)
+                assertEquals(MissionControlEventType.UI_TREE_SNAPSHOT, snapEvt.type)
+                assertEquals("snap-2", snapEvt.requestId)
+                assertEquals("bca-blocked", snapEvt.uiTreeSnapshot?.screenHash)
+
+                // Orchestrator safety gate transition must broadcast BLOCKED_BY_SAFETY
+                orchestrator.startTask("Transfer dana")
                 var sawBlockedState = false
                 repeat(8) {
-                    if (sawAck && sawBlockedState) return@repeat
-                    val frame = MissionControlProtocol.readFrame(input) ?: return@repeat
-                    val evt = MissionControlProtocol.json.decodeFromString<MissionControlEvent>(
-                        String(frame.payload, StandardCharsets.UTF_8),
-                    )
-                    if (evt.type == MissionControlEventType.COMMAND_ACK && evt.requestId == "req-1") {
-                        sawAck = true
-                        assertEquals(true, evt.accepted)
-                    }
+                    if (sawBlockedState) return@repeat
+                    val evt = decodeNextEvent(input)
                     if (evt.type == MissionControlEventType.STATE_UPDATE && evt.status == AgentState.BLOCKED_BY_SAFETY.name) {
                         sawBlockedState = true
                         assertEquals(BrainGraphNode.SAFETY_GATE, evt.activeNode)
                     }
                 }
-                assertTrue("Expected COMMAND_ACK for START_MISSION", sawAck)
                 assertTrue("Expected SafetyGuard BLOCKED_BY_SAFETY broadcast", sawBlockedState)
-                assertTrue(receivedCommands.any { it.startsWith("START:Transfer dana") })
             }
         } finally {
             bridge.stop()
@@ -328,84 +268,119 @@ class MissionControlProtocolTest {
     }
 
     @Test
-    fun `dispatchCommand returns accepted false ACK when foreground service launch fails`() = runBlocking {
-        val failingHandler = object : MissionControlCommandHandler {
-            override fun currentUiState(): AgentRunUiState = AgentRunUiState()
-            override fun startMission(goal: String, mode: AgentRunMode): Result<String> =
-                Result.failure(IllegalStateException("ForegroundServiceStartNotAllowedException"))
-            override fun pauseMission(): Result<String> = Result.success("paused")
-            override fun resumeMission(): Result<String> = Result.success("resumed")
-            override fun stopMission(): Result<String> = Result.success("stopped")
-            override fun resolveSafetyGate(approved: Boolean): Result<String> = Result.success("ok")
-            override suspend fun importSkillJson(rawJson: String): Result<String> = Result.success("ok")
-        }
-
-        val ack = MissionControlProtocol.dispatchCommand(
-            MissionControlCommand(
-                type = MissionControlCommandType.START_MISSION,
-                goal = "Cek baterai",
-                mode = AgentRunMode.AUTO_ACT,
-                requestId = "req-fgs-fail",
-            ),
-            failingHandler,
+    fun `bridge supports rapid stop restart on same port and safe token rotation`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val screen = CompressedScreen(packageName = "com.android.settings", timestamp = 1L, screenHash = "s", nodes = emptyList())
+        val orchestrator = createTestOrchestrator(screen, scope)
+        val bridge = MissionControlBridge(
+            orchestrator = orchestrator,
+            dataProvider = object : DebugBridgeDataProvider {
+                override fun currentUiState(): AgentRunUiState = orchestrator.uiState.value
+                override fun captureUiTreeSnapshot(): CompressedScreen = screen
+            },
+            scope = scope,
         )
 
-        assertEquals(MissionControlEventType.COMMAND_ACK, ack.type)
-        assertEquals("req-fgs-fail", ack.requestId)
-        assertEquals(false, ack.accepted)
-        assertTrue(ack.message?.contains("ForegroundServiceStartNotAllowedException") == true)
+        try {
+            val port = bridge.start(port = 0).getOrThrow()
+            bridge.stop()
+            val restartedPort = bridge.start(port = port).getOrThrow()
+            assertEquals(port, restartedPort)
+
+            val oldToken = bridge.status.value.sessionToken
+            val newToken = bridge.regenerateToken()
+            assertNotEquals(oldToken, newToken)
+            assertEquals(newToken, bridge.status.value.sessionToken)
+            assertEquals(0, bridge.status.value.connectedClients)
+            assertTrue(MissionControlProtocol.isTokenValid(newToken, newToken))
+            assertFalse(MissionControlProtocol.isTokenValid(newToken, oldToken))
+        } finally {
+            bridge.stop()
+            scope.cancel()
+        }
     }
 
     @Test
-    fun `encodeEvent always serializes all default MissionControlMetrics fields to prevent partial JSON and NaN`() {
-        val defaultStateEvent = MissionControlProtocol.mapUiStateToEvent(
+    fun `encodeEvent always serializes all default MissionControlMetrics fields and waiting safety payload`() {
+        val waitingState = MissionControlProtocol.mapUiStateToEvent(
             state = AgentRunUiState(
+                status = AgentState.WAITING_CONFIRMATION,
+                phase = AgentPhase.SAFETY_PAUSE,
                 currentStep = 0,
                 maxSteps = AppSettings.DEFAULT_MAX_STEPS,
-                zeroTokenSteps = 0,
-                healedSteps = 0,
-                visionSteps = 0,
+                pendingConfirmation = PendingConfirmation(
+                    action = AgentAction("Pay", AgentActionType.CLICK, targetNodeId = 5),
+                    reason = "Sensitive keyword 'bayar'",
+                    matchedKeyword = "bayar",
+                    targetLabel = "Bayar Sekarang",
+                    isFromSafetyGate = true,
+                ),
             ),
             deviceModel = "Pixel 9 Test",
             timestamp = 1_733_071_200_000L,
         )
 
-        val encodedDefault = MissionControlProtocol.encodeEvent(defaultStateEvent)
-        val defaultMetricsObj = MissionControlProtocol.json
-            .parseToJsonElement(encodedDefault)
+        assertEquals(BrainGraphNode.SAFETY_GATE, waitingState.activeNode)
+        assertEquals("bayar", waitingState.pendingSafety?.matchedKeyword)
+
+        val encoded = MissionControlProtocol.encodeEvent(waitingState)
+        val metricsObj = MissionControlProtocol.json
+            .parseToJsonElement(encoded)
             .jsonObject["metrics"]
             ?.jsonObject
 
-        assertTrue("Expected metrics object in STATE_UPDATE JSON", defaultMetricsObj != null)
-        assertEquals(0, defaultMetricsObj!!["currentStep"]?.jsonPrimitive?.int)
-        assertEquals(AppSettings.DEFAULT_MAX_STEPS, defaultMetricsObj["maxSteps"]?.jsonPrimitive?.int)
-        assertEquals(0, defaultMetricsObj["zeroTokenSteps"]?.jsonPrimitive?.int)
-        assertEquals(0, defaultMetricsObj["healedSteps"]?.jsonPrimitive?.int)
-        assertEquals(0, defaultMetricsObj["visionSteps"]?.jsonPrimitive?.int)
+        assertNotNull("Expected metrics object in STATE_UPDATE JSON", metricsObj)
+        assertEquals(0, metricsObj!!["currentStep"]?.jsonPrimitive?.int)
+        assertEquals(AppSettings.DEFAULT_MAX_STEPS, metricsObj["maxSteps"]?.jsonPrimitive?.int)
+        assertEquals(0, metricsObj["zeroTokenSteps"]?.jsonPrimitive?.int)
+        assertEquals(0, metricsObj["healedSteps"]?.jsonPrimitive?.int)
+        assertEquals(0, metricsObj["visionSteps"]?.jsonPrimitive?.int)
+    }
 
-        val stepOneStateEvent = MissionControlProtocol.mapUiStateToEvent(
-            state = AgentRunUiState(
-                currentStep = 1,
-                maxSteps = AppSettings.DEFAULT_MAX_STEPS,
-                zeroTokenSteps = 0,
-                healedSteps = 0,
-                visionSteps = 0,
-            ),
-            deviceModel = "Pixel 9 Test",
-            timestamp = 1_733_071_205_000L,
+    private fun createTestOrchestrator(
+        screen: CompressedScreen,
+        scope: CoroutineScope,
+    ): AgentOrchestrator = AgentOrchestrator(
+        screenObserver = object : ScreenObserver {
+            override fun captureScreen(): CompressedScreen = screen
+        },
+        actionExecutor = object : UiActionExecutor {
+            override suspend fun execute(action: AgentAction): Result<Unit> = Result.success(Unit)
+        },
+        planner = MockAiProvider(simulatedLatencyMs = 0L),
+        safetyEvaluator = SafetyGuard(),
+        settingsProvider = object : AgentSettingsProvider {
+            override suspend fun ensureInitialized() = Unit
+            override suspend fun getSettings(): AppSettings = AppSettings(stepDelayMs = 0L)
+            override suspend fun updateRemainingDailyQuota(remaining: Int?) = Unit
+        },
+        persistence = object : AgentPersistence {
+            override suspend fun insertTaskRun(taskRun: TaskRunEntity): Long = 1L
+            override suspend fun updateTaskRun(taskRun: TaskRunEntity) = Unit
+            override suspend fun insertActionStep(step: ActionStepEntity): Long = 1L
+        },
+        scope = scope,
+        observeRetryDelayMs = 0L,
+        loadingToleranceDelayMs = 0L,
+    )
+
+    private fun writeUpgradeRequest(socket: Socket, port: Int, target: String) {
+        val out = socket.getOutputStream()
+        val req = "GET $target HTTP/1.1\r\n" +
+            "Host: 127.0.0.1:$port\r\n" +
+            "Upgrade: websocket\r\n" +
+            "Connection: Upgrade\r\n" +
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+            "Sec-WebSocket-Version: 13\r\n\r\n"
+        out.write(req.toByteArray(StandardCharsets.US_ASCII))
+        out.flush()
+    }
+
+    private fun decodeNextEvent(input: BufferedInputStream): MissionControlEvent {
+        val frame = MissionControlProtocol.readFrame(input)!!
+        return MissionControlProtocol.json.decodeFromString<MissionControlEvent>(
+            String(frame.payload, StandardCharsets.UTF_8),
         )
-        val encodedStepOne = MissionControlProtocol.encodeEvent(stepOneStateEvent)
-        val stepOneMetricsObj = MissionControlProtocol.json
-            .parseToJsonElement(encodedStepOne)
-            .jsonObject["metrics"]
-            ?.jsonObject
-
-        assertTrue("Expected metrics object in Step 1 STATE_UPDATE JSON", stepOneMetricsObj != null)
-        assertEquals(1, stepOneMetricsObj!!["currentStep"]?.jsonPrimitive?.int)
-        assertEquals(AppSettings.DEFAULT_MAX_STEPS, stepOneMetricsObj["maxSteps"]?.jsonPrimitive?.int)
-        assertEquals(0, stepOneMetricsObj["zeroTokenSteps"]?.jsonPrimitive?.int)
-        assertEquals(0, stepOneMetricsObj["healedSteps"]?.jsonPrimitive?.int)
-        assertEquals(0, stepOneMetricsObj["visionSteps"]?.jsonPrimitive?.int)
     }
 
     private fun readHttpResponseHeaders(input: BufferedInputStream): String {
@@ -430,7 +405,7 @@ class MissionControlProtocolTest {
         val payload = text.toByteArray(StandardCharsets.UTF_8)
         val mask = byteArrayOf(0x37, 0xFA.toByte(), 0x21, 0x3D)
         val out = ByteArrayOutputStream()
-        out.write(0x81) // FIN + TEXT
+        out.write(0x81)
         when {
             payload.size <= 125 -> out.write(0x80 or payload.size)
             else -> {

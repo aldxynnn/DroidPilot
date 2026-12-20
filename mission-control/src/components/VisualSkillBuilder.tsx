@@ -17,15 +17,12 @@ import {
   Sparkles,
   Trash2,
   Type,
-  UploadCloud,
   ChevronsUpDown,
 } from 'lucide-react';
 import type { SkillJsonDocument, SkillStepJsonItem } from '../types/missionControl';
 
 interface VisualSkillBuilderProps {
   initialDocument?: SkillJsonDocument | null;
-  isConnected: boolean;
-  onImportToAndroid: (skillJson: string, skillName: string) => void;
   onNotify: (message: string) => void;
 }
 
@@ -49,9 +46,9 @@ const QUICK_VARIABLES = ['produk', 'warna', 'query', 'kota', 'penerima', 'vouche
 
 const DEFAULT_STUDIO_DOCUMENT: SkillJsonDocument = {
   schemaVersion: 1,
-  name: 'Cari & Bandingkan {{produk}} ({{warna}})',
+  name: 'Cari di Settings ({{query}})',
   description:
-    'Visual Studio v3.0 Skill: launches Tokopedia, searches {{produk}}, filters {{warna}}, scrolls comparison list, and enforces a mandatory Safety Gate before payment.',
+    'Deterministic skill template: launches Settings, searches {{query}}, scrolls results, and pauses at Safety Gate before sensitive actions.',
   targetPackage: 'com.tokopedia.tkpd',
   steps: [
     {
@@ -221,8 +218,6 @@ function validateSkillDocument(doc: SkillJsonDocument): ValidationResult {
 
 export const VisualSkillBuilder: React.FC<VisualSkillBuilderProps> = ({
   initialDocument,
-  isConnected,
-  onImportToAndroid,
   onNotify,
 }) => {
   const [name, setName] = useState(
@@ -324,8 +319,8 @@ export const VisualSkillBuilder: React.FC<VisualSkillBuilderProps> = ({
         if (!active) return;
         const message =
           err instanceof Error && err.message.toLowerCase().includes('big')
-            ? 'JSON payload exceeds QR capacity. Use Copy, Export, or Push to Android Bridge.'
-            : 'Unable to render QR code for this payload. Use Copy, Export, or Push to Android Bridge.';
+            ? 'JSON payload exceeds QR capacity. Use Copy or Export JSON.'
+            : 'Unable to render QR code for this payload. Use Copy or Export JSON.';
         setQrState({ status: 'error', message });
       });
     return () => {
@@ -479,7 +474,7 @@ export const VisualSkillBuilder: React.FC<VisualSkillBuilderProps> = ({
     setDescription(DEFAULT_STUDIO_DOCUMENT.description);
     setTargetPackage(DEFAULT_STUDIO_DOCUMENT.targetPackage);
     setSteps(hydrateSteps(DEFAULT_STUDIO_DOCUMENT));
-    onNotify('Loaded True Jarvis E-Commerce Skill template.');
+    onNotify('Loaded default Skill template.');
   };
 
   const paletteButtons: Array<{
@@ -908,27 +903,15 @@ export const VisualSkillBuilder: React.FC<VisualSkillBuilderProps> = ({
           <div className="mt-3 flex flex-wrap gap-2">
             <button
               type="button"
-              disabled={!validation.valid}
-              onClick={() =>
-                onImportToAndroid(compactJson, compiledDocument.name || 'Custom Studio Skill')
-              }
-              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#38BDF8] px-3.5 py-2.5 text-xs font-bold text-[#042F49] transition-colors hover:bg-[#7DD3FC] disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <UploadCloud className="h-4 w-4" />
-              <span>{isConnected ? 'Push to Android (WS)' : 'Push to Android Bridge'}</span>
-            </button>
-
-            <button
-              type="button"
               onClick={handleCopyJson}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#273245] bg-[#171B24] px-3 py-2 text-xs font-semibold text-slate-200 hover:border-[#38BDF8]/50"
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#38BDF8] px-3.5 py-2.5 text-xs font-bold text-[#042F49] transition-colors hover:bg-[#7DD3FC]"
             >
               {copied ? (
-                <Check className="h-3.5 w-3.5 text-emerald-400" />
+                <Check className="h-3.5 w-3.5" />
               ) : (
                 <Copy className="h-3.5 w-3.5" />
               )}
-              <span>{copied ? 'Copied' : 'Copy'}</span>
+              <span>{copied ? 'Copied JSON' : 'Copy JSON for Android'}</span>
             </button>
 
             <button

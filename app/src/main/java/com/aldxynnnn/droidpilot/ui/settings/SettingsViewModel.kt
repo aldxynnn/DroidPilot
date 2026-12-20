@@ -12,8 +12,6 @@ import com.aldxynnnn.droidpilot.core.model.ConnectionTestResult
 import com.aldxynnnn.droidpilot.core.model.DefaultSafetyConfig
 import com.aldxynnnn.droidpilot.core.model.LlmMode
 import com.aldxynnnn.droidpilot.core.model.LlmProviderConfig
-import com.aldxynnnn.droidpilot.guardian.ScreenGuardianMonitor
-import com.aldxynnnn.droidpilot.guardian.ScreenGuardianStatus
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,14 +37,10 @@ data class SettingsUiState(
     val stepDelayMs: Long = AppSettings.DEFAULT_STEP_DELAY_MS,
     val blockedPackages: Set<String> = DefaultSafetyConfig.DEFAULT_BLOCKED_PACKAGES,
     val remainingDailyQuota: Int? = null,
-    val voiceSummaryEnabled: Boolean = true,
     val useMockAiInDebug: Boolean = false,
     val missionControlEnabled: Boolean = false,
     val missionControlPortInput: String = AppSettings.DEFAULT_MISSION_CONTROL_PORT.toString(),
     val missionControlBridgeStatus: MissionControlBridgeStatus = MissionControlBridgeStatus(),
-    val screenGuardianEnabled: Boolean = false,
-    val screenGuardianStatus: ScreenGuardianStatus = ScreenGuardianStatus(),
-    val liveVoiceBargeInEnabled: Boolean = true,
     val newPackageInput: String = "",
     val connectionTestState: ConnectionTestUiState = ConnectionTestUiState.Idle,
 )
@@ -55,7 +49,6 @@ class SettingsViewModel(
     private val settingsRepository: SettingsRepository,
     private val llmClient: LlmClient,
     private val missionControlBridge: MissionControlBridge? = null,
-    private val screenGuardianMonitor: ScreenGuardianMonitor? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
@@ -79,12 +72,9 @@ class SettingsViewModel(
                             stepDelayMs = settings.stepDelayMs,
                             blockedPackages = settings.blockedPackages,
                             remainingDailyQuota = settings.remainingDailyQuota,
-                            voiceSummaryEnabled = settings.voiceSummaryEnabled,
                             useMockAiInDebug = settings.useMockAiInDebug,
                             missionControlEnabled = settings.missionControlEnabled,
                             missionControlPortInput = settings.missionControlPort.toString(),
-                            screenGuardianEnabled = settings.screenGuardianEnabled,
-                            liveVoiceBargeInEnabled = settings.liveVoiceBargeInEnabled,
                         )
                     } else {
                         current.copy(
@@ -94,11 +84,8 @@ class SettingsViewModel(
                             stepDelayMs = settings.stepDelayMs,
                             blockedPackages = settings.blockedPackages,
                             remainingDailyQuota = settings.remainingDailyQuota,
-                            voiceSummaryEnabled = settings.voiceSummaryEnabled,
                             useMockAiInDebug = settings.useMockAiInDebug,
                             missionControlEnabled = settings.missionControlEnabled,
-                            screenGuardianEnabled = settings.screenGuardianEnabled,
-                            liveVoiceBargeInEnabled = settings.liveVoiceBargeInEnabled,
                         )
                     }
                 }
@@ -108,13 +95,6 @@ class SettingsViewModel(
             viewModelScope.launch {
                 bridge.status.collect { bridgeStatus ->
                     _uiState.update { it.copy(missionControlBridgeStatus = bridgeStatus) }
-                }
-            }
-        }
-        screenGuardianMonitor?.let { monitor ->
-            viewModelScope.launch {
-                monitor.status.collect { guardianStatus ->
-                    _uiState.update { it.copy(screenGuardianStatus = guardianStatus) }
                 }
             }
         }
@@ -217,31 +197,6 @@ class SettingsViewModel(
         }
     }
 
-    fun onVoiceSummaryEnabledChanged(enabled: Boolean) {
-        _uiState.update { it.copy(voiceSummaryEnabled = enabled) }
-        viewModelScope.launch {
-            settingsRepository.updateVoiceSummaryEnabled(enabled)
-        }
-    }
-
-    fun onLiveVoiceBargeInEnabledChanged(enabled: Boolean) {
-        _uiState.update { it.copy(liveVoiceBargeInEnabled = enabled) }
-        viewModelScope.launch {
-            settingsRepository.updateLiveVoiceBargeInEnabled(enabled)
-        }
-    }
-
-    fun onScreenGuardianEnabledChanged(enabled: Boolean) {
-        _uiState.update { it.copy(screenGuardianEnabled = enabled) }
-        viewModelScope.launch {
-            settingsRepository.updateScreenGuardianEnabled(enabled)
-        }
-    }
-
-    fun triggerGuardianDebugSimulation() {
-        screenGuardianMonitor?.triggerDebugSampleAlert()
-    }
-
     fun onUseMockAiInDebugChanged(enabled: Boolean) {
         _uiState.update { it.copy(useMockAiInDebug = enabled) }
         viewModelScope.launch {
@@ -338,7 +293,6 @@ class SettingsViewModel(
         private val settingsRepository: SettingsRepository,
         private val llmClient: LlmClient,
         private val missionControlBridge: MissionControlBridge? = null,
-        private val screenGuardianMonitor: ScreenGuardianMonitor? = null,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -346,7 +300,6 @@ class SettingsViewModel(
                 settingsRepository = settingsRepository,
                 llmClient = llmClient,
                 missionControlBridge = missionControlBridge,
-                screenGuardianMonitor = screenGuardianMonitor,
             ) as T
         }
     }

@@ -9,22 +9,17 @@ import {
   Pencil,
   QrCode,
   ShieldAlert,
-  UploadCloud,
   Zap,
 } from 'lucide-react';
 import { PRESET_SKILLS } from '../data/presetSkills';
 import type { PresetSkillEntry, SkillJsonDocument } from '../types/missionControl';
 
 interface SkillHubProps {
-  isConnected: boolean;
-  onImportToAndroid: (skillJson: string, skillName: string) => void;
   onEditInBuilder?: (doc: SkillJsonDocument) => void;
   onNotify: (msg: string) => void;
 }
 
 export const SkillHub: React.FC<SkillHubProps> = ({
-  isConnected,
-  onImportToAndroid,
   onEditInBuilder,
   onNotify,
 }) => {
@@ -71,8 +66,8 @@ export const SkillHub: React.FC<SkillHubProps> = ({
         if (!active) return;
         const message =
           err instanceof Error && err.message.toLowerCase().includes('big')
-            ? 'JSON exceeds QR capacity. Use Copy JSON, Export, or Push to Android.'
-            : 'Unable to generate QR code. Use Copy JSON, Export, or Push to Android.';
+            ? 'JSON exceeds QR capacity. Use Copy JSON or Export.'
+            : 'Unable to generate QR code. Use Copy JSON or Export.';
         setQrState({ status: 'error', message });
       });
 
@@ -210,19 +205,10 @@ export const SkillHub: React.FC<SkillHubProps> = ({
               <button
                 type="button"
                 onClick={handleDownloadJson}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#273245] bg-[#171B24] px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:border-[#38BDF8]/50"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span>Export</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onImportToAndroid(compactJson, selected.document.name)}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-[#38BDF8] px-3 py-1.5 text-xs font-bold text-[#042F49] transition-colors hover:bg-[#7DD3FC]"
               >
-                <UploadCloud className="h-3.5 w-3.5" />
-                <span>{isConnected ? 'Push to Android' : 'Send via Bridge'}</span>
+                <Download className="h-3.5 w-3.5" />
+                <span>Export JSON</span>
               </button>
             </div>
           </div>
@@ -332,7 +318,7 @@ export const SkillHub: React.FC<SkillHubProps> = ({
               </div>
 
               <p className="text-center text-[11px] leading-relaxed text-slate-400">
-                Click <strong className="text-slate-200">Copy JSON</strong> (or decode this QR on your phone) then paste into Android <strong className="text-slate-200">Skills → Import JSON</strong>, or push directly over the ADB bridge. Every step remains protected by SafetyGuard.
+                Click <strong className="text-slate-200">Copy JSON</strong> (or scan/decode this QR on your phone) then paste into Android <strong className="text-slate-200">Skills → Import JSON</strong>. Every imported step remains protected by SafetyGuard.
               </p>
             </div>
           </div>

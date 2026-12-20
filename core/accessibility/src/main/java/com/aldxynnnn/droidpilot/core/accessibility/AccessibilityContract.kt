@@ -15,7 +15,7 @@ interface ScreenObserver {
 
     /**
      * Membaca snapshot layar secara read-only tanpa menimpa snapshot target eksekusi aktif
-     * milik [UiActionExecutor]. Digunakan oleh monitor pasif seperti Screen Guardian & Inspector.
+     * milik [UiActionExecutor]. Digunakan oleh Live UI Tree Inspector dan Debug Bridge.
      */
     fun captureScreenReadOnly(): CompressedScreen? = captureScreen()
 }

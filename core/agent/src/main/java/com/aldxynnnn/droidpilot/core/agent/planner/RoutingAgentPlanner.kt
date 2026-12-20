@@ -56,36 +56,6 @@ class RoutingAgentPlanner(
         failureContext = failureContext,
     )
 
-    override suspend fun planGuidance(
-        config: LlmProviderConfig,
-        question: String,
-        screen: CompressedScreen,
-    ): LlmPlanResponse = activePlanner().planGuidance(
-        config = config,
-        question = question,
-        screen = screen,
-    )
-
-    override suspend fun planResearchNextAction(
-        config: LlmProviderConfig,
-        query: String,
-        screen: CompressedScreen,
-        history: List<StepHistoryItem>,
-        workingMemoryContext: String,
-        currentStep: Int,
-        maxSteps: Int,
-        failureContext: String?,
-    ): LlmPlanResponse = activePlanner().planResearchNextAction(
-        config = config,
-        query = query,
-        screen = screen,
-        history = history,
-        workingMemoryContext = workingMemoryContext,
-        currentStep = currentStep,
-        maxSteps = maxSteps,
-        failureContext = failureContext,
-    )
-
     override suspend fun planNextActionWithVision(
         config: LlmProviderConfig,
         goal: String,

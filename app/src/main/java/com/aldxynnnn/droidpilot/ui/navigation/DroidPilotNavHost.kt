@@ -157,8 +157,6 @@ fun DroidPilotApp(
                         routineDao = container.database.routineDao(),
                         taskRunDao = container.database.taskRunDao(),
                         agentOrchestrator = container.agentOrchestrator,
-                        screenGuardianMonitor = container.screenGuardianMonitor,
-                        liveVoiceSessionController = container.liveVoiceSessionController,
                     ),
                 )
                 CommandHubScreen(
@@ -241,7 +239,6 @@ fun DroidPilotApp(
                         settingsRepository = container.settingsRepository,
                         llmClient = container.llmClient,
                         missionControlBridge = container.missionControlBridge,
-                        screenGuardianMonitor = container.screenGuardianMonitor,
                     ),
                 )
                 SettingsScreen(viewModel = settingsViewModel)

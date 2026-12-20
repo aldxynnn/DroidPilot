@@ -8,13 +8,10 @@ import com.aldxynnnn.droidpilot.core.agent.AgentPlanner
 import com.aldxynnnn.droidpilot.core.agent.AgentSettingsProvider
 import com.aldxynnnn.droidpilot.core.agent.LlmPlanResponse
 import com.aldxynnnn.droidpilot.core.agent.StepHistoryItem
-import com.aldxynnnn.droidpilot.core.agent.planner.MockAiProvider
 import com.aldxynnnn.droidpilot.core.data.local.entity.ActionStepEntity
 import com.aldxynnnn.droidpilot.core.data.local.entity.TaskRunEntity
 import com.aldxynnnn.droidpilot.core.model.AgentAction
 import com.aldxynnnn.droidpilot.core.model.AgentActionType
-import com.aldxynnnn.droidpilot.core.model.AgentPhase
-import com.aldxynnnn.droidpilot.core.model.AgentRunMode
 import com.aldxynnnn.droidpilot.core.model.AgentState
 import com.aldxynnnn.droidpilot.core.model.AppSettings
 import com.aldxynnnn.droidpilot.core.model.CompressedScreen
@@ -25,20 +22,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Pengujian end-to-end Reliability Engine v1.0 di dalam [AgentOrchestrator]:
- * 1. Start-State Normalizer zero-token ketika package aktif berbeda.
- * 2. Local Pop-up Interceptor zero-token & Safety Gate untuk dialog sensitif.
+ * Pengujian end-to-end reliability loop di dalam [AgentOrchestrator]:
+ * 1. Start-State Normalizer lokal ketika package aktif berbeda.
+ * 2. Local Pop-up Interceptor & Safety Gate untuk dialog sensitif.
  * 3. Action Verification Diff + Selective Failure Recovery (re-plan dengan failureContext).
- * 4. Co-Pilot Guide Mode dengan AR Guidance Highlight & MockAiProvider.
  */
 class ReliabilityOrchestratorTest {
 
@@ -257,65 +250,6 @@ class ReliabilityOrchestratorTest {
             assertEquals(null, receivedFailureContexts[0])
             assertTrue(receivedFailureContexts[1]?.contains("PREVIOUS ACTION HAD NO EFFECT") == true)
             assertTrue(receivedFailureContexts[1]?.contains("node #1") == true)
-        } finally {
-            scope.cancel()
-        }
-    }
-
-    @Test
-    fun `copilot guide mode highlights target bounds using MockAiProvider without executing clicks`() = runBlocking {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            val observer = object : ScreenObserver {
-                override fun captureScreen() = CompressedScreen(
-                    packageName = "com.android.settings",
-                    timestamp = 1_000L,
-                    screenHash = "settings_home",
-                    nodes = listOf(
-                        UiNode(
-                            id = 7,
-                            role = "TextView",
-                            text = "Battery",
-                            clickable = true,
-                            bounds = listOf(40, 500, 1040, 620),
-                        ),
-                    ),
-                )
-            }
-            val executed = mutableListOf<AgentAction>()
-            val executor = object : UiActionExecutor {
-                override suspend fun execute(action: AgentAction): Result<Unit> {
-                    executed += action
-                    return Result.success(Unit)
-                }
-            }
-
-            val orchestrator = AgentOrchestrator(
-                screenObserver = observer,
-                actionExecutor = executor,
-                planner = MockAiProvider(simulatedLatencyMs = 0L),
-                safetyEvaluator = SafetyGuard(),
-                settingsProvider = MemorySettings(),
-                persistence = MemoryPersistence(),
-                scope = scope,
-                observeRetryDelayMs = 0L,
-            )
-
-            val job = orchestrator.startTask("Di mana menu Battery?", AgentRunMode.COPILOT_GUIDE)
-
-            val guidingState = withTimeout(5_000L) {
-                orchestrator.uiState.first { it.status == AgentState.GUIDING }
-            }
-            assertEquals(AgentPhase.GUIDING, guidingState.phase)
-            assertNotNull(guidingState.activeGuidance)
-            assertEquals(7, guidingState.activeGuidance?.targetNodeId)
-            assertEquals(listOf(40, 500, 1040, 620), guidingState.activeGuidance?.bounds)
-            assertTrue(guidingState.activeGuidance?.hasValidBounds == true)
-            assertEquals(0, executed.size) // Co-Pilot Guide tidak pernah klik otomatis!
-
-            orchestrator.finishCopilotGuide()
-            job.join()
-            assertEquals(AgentState.COMPLETED, orchestrator.uiState.value.status)
         } finally {
             scope.cancel()
         }

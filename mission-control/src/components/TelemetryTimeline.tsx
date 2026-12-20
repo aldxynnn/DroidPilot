@@ -1,5 +1,5 @@
 import React from 'react';
-import { Activity, Clock, Eye, Mic, Shield, Sparkles, Zap } from 'lucide-react';
+import { Activity, Clock, Eye, Shield, Sparkles, Zap } from 'lucide-react';
 import type {
   MissionControlMetrics,
   StepTelemetrySource,
@@ -16,7 +16,7 @@ interface TelemetryTimelineProps {
 
 const SOURCE_BADGE: Record<StepTelemetrySource, { label: string; className: string }> = {
   ZERO_TOKEN: {
-    label: '0-TOKEN',
+    label: 'LOCAL',
     className: 'border-emerald-400/35 bg-emerald-500/15 text-emerald-300',
   },
   AI_HEALED: {
@@ -27,21 +27,9 @@ const SOURCE_BADGE: Record<StepTelemetrySource, { label: string; className: stri
     label: 'VISION SoM',
     className: 'border-[#38BDF8]/45 bg-[#38BDF8]/15 text-[#7DD3FC]',
   },
-  VOICE_INTERRUPT: {
-    label: 'VOICE BARGE-IN',
-    className: 'border-cyan-300/50 bg-cyan-400/20 text-cyan-200',
-  },
-  GUARDIAN_LOCAL: {
-    label: 'GUARDIAN 0-TOK',
-    className: 'border-rose-400/50 bg-rose-500/20 text-rose-200',
-  },
   AI_PLAN: {
     label: 'AI PLAN',
     className: 'border-sky-400/30 bg-sky-500/10 text-sky-300',
-  },
-  RESEARCH: {
-    label: 'RESEARCH',
-    className: 'border-[#38BDF8]/40 bg-[#38BDF8]/15 text-[#7DD3FC]',
   },
   SAFETY: {
     label: 'SAFETY GATE',
@@ -76,21 +64,10 @@ export const TelemetryTimeline: React.FC<TelemetryTimelineProps> = ({
     typeof metrics?.visionSteps === 'number' && Number.isFinite(metrics.visionSteps)
       ? Math.max(0, Math.trunc(metrics.visionSteps))
       : 0;
-  const safeVoiceInterrupts =
-    typeof metrics?.voiceInterrupts === 'number' && Number.isFinite(metrics.voiceInterrupts)
-      ? Math.max(0, Math.trunc(metrics.voiceInterrupts))
-      : 0;
-  const safeGuardianAlerts =
-    typeof metrics?.guardianAlerts === 'number' && Number.isFinite(metrics.guardianAlerts)
-      ? Math.max(0, Math.trunc(metrics.guardianAlerts))
-      : 0;
 
   const totalRecorded = timeline.length;
-  const zeroTokenDenominator = Math.max(totalRecorded, safeZeroTokenSteps);
-  const zeroTokenRatio =
-    zeroTokenDenominator > 0
-      ? Math.round((safeZeroTokenSteps / zeroTokenDenominator) * 100)
-      : 0;
+  const denom = Math.max(totalRecorded, safeZeroTokenSteps);
+  const localRatio = denom > 0 ? Math.round((safeZeroTokenSteps / denom) * 100) : 0;
   const avgDurationMs =
     totalRecorded > 0
       ? Math.round(
@@ -117,63 +94,44 @@ export const TelemetryTimeline: React.FC<TelemetryTimelineProps> = ({
               Live Telemetry &amp; Step Timeline
             </h2>
             <p className="text-xs text-slate-400">
-              Real-time 0-Token, Voice Barge-In, Guardian Shield, AI-Healed &amp; Vision SoM audit stream
+              Streamed Local, AI Plan/Healed, Vision SoM, and Safety Gate events
             </p>
           </div>
         </div>
-
         <span className="rounded-lg border border-[#1F2633] bg-[#0B0E14] px-2.5 py-1 font-mono text-[11px] text-slate-300">
           Step {safeCurrentStep}/{safeMaxSteps}
         </span>
       </div>
 
-      {/* KPI Strip */}
-      <div className="mb-3.5 grid grid-cols-2 gap-2 sm:grid-cols-5">
+      <div className="mb-3.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
         <div className="rounded-xl border border-[#1E2634] bg-[#0B0E14] p-2.5">
           <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-slate-400">
             <Zap className="h-3 w-3 text-emerald-400" />
-            <span>0-Token</span>
+            <span>Local Steps</span>
           </div>
           <div className="mt-1 flex items-baseline gap-1 font-mono">
             <span className="text-base font-bold text-emerald-400">{safeZeroTokenSteps}</span>
-            <span className="text-[10.5px] text-slate-500">({zeroTokenRatio}%)</span>
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-[#1E2634] bg-[#0B0E14] p-2.5">
-          <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-slate-400">
-            <Mic className="h-3 w-3 text-[#38BDF8]" />
-            <span>Voice Cut</span>
-          </div>
-          <div className="mt-1 font-mono text-base font-bold text-[#7DD3FC]">
-            {safeVoiceInterrupts}
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-[#1E2634] bg-[#0B0E14] p-2.5">
-          <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-slate-400">
-            <Shield className="h-3 w-3 text-rose-400" />
-            <span>Guardian</span>
-          </div>
-          <div className="mt-1 font-mono text-base font-bold text-rose-300">
-            {safeGuardianAlerts}
+            <span className="text-[10.5px] text-slate-500">({localRatio}%)</span>
           </div>
         </div>
 
         <div className="rounded-xl border border-[#1E2634] bg-[#0B0E14] p-2.5">
           <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-slate-400">
             <Sparkles className="h-3 w-3 text-amber-400" />
-            <span>Healed / SoM</span>
+            <span>AI Healed</span>
           </div>
-          <div className="mt-1 flex items-center gap-1 font-mono text-base font-bold">
-            <span className="text-amber-300">{safeHealedSteps}</span>
-            <span className="text-xs text-slate-600">/</span>
-            <Eye className="h-3 w-3 text-[#38BDF8]" />
-            <span className="text-[#38BDF8]">{safeVisionSteps}</span>
-          </div>
+          <div className="mt-1 font-mono text-base font-bold text-amber-300">{safeHealedSteps}</div>
         </div>
 
-        <div className="col-span-2 rounded-xl border border-[#1E2634] bg-[#0B0E14] p-2.5 sm:col-span-1">
+        <div className="rounded-xl border border-[#1E2634] bg-[#0B0E14] p-2.5">
+          <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-slate-400">
+            <Eye className="h-3 w-3 text-[#38BDF8]" />
+            <span>Vision SoM</span>
+          </div>
+          <div className="mt-1 font-mono text-base font-bold text-[#38BDF8]">{safeVisionSteps}</div>
+        </div>
+
+        <div className="rounded-xl border border-[#1E2634] bg-[#0B0E14] p-2.5">
           <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-slate-400">
             <Clock className="h-3 w-3 text-slate-400" />
             <span>Avg Step</span>
@@ -192,14 +150,13 @@ export const TelemetryTimeline: React.FC<TelemetryTimelineProps> = ({
         </div>
       )}
 
-      {/* Timeline List */}
       <div className="max-h-[430px] space-y-2 overflow-y-auto pr-1">
         {timeline.length === 0 ? (
           <div className="rounded-xl border border-dashed border-[#242D3E] bg-[#0B0E14] px-4 py-8 text-center">
             <p className="font-mono text-xs text-slate-400">No execution telemetry yet</p>
             <p className="mt-1 text-xs text-slate-500">
-              Click <strong className="text-[#38BDF8]">Run Live Simulation</strong> above, load{' '}
-              <strong className="text-slate-200">Time-Travel Replay</strong>, or connect Android via ADB loopback.
+              Click <strong className="text-[#38BDF8]">Run Simulation</strong>, open{' '}
+              <strong className="text-slate-200">Session Frame Inspector</strong>, or connect Android via ADB loopback.
             </p>
           </div>
         ) : (
@@ -221,7 +178,7 @@ export const TelemetryTimeline: React.FC<TelemetryTimelineProps> = ({
                   onSelectFrame && item.frameIndex !== undefined ? 'cursor-pointer' : ''
                 } ${
                   isSelectedFrame
-                    ? 'border-[#38BDF8] bg-[#142333]/65 shadow-[0_0_16px_rgba(56,189,248,0.12)]'
+                    ? 'border-[#38BDF8] bg-[#142333]/65'
                     : 'border-[#1E2634] bg-[#0B0E14] hover:border-[#2C374D]'
                 }`}
               >
@@ -230,26 +187,18 @@ export const TelemetryTimeline: React.FC<TelemetryTimelineProps> = ({
                     <span className="font-mono text-[11px] font-bold text-slate-400">
                       #{item.stepNumber}
                     </span>
-                    <span
-                      className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-bold ${badge.className}`}
-                    >
+                    <span className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-bold ${badge.className}`}>
                       {badge.label}
                     </span>
                     <span className="font-mono text-[11px] font-semibold text-slate-200">
                       {item.actionType}
                     </span>
                   </div>
-
                   <div className="flex items-center gap-2 font-mono text-[11px] text-slate-400">
                     <span>{item.durationMs}ms</span>
-                    <span
-                      className={`h-2 w-2 rounded-full ${
-                        item.succeeded ? 'bg-emerald-400' : 'bg-rose-400'
-                      }`}
-                    />
+                    <span className={`h-2 w-2 rounded-full ${item.succeeded ? 'bg-emerald-400' : 'bg-rose-400'}`} />
                   </div>
                 </div>
-
                 <div className="mt-1.5 font-mono text-[11.5px] font-semibold text-[#7DD3FC]">
                   {item.targetLabel}
                 </div>

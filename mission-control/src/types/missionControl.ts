@@ -1,5 +1,3 @@
-export type AgentRunMode = 'AUTO_ACT' | 'COPILOT_GUIDE' | 'RESEARCH_COMPARE';
-
 export type BrainGraphNode =
   | 'OBSERVE'
   | 'START_NORMALIZER'
@@ -7,8 +5,6 @@ export type BrainGraphNode =
   | 'FAST_REPLAY'
   | 'AI_PLAN'
   | 'VISION_FALLBACK'
-  | 'VOICE_INTERRUPT'
-  | 'SCREEN_GUARDIAN'
   | 'SAFETY_GATE'
   | 'VERIFY';
 
@@ -17,57 +13,35 @@ export type StepTelemetrySource =
   | 'AI_PLAN'
   | 'AI_HEALED'
   | 'VISION_SOM'
-  | 'VOICE_INTERRUPT'
-  | 'GUARDIAN_LOCAL'
-  | 'SAFETY'
-  | 'RESEARCH';
+  | 'SAFETY';
 
-export type MissionControlCommandType =
-  | 'START_MISSION'
-  | 'PAUSE'
-  | 'RESUME'
-  | 'STOP'
-  | 'APPROVE_SAFETY'
-  | 'IMPORT_SKILL'
-  | 'VOICE_INTERRUPT'
-  | 'GUARDIAN_ACTION'
-  | 'PING';
+export type MissionControlCommandType = 'PING' | 'GET_UI_SNAPSHOT';
 
 export type MissionControlEventType =
   | 'HELLO'
   | 'STATE_UPDATE'
   | 'STEP_LOG'
-  | 'RESEARCH_RESULT'
-  | 'VOICE_INTERRUPT'
-  | 'GUARDIAN_ALERT'
+  | 'UI_TREE_SNAPSHOT'
   | 'COMMAND_ACK'
   | 'PONG';
 
-export type GuardianThreatType =
-  | 'APK_SIDELOAD'
-  | 'OTP_PIN_PHISHING'
-  | 'URGENT_TRANSFER_SCAM';
-
-export type GuardianSeverity = 'HIGH' | 'CRITICAL';
-
-export interface VoiceInterruptPayload {
-  originalGoal: string;
-  correctionText: string;
-  spokenAcknowledgment: string;
-  interruptedStep: number;
-  cancelledQueuedAction?: string | null;
-  isAbortToHome: boolean;
+export interface UiNodePayload {
+  id: number;
+  role: string;
+  text?: string | null;
+  desc?: string | null;
+  resourceId?: string | null;
+  clickable?: boolean;
+  editable?: boolean;
+  scrollable?: boolean;
+  bounds?: number[];
 }
 
-export interface GuardianAlertPayload {
-  alertId: string;
-  threatType: GuardianThreatType;
-  severity: GuardianSeverity;
+export interface CompressedScreenPayload {
   packageName: string;
-  sourcePackage?: string | null;
-  title: string;
-  reason: string;
-  resolvedAction?: 'SAFE_RETURN' | 'DISMISSED_ONCE' | null;
+  timestamp: number;
+  screenHash: string;
+  nodes: UiNodePayload[];
 }
 
 export interface UiDiffSummary {
@@ -78,24 +52,6 @@ export interface UiDiffSummary {
   addedLabels: string[];
   removedLabels: string[];
   summary: string;
-}
-
-export interface ResearchFinding {
-  title: string;
-  sourceApp: string;
-  primaryMetric: string;
-  rating?: string | null;
-  highlights: string[];
-  deepLinkOrPackage: string;
-  isTopPick: boolean;
-}
-
-export interface ResearchComparisonReport {
-  query: string;
-  topPickTitle: string;
-  recommendationSummary: string;
-  findings: ResearchFinding[];
-  generatedAt: number;
 }
 
 export interface PendingSafetyPayload {
@@ -111,8 +67,6 @@ export interface MissionControlMetrics {
   zeroTokenSteps: number;
   healedSteps: number;
   visionSteps: number;
-  voiceInterrupts?: number;
-  guardianAlerts?: number;
 }
 
 export interface MissionControlEvent {
@@ -122,7 +76,6 @@ export interface MissionControlEvent {
   deviceModel?: string;
   taskRunId?: number;
   goal?: string;
-  runMode?: AgentRunMode;
   status?: string;
   phase?: string;
   activeNode?: BrainGraphNode;
@@ -136,9 +89,7 @@ export interface MissionControlEvent {
   succeeded?: boolean;
   metrics?: Partial<MissionControlMetrics>;
   pendingSafety?: PendingSafetyPayload | null;
-  researchComparison?: ResearchComparisonReport | null;
-  voiceInterrupt?: VoiceInterruptPayload | null;
-  guardianAlert?: GuardianAlertPayload | null;
+  uiTreeSnapshot?: CompressedScreenPayload | null;
   finalSummary?: string;
   errorMessage?: string;
   command?: MissionControlCommandType;
@@ -149,12 +100,6 @@ export interface MissionControlEvent {
 
 export interface MissionControlCommand {
   type: MissionControlCommandType;
-  goal?: string;
-  mode?: AgentRunMode;
-  approved?: boolean;
-  skillJson?: string;
-  correctionText?: string;
-  guardianAction?: 'SAFE_RETURN' | 'DISMISS_ONCE';
   requestId?: string;
 }
 
@@ -204,10 +149,7 @@ export interface SessionReplayFrame {
   metrics: MissionControlMetrics;
   uiDiff: UiDiffSummary;
   visionSnapshot: VisionSomSnapshot | null;
-  researchReport: ResearchComparisonReport | null;
   pendingSafety: PendingSafetyPayload | null;
-  voiceInterrupt: VoiceInterruptPayload | null;
-  guardianAlert: GuardianAlertPayload | null;
   safetyDecision?: 'PENDING' | 'APPROVED' | 'DENIED' | null;
   finalSummary: string | null;
   entry: TelemetryLogEntry;
@@ -243,7 +185,7 @@ export interface SkillJsonDocument {
 export interface PresetSkillEntry {
   id: string;
   badge: string;
-  category: 'Zero-Token' | 'Parameterized' | 'Research' | 'Vision SoM';
+  category: 'Local' | 'Parameterized' | 'Vision SoM';
   estimatedTokens: string;
   parameters: string[];
   document: SkillJsonDocument;

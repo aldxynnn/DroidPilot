@@ -3,15 +3,15 @@ import type { PresetSkillEntry } from '../types/missionControl';
 export const PRESET_SKILLS: PresetSkillEntry[] = [
   {
     id: 'battery-storage-check',
-    badge: '0-Token Built-In',
-    category: 'Zero-Token',
-    estimatedTokens: '0 tokens',
+    badge: 'Local Built-In',
+    category: 'Local',
+    estimatedTokens: '0 LLM calls',
     parameters: [],
     document: {
       schemaVersion: 1,
       name: 'Cek Baterai & Penyimpanan',
       description:
-        'Deterministic 0-token skill: opens Android Settings, inspects Battery health, navigates back, and opens Storage telemetry.',
+        'Deterministic local skill: opens Android Settings, inspects Battery status, navigates back, and opens Storage.',
       targetPackage: 'com.android.settings',
       steps: [
         {
@@ -67,13 +67,13 @@ export const PRESET_SKILLS: PresetSkillEntry[] = [
     id: 'settings-search-query',
     badge: 'Dynamic {{query}}',
     category: 'Parameterized',
-    estimatedTokens: '0 tokens',
+    estimatedTokens: '0 LLM calls',
     parameters: ['query'],
     document: {
       schemaVersion: 1,
       name: 'Cari di Settings ({{query}})',
       description:
-        'Parameterized workflow: launches Settings, focuses the search bar via semantic resourceId + boundsRatio, and injects {{query}} at 0 AI tokens.',
+        'Parameterized workflow: launches Settings, focuses the search bar via semantic resourceId + boundsRatio, and injects {{query}} locally.',
       targetPackage: 'com.android.settings',
       steps: [
         {
@@ -118,59 +118,6 @@ export const PRESET_SKILLS: PresetSkillEntry[] = [
     },
   },
   {
-    id: 'cross-app-price-compare',
-    badge: 'Research + Self-Heal',
-    category: 'Research',
-    estimatedTokens: '0–1 LLM call',
-    parameters: ['produk'],
-    document: {
-      schemaVersion: 1,
-      name: 'Bandingkan Harga {{produk}}',
-      description:
-        'Opens Chrome search for {{produk}}, dismisses promo banners via 0-token Pop-up Guard, and self-heals selector drift automatically.',
-      targetPackage: 'com.android.chrome',
-      steps: [
-        {
-          orderIndex: 0,
-          actionType: 'OPEN_APP',
-          selector: { packageName: 'com.android.chrome' },
-          inputText: 'com.android.chrome',
-          parameterKey: null,
-          isSensitive: false,
-        },
-        {
-          orderIndex: 1,
-          actionType: 'CLICK',
-          selector: {
-            packageName: 'com.android.chrome',
-            resourceId: 'com.android.chrome:id/url_bar',
-            text: 'Search or type web address',
-            contentDescription: 'Address bar',
-            className: 'android.widget.EditText',
-            boundsRatio: [0.08, 0.05, 0.86, 0.11],
-          },
-          inputText: null,
-          parameterKey: null,
-          isSensitive: false,
-        },
-        {
-          orderIndex: 2,
-          actionType: 'TYPE',
-          selector: {
-            packageName: 'com.android.chrome',
-            resourceId: 'com.android.chrome:id/url_bar',
-            contentDescription: 'Search query',
-            className: 'android.widget.EditText',
-            boundsRatio: [0.08, 0.05, 0.86, 0.11],
-          },
-          inputText: 'harga terbaik {{produk}}',
-          parameterKey: 'produk',
-          isSensitive: false,
-        },
-      ],
-    },
-  },
-  {
     id: 'webview-checkout-guard',
     badge: 'Vision SoM + Safety',
     category: 'Vision SoM',
@@ -180,7 +127,7 @@ export const PRESET_SKILLS: PresetSkillEntry[] = [
       schemaVersion: 1,
       name: 'WebView Voucher & Safe Checkout ({{voucher}})',
       description:
-        'Navigates an opaque WebView checkout using Set-of-Mark visual markers [1]..[N], applies {{voucher}}, and strictly pauses at Safety Gate before payment.',
+        'Navigates an opaque WebView checkout using Set-of-Mark visual markers [1]..[N], applies {{voucher}}, and pauses at Safety Gate before payment.',
       targetPackage: 'com.example.travelweb',
       steps: [
         {

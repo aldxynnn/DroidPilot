@@ -2,7 +2,7 @@ package com.aldxynnnn.droidpilot.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Dark-First Tactile Flagship Obsidian Palette (aligned with Floating HUD & Web Mission Control)
+// Dark-First Instrument Palette (aligned with Floating HUD)
 val DarkBackground = Color(0xFF0B0E14)
 val DarkCardSurface = Color(0xFF111318)
 val DarkElevatedSurface = Color(0xFF171B24)
@@ -23,8 +23,8 @@ val LightTextSecondary = Color(0xFF475569)
 // Brand Accents
 val ElectricCyan = Color(0xFF38BDF8)
 val ElectricCyanLight = Color(0xFF0284C7)
-val CopilotIndigo = Color(0xFF6366F1)
-val CopilotIndigoLight = Color(0xFF4F46E5)
+val SecondarySky = Color(0xFF0EA5E9)
+val SecondarySkyLight = Color(0xFF0369A1)
 
 // Semantic Status Colors (Dark)
 val EmeraldDark = Color(0xFF34D399)
@@ -46,4 +46,3 @@ val CyanLightContainer = Color(0xFFE0F2FE)
 
 // Emergency Stop & High-Contrast Action Colors
 val EmergencyStopRed = Color(0xFFE11D48)
-val EmergencyStopGlow = Color(0xFFF43F5E)

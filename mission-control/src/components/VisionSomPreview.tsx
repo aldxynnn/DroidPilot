@@ -24,7 +24,7 @@ export const VisionSomPreview: React.FC<VisionSomPreviewProps> = ({ snapshot }) 
           </div>
         </div>
         <div className="mt-3 rounded-xl border border-dashed border-[#242D3E] bg-[#0B0E14] px-3.5 py-4 text-center font-mono text-xs text-slate-500">
-          Run Live Simulation to inspect annotated [1]..[6] Set-of-Mark targeting
+          Run Simulation to inspect annotated [1]..[6] Set-of-Mark targeting
         </div>
       </div>
     );

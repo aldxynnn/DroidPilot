@@ -8,7 +8,7 @@ import com.aldxynnnn.droidpilot.core.model.VisionCapturePayload
 import com.aldxynnnn.droidpilot.core.model.VisionTriggerDecision
 
 /**
- * Kebijakan deterministik kapan agen DroidPilot v2.0 otomatis masuk fase `VISION_FALLBACK`:
+ * Kebijakan deterministik kapan agen otomatis masuk fase `VISION_FALLBACK`:
  * 1. Pohon Accessibility kosong / terlalu minim elemen interaktif (mis. WebView, Canvas, Flutter, Game).
  * 2. Self-Healing / pemulihan berbasis teks gagal 2x berturut-turut (`consecutiveTextFailures >= 2`).
  */

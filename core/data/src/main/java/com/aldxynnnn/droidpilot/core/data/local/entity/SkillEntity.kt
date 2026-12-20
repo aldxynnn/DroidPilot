@@ -4,8 +4,8 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 
 /**
- * Entitas Room untuk Teach-by-Showing Semantic Skill v1.5.
- * Menyimpan metadata skill, paket target, serta metrik eksekusi 0-token & AI self-healing.
+ * Entitas Room untuk Teach-by-Showing Semantic Skill.
+ * Menyimpan metadata skill, paket target, serta metrik eksekusi lokal dan AI self-healing.
  */
 @Entity(tableName = "skills")
 data class SkillEntity(

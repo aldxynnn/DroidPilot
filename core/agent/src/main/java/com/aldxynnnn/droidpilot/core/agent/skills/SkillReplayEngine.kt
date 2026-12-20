@@ -27,7 +27,6 @@ import com.aldxynnnn.droidpilot.core.data.skills.SkillJsonCodec
 import com.aldxynnnn.droidpilot.core.model.AgentAction
 import com.aldxynnnn.droidpilot.core.model.AgentActionType
 import com.aldxynnnn.droidpilot.core.model.AgentPhase
-import com.aldxynnnn.droidpilot.core.model.AgentRunMode
 import com.aldxynnnn.droidpilot.core.model.AgentState
 import com.aldxynnnn.droidpilot.core.model.BrainGraphNode
 import com.aldxynnnn.droidpilot.core.model.CompressedScreen
@@ -88,9 +87,9 @@ class RoomSkillStore(
 }
 
 /**
- * Mesin **Hybrid Deterministic Fast-Replay + Persistent AI Self-Healing** (DroidPilot v1.5).
+ * Mesin **Hybrid Deterministic Fast-Replay + Persistent AI Self-Healing**.
  *
- * Terintegrasi penuh dengan fondasi Reliability Engine v1.0:
+ * Terintegrasi penuh dengan loop reliabilitas DroidPilot:
  * - [StartStateNormalizer] (meluncurkan paket target secara lokal jika perlu)
  * - [LocalPopupInterceptor] (menutup pop-up pengganggu tanpa LLM)
  * - [SemanticMatcher] (pencarian elemen deterministik 0-token yang tahan pergeseran posisi)
@@ -207,7 +206,6 @@ class SkillReplayEngine(
             AgentRunUiState(
                 taskRunId = taskRunId.takeIf { it > 0L },
                 goal = taskGoalLabel,
-                runMode = AgentRunMode.AUTO_ACT,
                 status = AgentState.RUNNING,
                 phase = AgentPhase.FAST_LOCAL,
                 currentStep = 0,
@@ -297,7 +295,6 @@ class SkillReplayEngine(
                     timestamp = clock(),
                     taskRunId = taskRunId.takeIf { it > 0L },
                     goal = taskGoalLabel,
-                    runMode = AgentRunMode.AUTO_ACT,
                     activeNode = graphNode,
                     targetLabel = targetLabel,
                     thought = action.thought,
@@ -350,7 +347,6 @@ class SkillReplayEngine(
                     visionSteps = visionFallbackSteps,
                     errorMessage = reason,
                     pendingConfirmation = null,
-                    activeGuidance = null,
                 )
             }
             return SkillReplayResult(
@@ -389,6 +385,16 @@ class SkillReplayEngine(
                         reason = "Tidak dapat membaca layar aktif pada langkah $stepPosition/$totalSteps.",
                     )
                 var screen: CompressedScreen = initialScreen
+                onTelemetryEvent(
+                    MissionControlEvent(
+                        type = MissionControlEventType.UI_TREE_SNAPSHOT,
+                        timestamp = clock(),
+                        taskRunId = taskRunId.takeIf { it > 0L },
+                        goal = taskGoalLabel,
+                        stepNumber = stepPosition,
+                        uiTreeSnapshot = screen,
+                    ),
+                )
 
                 // 1. SAFETY SCREEN CHECK (App Blocklist)
                 val screenVerdict = safetyEvaluator.evaluateScreen(
@@ -564,7 +570,7 @@ class SkillReplayEngine(
                     }
 
                     is FastStepOutcome.NeedsSelfHealing -> {
-                        // 6. PERSISTENT AI SELF-HEALING + VISION SET-OF-MARK FALLBACK (v2.0)
+                        // 6. PERSISTENT AI SELF-HEALING + VISION SET-OF-MARK FALLBACK
                         val healScreen = fastPathOutcome.latestScreen
                         val healReason = fastPathOutcome.reason
 
@@ -931,7 +937,6 @@ class SkillReplayEngine(
                     visionSteps = visionFallbackSteps,
                     finalSummary = summary,
                     pendingConfirmation = null,
-                    activeGuidance = null,
                 )
             }
 
@@ -972,7 +977,6 @@ class SkillReplayEngine(
                         phase = AgentPhase.IDLE,
                         errorMessage = "Skill replay dihentikan oleh pengguna.",
                         pendingConfirmation = null,
-                        activeGuidance = null,
                     )
                 }
             }

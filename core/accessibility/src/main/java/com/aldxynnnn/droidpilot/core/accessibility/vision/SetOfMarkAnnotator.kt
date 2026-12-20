@@ -27,12 +27,12 @@ enum class VisionImageFormat(val mimeType: String) {
 }
 
 /**
- * Anotator **Set-of-Mark (SoM)** deterministik untuk DroidPilot v2.0:
+ * Anotator **Set-of-Mark (SoM)** deterministik:
  * - Memetakan elemen UI interaktif menjadi penanda bernomor `[1]`, `[2]`, ...
  * - Ketika Accessibility UI tree kosong atau minim (WebView/Canvas/Flutter/Game),
  *   menghasilkan grid spasial adaptif bernomor `[1]..[N]` agar VLM tetap dapat menunjuk
  *   koordinat target secara presisi.
- * - Menggambar overlay kotak tipis + badge nomor bergaya *Tactile Flagship* (`#111318` + `#38BDF8`)
+ * - Menggambar overlay kotak tipis + badge nomor (`#111318` + `#38BDF8`)
  *   lalu mengompresi ke JPEG/WebP base64 ringan.
  */
 object SetOfMarkAnnotator {

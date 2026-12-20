@@ -1,6 +1,6 @@
 {
-  "name": "droidpilot-mission-control",
-  "version": "3.0.1",
+  "name": "droidpilot-debug-console",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "scripts": {

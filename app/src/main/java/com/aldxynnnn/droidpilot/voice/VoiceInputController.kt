@@ -29,7 +29,6 @@ data class VoiceInputState(
  */
 class VoiceInputController(
     context: Context,
-    private val onBeforeStartListening: () -> Unit = {},
 ) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -49,7 +48,6 @@ class VoiceInputController(
     fun startListening(languageTag: String = _state.value.languageTag) {
         runOnMain {
             if (isDestroyed) return@runOnMain
-            onBeforeStartListening()
 
             if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
                 _state.update {
