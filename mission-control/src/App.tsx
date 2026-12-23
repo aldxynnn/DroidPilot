@@ -27,7 +27,7 @@ function readInitialLanguage(): InspectorLanguage {
   } catch {
     // Ignore storage restrictions.
   }
-  return 'id';
+  return 'en';
 }
 
 export function App() {
